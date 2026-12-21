@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Checks a commit message (CONTRIBUTING.md): a Conventional Commits subject in English,
+# `<type>[(scope)][!]: <description>`, the description starting lowercase and without a trailing
+# period; and the whole message free of Cyrillic and of the clone's local forbidden words
+# (tools/check-text.sh --message, every line: `git commit -m` keeps lines starting with #). Merge,
+# revert, fixup! and squash! subjects made by git pass. Like pre-commit, it runs itself and the text check
+# from a snapshot of the index, so an unstaged edit of them does not judge the message.
+set -eu
+export LC_ALL=C
+case $1 in /*) msg=$1 ;; *) msg=$PWD/$1 ;; esac
+cd "$(git rev-parse --show-toplevel)"
+if [ -z "${DODOTUX_FROM_INDEX:-}" ]; then
+	no() { echo "commit-msg: $*: the message was not checked" >&2; exit 1; }
+	# git may hand a hook a relative GIT_DIR or GIT_INDEX_FILE; the check runs from the snapshot.
+	GIT_DIR=$(git rev-parse --absolute-git-dir) || no "cannot find the repository"
+	export GIT_DIR
+	case ${GIT_INDEX_FILE:-} in '' | /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE && export GIT_INDEX_FILE ;; esac
+	snap=$(mktemp -d "${TMPDIR:-/tmp}/commit-msg.XXXXXX") || no "cannot make a snapshot of the index"
+	trap 'rm -rf "$snap"' EXIT
+	trap 'exit 130' INT TERM HUP
+	git checkout-index -a --prefix="$snap/" || no "cannot snapshot the index"
+	[ -f "$snap/.githooks/commit-msg" ] || no "the commit holds no .githooks/commit-msg"
+	DODOTUX_FROM_INDEX=$snap sh "$snap/.githooks/commit-msg" "$msg" && rc=0 || rc=$?
+	exit "$rc"
+fi
+snap=$DODOTUX_FROM_INDEX
+unset DODOTUX_FROM_INDEX
+blocked=0
+refuse() { echo "commit-msg: $*" >&2; blocked=1; }
+
+subject=$(grep -v '^#' "$msg" | sed -n '/[^[:space:]]/{p;q;}') || true
+case $subject in
+'Merge '* | 'Revert "'* | 'fixup! '* | 'squash! '* | 'amend! '*) ;;
+*)
+	types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+	if ! printf '%s\n' "$subject" | grep -Eq "^($types)(\([a-z0-9][a-z0-9.-]*\))?!?: [^A-Z[:space:]]"; then
+		refuse "subject is not '<type>[(scope)][!]: <lowercase description>' with type one of ${types}: $subject"
+	fi
+	case $subject in *.) refuse "subject ends with a period: $subject" ;; esac
+	;;
+esac
+
+GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --message "$msg" && rc=0 || rc=$?
+case $rc in
+0) ;;
+1) refuse "the message breaks the text rules (lines above)" ;;
+*) refuse "could not check the message text (exit $rc)" ;;
+esac
+
+[ "$blocked" = 0 ] || exit 1

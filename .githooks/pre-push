@@ -1,0 +1,96 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Checks what a push publishes (docs/checks.md): every commit the remote does not have yet, its message,
+# the names and addresses of its author and committer, and the lines it adds, by the text rules
+# (tools/check-text.sh --commits): no Cyrillic outside the paths checks.conf allows, none of the clone's
+# forbidden words. It catches what the commit hooks cannot see: commits made by rebase or cherry-pick, or
+# past the hooks. No build and no network: seconds. Like pre-commit, it runs itself and the text check
+# from a snapshot of the index.
+#
+# git passes the remote's name and address as arguments, and on stdin one line per ref to push:
+# "<local ref> <local sha> <remote ref> <remote sha>". A ref being deleted publishes nothing. A ref the
+# remote has, at a commit this clone knows, publishes the commits after that one; any other ref, the
+# commits none of the remote's refs holds, as the remote answers now (git ls-remote): a remote-tracking
+# ref may be stale, or left from another address. A tag publishes its own text (message, tagger) and
+# what it points at; a tag or ref that points at a tree or a blob is refused, as nothing here checks it.
+set -eu
+export LC_ALL=C
+cd "$(git rev-parse --show-toplevel)"
+if [ -z "${DODOTUX_FROM_INDEX:-}" ]; then
+	no() { echo "pre-push: $*: nothing was checked" >&2; echo "pre-push: push refused" >&2; exit 1; }
+	GIT_DIR=$(git rev-parse --absolute-git-dir) || no "cannot find the repository"
+	export GIT_DIR
+	case ${GIT_INDEX_FILE:-} in '' | /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE && export GIT_INDEX_FILE ;; esac
+	snap=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX") || no "cannot make a snapshot of the index"
+	trap 'rm -rf "$snap"' EXIT
+	trap 'exit 130' INT TERM HUP
+	git checkout-index -a --prefix="$snap/" || no "cannot snapshot the index"
+	[ -f "$snap/.githooks/pre-push" ] || no "the index holds no .githooks/pre-push"
+	DODOTUX_FROM_INDEX=$snap sh "$snap/.githooks/pre-push" "$@" && rc=0 || rc=$?
+	exit "$rc"
+fi
+snap=$DODOTUX_FROM_INDEX
+unset DODOTUX_FROM_INDEX
+url=${2:?pre-push: git passes the address of the remote as the second argument}
+blocked=0
+refuse() { echo "pre-push: $*" >&2; blocked=1; }
+# A sha of zeros (40 or 64 of them) names no commit.
+zero() { case $1 in *[!0]*) return 1 ;; *) return 0 ;; esac; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX") || { echo "pre-push: cannot make a work directory: nothing was checked" >&2; echo "pre-push: push refused" >&2; exit 1; }
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM HUP
+cat >"$work/refs"
+asked=
+# <label> <file>: the text rules on a tag's text.
+text() {
+	GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --message "$2" && rc=0 || rc=$?
+	case $rc in
+	0) ;;
+	1) refuse "$1: the tag's text (message, tagger) breaks the text rules (lines above)" ;;
+	*) refuse "$1: could not check the tag's text (exit $rc): nothing was certified" ;;
+	esac
+}
+while IFS=' ' read -r lref lsha rref rsha; do
+	[ -n "$lref" ] || continue
+	if zero "$lsha"; then
+		continue
+	fi
+	# A tag: its text, then what it points at, through any tags in between.
+	obj=$lsha
+	type=$(git cat-file -t "$obj") || { refuse "$lref: cannot read $lsha: nothing was certified"; continue; }
+	while [ "$type" = tag ]; do
+		git cat-file tag "$obj" >"$work/tag" || { refuse "$lref: cannot read the tag $obj"; type=; break; }
+		text "$lref" "$work/tag"
+		obj=$(sed -n '1s/^object //p' "$work/tag")
+		type=$(git cat-file -t "$obj") || { refuse "$lref: cannot read $obj, which the tag points at"; type=; break; }
+	done
+	[ -n "$type" ] || continue
+	if [ "$type" != commit ]; then
+		refuse "$lref -> $rref: pushes a $type, which this hook cannot check"
+		continue
+	fi
+	if ! zero "$rsha" && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+		set -- "$rsha..$obj"
+	else
+		# What the remote holds now, as far as this clone has those commits: asked once per push.
+		if [ -z "$asked" ]; then
+			git ls-remote -- "$url" >"$work/remote" || { refuse "$lref -> $rref: could not ask $url what it holds: nothing was certified"; continue; }
+			asked=1
+		fi
+		set -- "$obj"
+		while IFS="$(printf '\t')" read -r sha _; do
+			if git cat-file -e "$sha^{commit}" 2>/dev/null; then set -- "$@" "^$sha"; fi
+		done <"$work/remote"
+	fi
+	GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --commits "$@" && rc=0 || rc=$?
+	case $rc in
+	0) ;;
+	1) refuse "$lref -> $rref: the commits to push break the text rules (lines above)" ;;
+	*) refuse "$lref -> $rref: could not check the commits to push (exit $rc): nothing was certified" ;;
+	esac
+done <"$work/refs"
+
+[ "$blocked" = 0 ] || { echo "pre-push: push refused; fix the commits (git rebase -i) and push again" >&2; exit 1; }

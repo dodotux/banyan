@@ -1,0 +1,159 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Checks a commit before it is made: the core of the checks, the same in every Dodotux repository
+# (docs/checks.md). Enabled per clone: git config core.hooksPath .githooks
+#   1. text rules on what is staged (tools/check-text.sh --staged): no Cyrillic outside the paths
+#      checks.conf allows, none of the words of the clone's local forbidden list;
+#   2. no secrets in what is staged (gitleaks) - a missing gitleaks blocks the commit, because a
+#      silent skip would read as "no secrets";
+#   3. every shell script passes shellcheck (tools/shellcheck-all.sh, the same list CI lints);
+#   4. tests of the core, by what the commit changes, on a snapshot of what is being committed (the
+#      index), never on the working tree: the hook tests (tools/test-hooks.sh, seconds) for .githooks/
+#      and tools/, the needle runner's tests (tools/test-needles.sh, seconds) for tools/needles.py and
+#      its test, the tests of setting up a clone (tools/test-setup-clone.sh, a second) for that script
+#      and its test;
+#   5. the copy of the check core is its source's (tools/check-core.sh: .core/source, or in the source
+#      itself every file of tools/core-files);
+#   6. the repository's own part, .githooks/pre-commit-repo, run from that snapshot (docs/checks.md).
+# The hook first copies the index to a snapshot and runs itself from there, and the core's tools from
+# there too: what is being committed is judged by the checks it holds, not by an unstaged edit of them,
+# and shellcheck reads the staged bytes. Only these first lines run as the working tree has them.
+# Package tests need a build and run in CI on every push to dev (CONTRIBUTING.md). Each refusal
+# says what was not checked and why. `git commit --no-verify` skips all of it, the secret scan
+# included, and is not to be used.
+set -eu
+export LC_ALL=C
+cd "$(git rev-parse --show-toplevel)"
+if [ -z "${DODOTUX_FROM_INDEX:-}" ]; then
+	no() { echo "pre-commit: $*: nothing was checked" >&2; echo "pre-commit: commit refused" >&2; exit 1; }
+	# git may hand a hook a relative GIT_DIR or GIT_INDEX_FILE; the checks run from the snapshot.
+	GIT_DIR=$(git rev-parse --absolute-git-dir) || no "cannot find the repository"
+	export GIT_DIR
+	case ${GIT_INDEX_FILE:-} in '' | /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE && export GIT_INDEX_FILE ;; esac
+	snap=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit.XXXXXX") || no "cannot make a snapshot of the index"
+	trap 'rm -rf "$snap"' EXIT
+	trap 'exit 130' INT TERM HUP
+	# The snapshot honours GIT_INDEX_FILE, so `git commit -a` and `git commit <path>` are seen as committed.
+	git checkout-index -a --prefix="$snap/" || no "cannot snapshot the index"
+	[ -f "$snap/.githooks/pre-commit" ] || no "the commit holds no .githooks/pre-commit"
+	DODOTUX_FROM_INDEX=$snap sh "$snap/.githooks/pre-commit" "$@" && rc=0 || rc=$?
+	exit "$rc"
+fi
+snap=$DODOTUX_FROM_INDEX
+unset DODOTUX_FROM_INDEX
+# Named through a variable so tools/test-hooks.sh can point it at a missing binary; a replacement says so.
+gitleaks=${DODOTUX_GITLEAKS:-gitleaks}
+[ -z "${DODOTUX_GITLEAKS:-}" ] || echo "pre-commit: gitleaks is replaced by '$DODOTUX_GITLEAKS' (DODOTUX_GITLEAKS)" >&2
+blocked=0
+refuse() { echo "pre-commit: $*" >&2; blocked=1; }
+stop() { echo "pre-commit: $*" >&2; echo "pre-commit: commit refused" >&2; exit 1; }
+# Logs outside the snapshot, made by mktemp and removed on exit: nothing written from the index decides
+# where they go, and no other user can name them first.
+logs=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit-logs.XXXXXX") || stop "cannot make a directory for logs: nothing was checked"
+trap 'rm -rf "$logs"' EXIT
+trap 'exit 130' INT TERM HUP
+
+# The core's tools as the commit holds them; GIT_WORK_TREE points their git at the snapshot.
+GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --staged && rc=0 || rc=$?
+case $rc in
+0) ;;
+1) refuse "staged text breaks the text rules (lines above)" ;;
+*) refuse "could not check the staged text (exit $rc): nothing was certified" ;;
+esac
+
+# gitleaks reads settings from the environment and from files at the top of the working tree: none of
+# them may differ from what the commit holds.
+leaks_settings=
+for f in .gitleaks.toml .gitleaksignore; do
+	if [ -e "$f" ] && { ! git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || ! git diff --quiet -- "$f"; }; then
+		leaks_settings=$f
+	fi
+done
+if [ -n "$leaks_settings" ]; then
+	refuse "$leaks_settings in the working tree is not as the commit holds it, and gitleaks would read it: staged changes were NOT scanned for secrets. Stage or remove it."
+elif command -v "$gitleaks" >/dev/null; then
+	env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML "$gitleaks" git --pre-commit --staged --redact --no-banner . >/dev/null 2>"$logs/gitleaks" && rc=0 || rc=$?
+	if [ "$rc" != 0 ]; then
+		cat "$logs/gitleaks" >&2
+		refuse "gitleaks found a secret in the staged changes, or could not scan them (exit $rc)"
+	fi
+else
+	refuse "gitleaks is missing: staged changes were NOT scanned for secrets. Install gitleaks."
+fi
+
+GIT_WORK_TREE=$snap sh "$snap/tools/shellcheck-all.sh" >/dev/null && rc=0 || rc=$?
+case $rc in
+0) ;;
+1) GIT_WORK_TREE=$snap sh "$snap/tools/shellcheck-all.sh" >&2 || true; refuse "shellcheck found problems (above)" ;;
+*) refuse "could not run shellcheck (exit $rc): shell scripts were NOT checked" ;;
+esac
+
+# 4. Each trigger asks git about its own paths: a rename counts at both ends, any name as it is.
+changes() { ! git diff --cached --quiet --no-renames -- "$@"; }
+# The commands below run git in repositories of their own: none of the hook's git variables may
+# point them at this one.
+clean_env() {
+	env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
+		-u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT "$@"
+}
+hooks=
+if changes .githooks/ tools/; then hooks=1; fi
+if [ -n "$hooks" ]; then
+	if [ -n "${DODOTUX_HOOK_TEST:-}" ]; then
+		echo "pre-commit: hook tests skipped: DODOTUX_HOOK_TEST is set (inside tools/test-hooks.sh)" >&2
+	elif ! clean_env "$snap/tools/test-hooks.sh" >"$logs/hooks" 2>&1; then
+		grep -e '^FAIL' -e 'failed$' "$logs/hooks" >&2 || tail -n 15 "$logs/hooks" >&2
+		refuse "the hook tests failed (above): tools/test-hooks.sh"
+	fi
+fi
+# <what> <test> <trigger path>...: the test, from the snapshot, when the commit changes a trigger path.
+core_test() {
+	what=$1 test=$2
+	shift 2
+	changes "$@" || return 0
+	# A test whose throwaway repositories commit through these hooks must not start itself again.
+	case " ${DODOTUX_IN_TEST:-} " in *" $test "*) echo "pre-commit: $what skipped: running inside $test" >&2; return 0 ;; esac
+	if [ ! -f "$snap/$test" ]; then
+		echo "pre-commit: $test is not in this commit: $what did NOT run" >&2
+	elif ! clean_env "$snap/$test" >"$logs/test" 2>&1; then
+		grep -e '^FAIL' -e 'failed$' "$logs/test" >&2 || tail -n 15 "$logs/test" >&2
+		refuse "$what failed (above): $test"
+	fi
+}
+core_test "the needle runner's tests" tools/test-needles.sh tools/needles.py tools/test-needles.sh
+core_test "the tests of setting up a clone" tools/test-setup-clone.sh tools/setup-clone.sh tools/test-setup-clone.sh
+core_test "the tests of bringing the core" tools/test-sync-core.sh tools/sync-core.sh tools/check-core.sh tools/checks-conf.sh tools/core-files tools/test-sync-core.sh
+core_test "the tests of the forbidden words in CI" tools/test-ci-forbidden-words.sh tools/ci-forbidden-words.sh tools/check-text.sh tools/checks-conf.sh tools/test-ci-forbidden-words.sh
+
+# 5. The check core as this commit holds it.
+GIT_WORK_TREE=$snap sh "$snap/tools/check-core.sh" >/dev/null 2>"$logs/core" && rc=0 || rc=$?
+case $rc in
+0) ;;
+1) cat "$logs/core" >&2; refuse "the check core in this commit is not its source's (above): change the core in its source and bring it with tools/sync-core.sh" ;;
+*) cat "$logs/core" >&2; refuse "could not check the check core (exit $rc): nothing was certified" ;;
+esac
+
+# 6. The repository's own checks, as this commit holds them.
+if [ -f "$snap/.githooks/pre-commit-repo" ]; then
+	DODOTUX_SNAPSHOT=$snap sh "$snap/.githooks/pre-commit-repo" && rc=0 || rc=$?
+	case $rc in
+	0) ;;
+	1) refuse "the repository's own checks refused the commit (above): .githooks/pre-commit-repo" ;;
+	*) refuse "the repository's own checks could not run (exit $rc): .githooks/pre-commit-repo" ;;
+	esac
+else
+	# checks.conf as the commit holds it says whether there must be a part: a commit that drops the part
+	# also drops own-part from checks.conf, in plain sight.
+	part=$(GIT_WORK_TREE=$snap sh "$snap/tools/checks-conf.sh" own-part) && rc=0 || rc=$?
+	if [ "$rc" != 0 ]; then
+		refuse "could not read checks.conf (exit $rc): the repository's own checks were NOT run"
+	elif [ -n "$part" ]; then
+		refuse ".githooks/pre-commit-repo is not in this commit, and checks.conf says the repository has a part of its own (own-part yes): its checks were NOT run"
+	else
+		echo "pre-commit: .githooks/pre-commit-repo is not in this commit: the repository has no checks of its own" >&2
+	fi
+fi
+
+[ "$blocked" = 0 ] || { echo "pre-commit: commit refused" >&2; exit 1; }

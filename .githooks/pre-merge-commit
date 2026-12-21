@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Checks a merge that git commits on its own, without stopping for conflicts (docs/checks.md): git runs
+# pre-commit only for `git commit`, so such a merge would reach no check before its commit. This runs
+# pre-commit, which judges what the merge brings into the index against the branch merged into;
+# commit-msg checks the merge's message. A merge stopped by conflicts is finished with `git commit`, which
+# runs pre-commit itself.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+exec sh .githooks/pre-commit "$@"

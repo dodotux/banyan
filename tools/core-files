@@ -1,0 +1,24 @@
+# The check core (docs/checks.md): the files that are the same, byte for byte, in every Dodotux
+# repository. tools/sync-core.sh copies them; tools/check-core.sh compares them with .core/source. One
+# path per line, from the top of the repository; this list is one of them.
+.githooks/commit-msg
+.githooks/pre-commit
+.githooks/pre-merge-commit
+.githooks/pre-push
+.github/workflows/checks.yml
+docs/checks.md
+docs/shell.md
+tools/check-core.sh
+tools/check-text.sh
+tools/checks-conf.sh
+tools/ci-forbidden-words.sh
+tools/core-files
+tools/needles.py
+tools/setup-clone.sh
+tools/shellcheck-all.sh
+tools/sync-core.sh
+tools/test-ci-forbidden-words.sh
+tools/test-hooks.sh
+tools/test-needles.sh
+tools/test-setup-clone.sh
+tools/test-sync-core.sh

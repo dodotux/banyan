@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# The core's CI job, the same in every Dodotux repository (docs/checks.md): each repository's lint.yml
+# calls it with `uses: ./.github/workflows/checks.yml` and `secrets: inherit`, so its run is part of that
+# lint run and a release that waits for a green lint.yml waits for it too. CI is the copy of the hooks
+# that cannot be left unwired on a fresh clone: shellcheck over every script (tools/shellcheck-all.sh
+# owns the list), the text rules with the forbidden words from the organisation's secret
+# (tools/ci-forbidden-words.sh: the tree, the commits of the event, and a pushed tag's own name and text;
+# the checkout with its whole history fetches tags as they were pushed), a
+# secret scan of the history, the pin of the core (in a copy, the source's own tools/check-core.sh
+# --copy, run from the source's history), and the tests of the core's scripts. Tools are pinned to the versions
+# developers run: shellcheck's codes change between versions.
+name: checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install shellcheck 0.11.0 and gitleaks 8.30.1
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          # shellcheck publishes no checksums: this one was taken from the release on first download.
+          curl -fsSLO https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  shellcheck-v0.11.0.linux.x86_64.tar.xz" | sha256sum -c
+          tar -xJf shellcheck-v0.11.0.linux.x86_64.tar.xz && mv shellcheck-v0.11.0/shellcheck bin/
+          # From gitleaks_8.30.1_checksums.txt of the release.
+          curl -fsSLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks && mv gitleaks bin/
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: shellcheck
+        run: tools/shellcheck-all.sh
+      - name: Text rules, with the forbidden words from the secret
+        env:
+          # The words in base64 on one line (docs/checks.md); GitHub gives a fork's pull request none.
+          DODOTUX_FORBIDDEN_WORDS: ${{ secrets.DODOTUX_FORBIDDEN_WORDS }}
+          DODOTUX_EVENT: ${{ github.event_name }}
+          DODOTUX_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          DODOTUX_FROM: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          DODOTUX_TO: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          DODOTUX_REF: ${{ github.ref }}
+        run: tools/ci-forbidden-words.sh
+      - name: Secrets in the history
+        run: gitleaks git --redact --no-banner .
+      - name: Tests of the git hooks
+        run: tools/test-hooks.sh
+      - name: Tests of the needle runner
+        run: tools/test-needles.sh
+      - name: Tests of setting up a clone
+        run: tools/test-setup-clone.sh
+      - name: Tests of bringing the core
+        run: tools/test-sync-core.sh
+      - name: Tests of the forbidden words in CI
+        run: tools/test-ci-forbidden-words.sh
+      - name: Is this the source of the core
+        id: pin
+        run: |
+          set -eu
+          if [ "$(tools/checks-conf.sh core-source)" = yes ]; then
+            # Only the monorepo is the source; a copy that calls itself the source is refused here.
+            [ "$GITHUB_REPOSITORY" = dodotux/dodotux ] || { echo "checks.conf says core-source yes outside dodotux/dodotux" >&2; exit 1; }
+            echo "source=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch the source of the core, with its history
+        if: steps.pin.outputs.source != 'yes'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dodotux/dodotux
+          fetch-depth: 0
+          path: .core-source
+          persist-credentials: false
+      - name: The core matches its source
+        run: |
+          set -eu
+          tools/check-core.sh
+          # A copy is judged by its source's script, not by its own: the pin must be a commit of the
+          # source's dev or main, and its files at that commit the copy's bytes.
+          if [ -d .core-source ]; then sh .core-source/tools/check-core.sh --copy .; fi
