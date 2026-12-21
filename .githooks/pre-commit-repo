@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Banyan's own part of the pre-commit hook (docs/checks.md, "The repository's part"). The core's
+# .githooks/pre-commit runs it from a snapshot of the index after its own checks, from the top of the
+# working tree, with DODOTUX_SNAPSHOT naming the snapshot. Exit 0 passed, 1 refused (said why), other
+# could not check. On the snapshot of what is being committed, never on the working tree:
+#   - tools/check-banyan.sh on every file the commit adds or changes: the SPDX line of a source file,
+#     well-formed XML, the settings schemas compile (seconds);
+#   - the tests of that check (tools/test-check-banyan.sh, seconds) when it or its tests change.
+# Building and testing the program is CI's work (build.yml), never the hook's.
+set -eu
+export LC_ALL=C
+cd "$(git rev-parse --show-toplevel)"
+snap=${DODOTUX_SNAPSHOT:?pre-commit-repo: DODOTUX_SNAPSHOT is not set: run by .githooks/pre-commit only}
+[ -d "$snap" ] || { echo "pre-commit: no snapshot at $snap: the repository's checks did NOT run" >&2; exit 2; }
+blocked=0
+refuse() { echo "pre-commit: $*" >&2; blocked=1; }
+stop() { echo "pre-commit: $*" >&2; exit 2; }
+logs=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit-logs.XXXXXX") || stop "cannot make a directory for logs: the checks did NOT run"
+trap 'rm -rf "$logs"' EXIT
+trap 'exit 130' INT TERM HUP
+
+git diff --cached --name-only --no-renames --diff-filter=ACM >"$logs/changed" ||
+	stop "cannot list what the commit changes: Banyan's checks did NOT run"
+[ -f "$snap/tools/check-banyan.sh" ] || stop "the commit holds no tools/check-banyan.sh: Banyan's checks did NOT run"
+sh "$snap/tools/check-banyan.sh" "$snap" <"$logs/changed" && rc=0 || rc=$?
+case $rc in
+0) ;;
+1) refuse "Banyan's checks refused the commit (above)" ;;
+*) stop "Banyan's checks could not run (above, exit $rc): commit refused" ;;
+esac
+
+if git diff --cached --quiet --no-renames -- tools/check-banyan.sh tools/test-check-banyan.sh; then
+	:
+elif [ ! -f "$snap/tools/test-check-banyan.sh" ]; then
+	refuse "tools/test-check-banyan.sh is not in this commit: the tests of tools/check-banyan.sh did NOT run"
+elif ! sh "$snap/tools/test-check-banyan.sh" >"$logs/test" 2>&1; then
+	grep -e '^FAIL' -e 'failed$' -e 'missing' "$logs/test" >&2 || tail -n 15 "$logs/test" >&2
+	refuse "the tests of tools/check-banyan.sh failed (above): tools/test-check-banyan.sh"
+fi
+[ "$blocked" = 0 ]

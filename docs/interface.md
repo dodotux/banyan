@@ -1,0 +1,150 @@
+# Banyan: the outward interface
+
+What Banyan promises to the rest of the system: the command, the names it takes on the session bus,
+its settings and the files it reads and writes. Tests are written against this page; a change to
+anything here changes this page in the same commit. Exact signatures live in the files under `data/`
+(the D-Bus XML and the settings schema) as each comes with its code; this page gives their meaning and
+the rules they keep.
+
+It describes the first step, the viewer: browsing in columns, previews, rename and move to trash. Until
+Banyan 1.0 any of it may change; a change that breaks a D-Bus interface of our own takes a new number
+in its name instead.
+
+## Package and command
+
+- The package is `dodo-banyan` (`Architecture: any`). It is optional: neither `Depends` nor `Recommends`
+  of `dodotux` name it, and the desktop's default file manager stays as it is.
+- `banyan [PATH|URI]…` opens a window on each argument; with none, on the home folder. A file given
+  opens its folder with the file selected. `--version` prints `banyan <version>`, `--help` the usage.
+- Exit status: `0` the request was made (a window opened, or the request handed to the running
+  process); `2` a wrong call (an unknown option) or no display to open.
+- One process holds every window (`GApplication`): a second `banyan` hands its request to the first
+  and exits.
+- **Nothing stays resident.** No autostart, no systemd unit, no `--daemon`: the process exits when its
+  last window closes.
+- Application ID `org.dodotux.Banyan`; desktop entry `org.dodotux.Banyan.desktop`.
+
+## Names on the session bus
+
+| Name | Owner | What |
+|---|---|---|
+| `org.dodotux.Banyan` | `banyan` | the application's name (D-Bus activation); always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1` |
+| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed |
+| `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
+| `org.dodotux.PreviewProvider.<Name>` | a preview plugin, a process of its own each | `org.dodotux.PreviewProvider1`; D-Bus activated, exits when idle. The first step ships one: `org.dodotux.PreviewProvider.Pdf` |
+| `org.freedesktop.thumbnails.Thumbnailer1` | tumbler (not ours) | Banyan is a client; without tumbler it shows icons by file type |
+
+### `org.freedesktop.FileManager1`
+
+The three methods of the freedesktop.org specification: `ShowFolders`, `ShowItems`,
+`ShowItemProperties`. In the first step `ShowItemProperties` does what `ShowItems` does: there is no
+properties window yet. The properties `OpenLocations` and `OpenWindowsWithLocations`, which some file
+managers add for docks, are not part of it.
+
+**Why the shared name is behind an option.** Another file manager may hold `org.freedesktop.FileManager1`
+and install an activation file for it; two activation files for one name are settled by the order in
+which a directory is read. A distribution where Banyan is the default file manager builds it with the
+option; elsewhere "Show in folder" keeps opening the file manager the system already has.
+
+### `org.dodotux.Preview1`
+
+The client side follows the preview interface GNOME's file manager calls, so a caller written for one
+fits the other with little change.
+
+- `ShowFile(s uri, s window_handle, b close_if_already_visible, s activation_token)`: show the file.
+  `window_handle` is the caller's window, `wayland:<handle>` exported through xdg-foreign, so the
+  preview opens over it; an empty string when there is none.
+- `Close()`.
+- Property `Visible` (`b`).
+- Signal `SelectionEvent(u direction)`: an arrow key pressed in the preview window asks the caller to move
+  its selection; the caller answers with a new `ShowFile`.
+
+Callers: Banyan now; later the desktop and the file chooser.
+
+### `org.dodotux.PreviewProvider1`: preview plugins
+
+A plugin is a program without a window: it is given a file and returns its pages as pixels. The frame,
+the arrows and the paging are always drawn by our own code, in one look.
+
+- `Open(h file, s content_type, s name) → (u id, u pages, a{sv} info)`: the file comes as an **open
+  file descriptor**, not a path, so a plugin needs no access to the disk and can later be confined.
+- `Render(u id, u page, u width, u height) → (h pixels, u width, u height, u stride)`: the pixels in a
+  sealed memfd, in one pixel format. The caller checks the sizes before it shows anything and takes
+  nothing on the plugin's word.
+- `Close(u id)`.
+- Pages are numbered from the first version: paging is part of the interface.
+- A plugin declares itself with a file `<datadir>/dodo/previewers/<name>.previewer` (the MIME types it
+  takes and its bus name; looked up along `XDG_DATA_DIRS`) and a D-Bus activation file, as a thumbnailer
+  does with its `.thumbnailer` file. These are data, not settings.
+- **When a plugin fails**: it crashes, hangs (a call has 10 s to answer), returns garbage or a size it
+  did not promise — the caller shows the file's icon and properties and goes on. Each of these has a
+  test with a plugin that misbehaves that way.
+- Video, sound and text are not part of the first version of the protocol (a stream of frames and text
+  selection need another form); the preview window, itself a separate process, shows them.
+
+## Processes and what they read of a file
+
+| Process | What it does with the content of files | When it crashes |
+|---|---|---|
+| `banyan` | **decodes nothing.** The preview pane shows what is ready: a thumbnail from tumbler, pages from a plugin, the start of a text file, the file's properties | — |
+| `banyan-preview` | the frame, paging, the arrows; shows pictures, text, sound and video itself; documents through plugins | the preview window closes; Banyan goes on |
+| a plugin (`dodo-preview-pdf`, …) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
+
+## Settings and state
+
+Settings follow the settings contract of Dodotux (`docs/settings.md` in
+[dodotux/dodotux](https://github.com/dodotux/dodotux)): GSettings only, and `gsettings` is the command
+line for every key from the first day.
+
+- Schema `org.dodotux.banyan`, path `/org/dodotux/banyan/`. Keys of the first step:
+
+  | Key | Type | Meaning |
+  |---|---|---|
+  | `show-hidden` | `b` | show files whose name starts with a dot |
+  | `sort-by` | enum `name`, `size`, `modified`, `type` | the order of a folder |
+  | `sort-reversed` | `b` | reverse that order |
+  | `folders-first` | `b` | folders before files |
+  | `preview-pane` | `b` | the preview pane is shown |
+  | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
+  | `toolbar-items` | `as` | the toolbar's items, in order |
+  | `toolbar-style` | enum `icons`, `text`, `both` | how a toolbar item is shown |
+  | `sidebar-hidden` | `as` | the places hidden from the sidebar |
+
+- Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
+  `/org/dodotux/banyan/views/<view>/`. The first step has one view, `columns`, with one key,
+  `text-size`.
+- **State** is not settings: the size of a window, the widths of the columns, the sidebar and the
+  preview pane live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one.
+- Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
+  (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; read
+  only in the first step), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
+  read only).
+
+## Keys
+
+Only this table is promised in the first step.
+
+| Key | Action |
+|---|---|
+| Space | preview |
+| arrows | move through the columns |
+| Enter | open with the default application |
+| F2 | rename |
+| Delete | move to the trash |
+| Ctrl+H | show or hide hidden files |
+| Ctrl+L | type a path |
+
+## What it writes
+
+Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
+trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
+
+## What the first step does not do
+
+Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash;
+creating folders and files; undo; search; a properties window; renaming many files at once; the list,
+icon and gallery views and the window of view options; the window that arranges the toolbar by drag and
+drop and the preferences window (the toolbar and the sidebar are built from the keys above and change
+through `gsettings`); tabs and two panes; extensions; the desktop; a file chooser portal backend;
+unmounting and ejecting (mounting by a click works); network places beyond what GIO gives, with no
+promise and no tests; editing bookmarks.

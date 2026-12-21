@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# The checks of the pre-commit hook, for the whole tree. The core's job (.github/workflows/checks.yml,
+# the same in every Dodotux repository: shellcheck, the text rules, a secret scan of the history, the
+# pin of the core judged by its source, the tests of the hooks and of the core's tools) runs as part of
+# this workflow; Banyan's own steps follow: tools/check-banyan.sh on every file git knows (the SPDX line
+# of the program's files, well-formed XML, the settings schemas) and the tests of that check.
+name: lint
+
+on:
+  push:
+    # Not main: a release moves it only to a commit already green on dev and on its tag.
+    branches: [dev]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No concurrency group: a run is never cancelled by a later push or a manual start, so a release never
+# waits for a run that will not come.
+
+jobs:
+  core:
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install xmllint and glib-compile-schemas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxml2-utils libglib2.0-bin
+      - name: Banyan's checks of its files
+        run: git ls-files | tools/check-banyan.sh .
+      - name: Tests of those checks
+        run: tools/test-check-banyan.sh

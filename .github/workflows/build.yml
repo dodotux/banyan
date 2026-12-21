@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Builds and tests Banyan as a distribution would (tools/ci-build.sh): in a clean Debian forky, a build
+# with the sanitizers and meson test on it, then a plain build installed into the system and the same
+# tests on the installed program, the window under a headless labwc. On amd64 and arm64. A release tag
+# runs it too. Nothing is signed, uploaded or released here.
+name: build
+
+on:
+  push:
+    # Not main: a release moves it only to a commit already green on dev and on its tag.
+    branches: [dev]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: tools/ci-build.sh

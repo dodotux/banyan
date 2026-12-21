@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# Leaks LeakSanitizer reports that are not Banyan's, each with the reason it is here. A leak is
+# suppressed only when every frame of its stack that matters is in the library named.
+# fontconfig keeps its configuration and its caches for the life of the process and frees them only in
+# FcFini, which GTK never calls: seen on the first window (forky, fontconfig 2.17).
+leak:libfontconfig.so
