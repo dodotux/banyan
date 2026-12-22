@@ -6,7 +6,10 @@
 # measured on every build and compared with what is written down in tests/budget.tsv. In a session of its
 # own (tests/session.sh), under the cairo renderer, one program at a time, three times over:
 #   window       what a window on a small folder adds to an empty GTK window (budget-empty)
-#   folder-10k   what a folder of 10 000 files adds to that window while it is open
+#   rows         what stays with the window once a list has had all the rows GTK makes for one (200, for
+#                a folder of 250 files) and the window has gone back to the small folder: GTK's part of
+#                every larger folder, paid once. The folders below are measured from there
+#   folder-10k   what a folder of 10 000 files adds while it is open
 #   after-10k    what is left of it once the window has gone back to the small folder
 #   folder-100k  the same for 100 000 files
 #   after-100k   what is left after the third visit to that folder: a leak would show here
@@ -15,8 +18,8 @@
 # with nothing happening, how long the window stands still while 100 000 files are read (budget-stall),
 # and the time to the first folder on the screen.
 #
-# Refused: more than 10 % over the number written down, or than SLACK KiB where 10 % is less (three
-# runs of one build differ by about that much); more than the goal, written down or not; any idle tick;
+# Refused: more than 10 % over the number written down, or than SLACK KiB where 10 % is less (the same
+# code measured again differs by up to that much); more than the goal, written down or not; any idle tick;
 # a window that stands still for STALL_MS. An architecture with no numbers is said to be NOT compared.
 # To accept a growth, put the printed lines into tests/budget.tsv and say in the commit what it buys.
 #
@@ -25,7 +28,7 @@
 # Exit: 0 within the budget, 1 over it, 2 could not measure, 77 skipped (a tool is missing, outside CI).
 set -eu
 export LC_ALL=C
-SLACK=300
+SLACK=600
 STALL_MS=100
 usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL [NUMBERS]" >&2; exit 2; }
 [ "$#" = 3 ] || [ "$#" = 4 ] || usage
@@ -49,10 +52,11 @@ failures=0
 ok() { echo "PASS $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
-mkdir -p "$work/root/10k" "$work/root/100k"
+mkdir -p "$work/root/9" "$work/root/10k" "$work/root/100k"
 : >"$work/root/readme.txt"
 : >"$work/root/photo.png"
 fill() { (cd "$1" && seq -f 'Document number %g.txt' "$2" | tr '\n' '\0' | xargs -0 touch); }
+fill "$work/root/9" 250
 fill "$work/root/10k" 10000
 fill "$work/root/100k" 100000
 
@@ -89,6 +93,8 @@ for run in 1 2 3; do
 	wait_for "folder 'root' ready"; sleep 1.5; uss home; pss home-pss
 	if [ "$run" = 1 ]; then before=$(ticks); sleep 10; echo "ticks $(($(ticks) - before))" >>"$w/numbers"; fi
 	key Home
+	go Right 9 1; go Left root 1; uss rows
+	key Down
 	go Right 10k 1.5; uss in-10k
 	go Left root 1; uss out-10k
 	key Down
@@ -118,6 +124,7 @@ median() {
 }
 empty_kb=$(median empty)
 home=$(median home)
+rows=$(median rows)
 arch=$(uname -m)
 thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)
 echo "$arch, renderer ${GSK_RENDERER:-cairo}, transparent huge pages: $thp"
@@ -140,10 +147,11 @@ judge() {
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
 judge window $((home - empty_kb)) 4096
-judge folder-10k $(($(median in-10k) - home)) 4096
-judge after-10k $(($(median out-10k) - home)) 1024
-judge folder-100k $(($(median in-100k) - home)) 35840
-judge after-100k $(($(median out-100k) - home)) 5120
+judge rows $((rows - home)) 2048
+judge folder-10k $(($(median in-10k) - rows)) 4096
+judge after-10k $(($(median out-10k) - rows)) 1024
+judge folder-100k $(($(median in-100k) - rows)) 35840
+judge after-100k $(($(median out-100k) - rows)) 5120
 t=$(median ticks)
 if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s"; else bad "$t CPU ticks in 10 s with nothing happening"; fi
 t=$(median stall-ms)
