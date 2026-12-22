@@ -7,6 +7,9 @@
  */
 #include <locale.h>
 #include <stdio.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <gtk/gtk.h>
 
@@ -24,6 +27,11 @@ main (int argc, char **argv)
   g_autoptr (GError) error = NULL;
   g_autoptr (BanyanApplication) app = NULL;
 
+#ifdef __GLIBC__
+  /* One heap for every thread. A folder is read in one thread and let go in another; with a heap for
+   * each, a process that came back to a large folder again and again grew by megabytes every time. */
+  mallopt (M_ARENA_MAX, 1);
+#endif
   setlocale (LC_ALL, "");
   context = g_option_context_new ("[PATH|URI…]");
   g_option_context_set_summary (context, "Browse folders in columns (docs/interface.md).");

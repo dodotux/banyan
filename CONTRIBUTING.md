@@ -49,7 +49,8 @@ commit (hooks) --> push to dev --> CI: lint.yml + build.yml (amd64 + arm64) --> 
 `main` holds what is released; open pull requests against `dev`. `tools/ci-build.sh` builds HEAD in a
 clean Debian forky container: a build with AddressSanitizer, UndefinedBehaviorSanitizer and
 LeakSanitizer and `meson test` on it, then a plain build installed into the system and the same tests on
-it, the window under a headless labwc. There are no releases yet.
+it, the window under a headless labwc, and the memory it takes against the numbers in `tests/budget.tsv`
+(`tests/budget.sh`): a growth of 10 % is refused until it is explained. There are no releases yet.
 
 ## Rules
 

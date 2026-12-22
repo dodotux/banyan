@@ -7,7 +7,7 @@
 #   1. a build with every warning an error and AddressSanitizer, UndefinedBehaviorSanitizer and
 #      LeakSanitizer, then meson test on it (tests/meson.build);
 #   2. a plain build with every warning an error, meson install as root into the system, then the same
-#      tests on the installed /usr/bin/banyan.
+#      tests on the installed /usr/bin/banyan and its memory against tests/budget.tsv (tests/budget.sh).
 # Only the files git knows at HEAD are built; nothing is downloaded but Debian's packages.
 #
 # Usage: tools/ci-build.sh
@@ -46,5 +46,7 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	sh /src/tests/cli.sh /usr/bin/banyan
 	sh /src/tests/window.sh /usr/bin/banyan
 	sh /src/tests/browse.sh /usr/bin/banyan
+	echo "--- the budget"
+	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
 '
 echo "ci-build: built and tested"

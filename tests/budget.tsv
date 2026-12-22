@@ -1,0 +1,3 @@
+# What Banyan weighs: architecture, state, KiB of USS (tests/budget.sh says what each state is). Measured
+# by CI on its own runners (tools/ci-build.sh); another machine gives other numbers. A growth is accepted
+# by changing a line here, with the reason in the commit.

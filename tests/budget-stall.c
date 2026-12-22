@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * How long the window stands still while a folder is read (tests/budget.sh): the column of Banyan on
+ * FOLDER, and the longest time between two turns of the main loop from the moment the folder is opened
+ * until half a second after it is ready. Prints "stall MICROSECONDS read MICROSECONDS".
+ *
+ * Usage: budget-stall FOLDER
+ */
+#include <string.h>
+
+#include <gtk/gtk.h>
+
+#include "banyan-column.h"
+
+static gint64 last, longest, opened, ready;
+static GMainLoop *loop;
+
+static gboolean
+beat (gpointer data)
+{
+  gint64 now = g_get_monotonic_time ();
+
+  longest = MAX (longest, now - last);
+  last = now;
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+done (gpointer data)
+{
+  g_main_loop_quit (loop);
+  return G_SOURCE_REMOVE;
+}
+
+/* The column says these for the tests; here they are the clock. */
+static GLogWriterOutput
+hear (GLogLevelFlags level, const GLogField *fields, gsize n_fields, gpointer data)
+{
+  for (gsize i = 0; i < n_fields; i++)
+    if (g_str_equal (fields[i].key, "MESSAGE") && strstr (fields[i].value, "' ready: ") != NULL)
+      {
+        ready = g_get_monotonic_time ();
+        g_timeout_add (500, done, NULL);
+      }
+  return level <= G_LOG_LEVEL_WARNING ? g_log_writer_default (level, fields, n_fields, data) : G_LOG_WRITER_HANDLED;
+}
+
+static gboolean
+open_folder (gpointer data)
+{
+  opened = last = g_get_monotonic_time ();
+  g_timeout_add_full (G_PRIORITY_HIGH, 1, beat, NULL, NULL);
+  banyan_column_show_folder (BANYAN_COLUMN (data), g_object_get_data (data, "dir"), NULL);
+  return G_SOURCE_REMOVE;
+}
+
+int
+main (int argc, char **argv)
+{
+  g_autoptr (GSettings) settings = NULL;
+  GtkWidget *window, *column;
+
+  if (argc != 2 || !gtk_init_check ())
+    return 2;
+  g_log_set_debug_enabled (TRUE);
+  g_log_set_writer_func (hear, NULL, NULL);
+  loop = g_main_loop_new (NULL, FALSE);
+  settings = g_settings_new ("org.dodotux.banyan");
+  window = gtk_window_new ();
+  gtk_window_set_default_size (GTK_WINDOW (window), 960, 600);
+  column = banyan_column_new (settings);
+  g_object_set_data_full (G_OBJECT (column), "dir", g_file_new_for_path (argv[1]), g_object_unref);
+  gtk_window_set_child (GTK_WINDOW (window), column);
+  gtk_window_present (GTK_WINDOW (window));
+  /* The first frames of the window are not what is measured. */
+  g_timeout_add (700, open_folder, column);
+  g_main_loop_run (loop);
+  g_print ("stall %" G_GINT64_FORMAT " read %" G_GINT64_FORMAT "\n", longest, ready - opened);
+  gtk_window_destroy (GTK_WINDOW (window));
+  g_main_loop_unref (loop);
+  return 0;
+}

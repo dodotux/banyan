@@ -19,6 +19,9 @@
 #include "banyan-reader.h"
 
 #include <string.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 /* Changes are collected for this long; while they keep coming, for up to the longest time. */
 #define CHANGES_MSEC 80
@@ -27,6 +30,8 @@
 #define FLOOD_NAMES 100
 /* So many events may hide that others were dropped (the kernel's queue holds 16384 by default). */
 #define FLOOD_EVENTS 4096
+/* How long after a folder was read or let go the memory freed by that is given back. */
+#define TRIM_MSEC 500
 /* Icons read by one job: those of the rows that fit on a screen. */
 #define DETAILS_AT_ONCE 64
 
@@ -195,6 +200,33 @@ job_deliver (Job *job, GSourceFunc func, GArray *entries, GError *error, gboolea
   g_source_attach (source, job->context);
 }
 
+/* Memory */
+
+static gboolean trim_waits;
+
+static gboolean
+trim_once (gpointer data)
+{
+  trim_waits = FALSE;
+#ifdef __GLIBC__
+  malloc_trim (0);
+#endif
+  return G_SOURCE_REMOVE;
+}
+
+/* glibc keeps what is freed in small pieces: a hundred thousand records would stay with the process
+ * until its end, and so would what GTK used once to draw the first files (tens of megabytes of shaders
+ * under its GL renderer). Asked for whenever a folder has been read or let go, and done a moment later,
+ * when the files are drawn; there is no timer when nothing happens. */
+static void
+trim_soon (void)
+{
+  if (trim_waits)
+    return;
+  trim_waits = TRUE;
+  g_timeout_add_full (G_PRIORITY_LOW, TRIM_MSEC, trim_once, NULL, NULL);
+}
+
 /* The list */
 
 static gboolean
@@ -350,6 +382,7 @@ reading_delivered (gpointer data)
       folder_queue_details (self, self->shown->pdata[i]);
   folder_set_state (self, delivery->error != NULL ? BANYAN_FOLDER_FAILED : BANYAN_FOLDER_READY, delivery->error);
   folder_schedule_changes (self);
+  trim_soon ();
   return G_SOURCE_REMOVE;
 }
 
@@ -810,6 +843,7 @@ banyan_folder_finalize (GObject *object)
 {
   BanyanFolder *self = BANYAN_FOLDER (object);
 
+  trim_soon ();
   g_ptr_array_unref (self->shown);
   g_ptr_array_unref (self->all);
   g_ptr_array_unref (self->details_queue);
