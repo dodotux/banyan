@@ -9,15 +9,17 @@ repository holds no `debian/`.
 | Path | What |
 |---|---|
 | `docs/interface.md` | the outward interface: the command, the D-Bus names, the settings, what it writes. Written before the code it describes; tests point to it |
+| `src/core/` | the model of a folder: GIO only, no display |
+| `src/ui/` | widgets on that model; with `src/core/` shared with the desktop, which will live here too |
 | `src/manager/` | the program `banyan` |
+| `data/` | the settings schema |
 | `tests/` | the tests: `meson test` runs them on the build tree, `tools/ci-build.sh` again on the installed program |
 | `meson.build` | the build |
 | `tools/` | `check-banyan.sh` and its tests, `ci-build.sh`; the rest is the check core of Dodotux ([docs/checks.md](docs/checks.md)) |
 | `.githooks/`, `checks.conf`, `.core/source` | the hooks: the check core, pinned to its source, and this repository's own part (`pre-commit-repo`) |
 | `.github/workflows/` | CI: `lint.yml` (the core's checks and ours), `build.yml` (build and test on amd64 and arm64) |
 
-More directories come with the code: `src/core/` and `src/ui/` (shared with the desktop, which will
-live here too), `src/preview/`, `src/providers/`, `data/`.
+More directories come with the code: `src/preview/`, `src/providers/`.
 
 ## Before the first commit
 

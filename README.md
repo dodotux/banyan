@@ -5,7 +5,7 @@ folders in Miller columns, previews of files without opening them, and a toolbar
 It is written in C on plain GTK 4, light on memory, and keeps no process running once its last window
 is closed.
 
-**Status: just started.** The repository holds an empty window, the checks and CI; nothing to use yet.
+**Status: just started.** One column shows one folder at a time and opens files; nothing to use yet.
 What the first version will do, and what it promises to the rest of the system, is in
 [docs/interface.md](docs/interface.md).
 
@@ -14,7 +14,7 @@ What the first version will do, and what it promises to the rest of the system, 
 ```sh
 meson setup build
 meson compile -C build
-meson test -C build        # the window test needs labwc, wtype and dbus-daemon
+meson test -C build        # the window tests need labwc, wtype and dbus-daemon
 ```
 
 It needs GTK 4.14 or newer, meson and a C compiler. `tools/ci-build.sh` builds and tests it as CI does,

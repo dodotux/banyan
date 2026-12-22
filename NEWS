@@ -3,3 +3,6 @@ Banyan 0.1.0 (not released)
 
 - The repository: an empty window, the checks, CI on amd64 and arm64, and the page of the outward
   interface (docs/interface.md), which the first step's code is written against.
+- One column over a folder model of its own: read by names and kinds alone, kept in order and up to date
+  as the folder changes; hidden files, four orders, files open with their default application. The first
+  four settings of org.dodotux.banyan.

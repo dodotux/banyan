@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 The Dodotux authors -->
+<!-- The settings of Banyan (docs/interface.md, "Settings and state"). A key never changes its meaning. -->
+<schemalist>
+  <enum id="org.dodotux.banyan.sort-by">
+    <value nick="name" value="0"/>
+    <value nick="size" value="1"/>
+    <value nick="modified" value="2"/>
+    <value nick="type" value="3"/>
+  </enum>
+  <schema id="org.dodotux.banyan" path="/org/dodotux/banyan/">
+    <key name="show-hidden" type="b">
+      <default>false</default>
+      <summary>Show hidden files</summary>
+      <description>Whether files whose name starts with a dot are listed.</description>
+    </key>
+    <key name="sort-by" enum="org.dodotux.banyan.sort-by">
+      <default>'name'</default>
+      <summary>What a folder is sorted by</summary>
+      <description>Files that are equal in it are sorted by name.</description>
+    </key>
+    <key name="sort-reversed" type="b">
+      <default>false</default>
+      <summary>Reverse the order</summary>
+      <description>By default names go from A to Z, sizes from the smallest, times from the oldest.</description>
+    </key>
+    <key name="folders-first" type="b">
+      <default>true</default>
+      <summary>Folders before files</summary>
+      <description>Folders stay first when the order is reversed.</description>
+    </key>
+  </schema>
+</schemalist>

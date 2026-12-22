@@ -32,7 +32,7 @@ git archive --format=tar HEAD | tar -xf - -C "$work" || die "cannot take the fil
 docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
-	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev \
+	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
 		labwc wtype dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Db_sanitize=address,undefined >/dev/null
@@ -45,5 +45,6 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	echo "--- the tests on /usr/bin/banyan"
 	sh /src/tests/cli.sh /usr/bin/banyan
 	sh /src/tests/window.sh /usr/bin/banyan
+	sh /src/tests/browse.sh /usr/bin/banyan
 '
 echo "ci-build: built and tested"

@@ -9,6 +9,7 @@ G_BEGIN_DECLS
 #define BANYAN_TYPE_WINDOW (banyan_window_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanWindow, banyan_window, BANYAN, WINDOW, GtkApplicationWindow)
 
-BanyanWindow *banyan_window_new (GtkApplication *application);
+BanyanWindow *banyan_window_new (GtkApplication *application, GSettings *settings);
+void banyan_window_show_location (BanyanWindow *self, GFile *location);
 
 G_END_DECLS

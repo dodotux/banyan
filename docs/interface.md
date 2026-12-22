@@ -100,16 +100,22 @@ line for every key from the first day.
 
   | Key | Type | Meaning |
   |---|---|---|
-  | `show-hidden` | `b` | show files whose name starts with a dot |
-  | `sort-by` | enum `name`, `size`, `modified`, `type` | the order of a folder |
-  | `sort-reversed` | `b` | reverse that order |
-  | `folders-first` | `b` | folders before files |
+  | `show-hidden` | `b`, `false` | show files whose name starts with a dot |
+  | `sort-by` | enum `name`, `size`, `modified`, `type`; `name` | the order of a folder |
+  | `sort-reversed` | `b`, `false` | reverse that order |
+  | `folders-first` | `b`, `true` | folders before files |
   | `preview-pane` | `b` | the preview pane is shown |
   | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
   | `toolbar-items` | `as` | the toolbar's items, in order |
   | `toolbar-style` | enum `icons`, `text`, `both` | how a toolbar item is shown |
   | `sidebar-hidden` | `as` | the places hidden from the sidebar |
 
+  The first four are there now, with the defaults given; the others come with their code.
+- **The order of a folder.** Names compare as people read them (`file2` before `file10`); sizes go from
+  the smallest and times from the oldest; `type` is the MIME type the name suggests, the file is not
+  opened for it. Files equal in what they are sorted by go by name, always ascending. A folder has no
+  size and counts as the smallest. With `folders-first` folders stay first in a reversed order too. A
+  link to a folder counts as a folder; a link whose target is missing, as a file.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
   `/org/dodotux/banyan/views/<view>/`. The first step has one view, `columns`, with one key,
   `text-size`.
@@ -133,6 +139,11 @@ Only this table is promised in the first step.
 | Delete | move to the trash |
 | Ctrl+H | show or hide hidden files |
 | Ctrl+L | type a path |
+
+- Enter on a folder shows it. **Enter never runs a file**, whatever its permissions: it is opened with
+  the default application for its type, and when there is none Banyan says so.
+- Until the columns come, one column shows one folder at a time: Right enters the selected folder, Left
+  goes to the folder above and selects the one it came from.
 
 ## What it writes
 

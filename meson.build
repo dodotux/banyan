@@ -30,11 +30,18 @@ core_lib = static_library('banyan-core',
   dependencies: gio)
 core = declare_dependency(link_with: core_lib, include_directories: 'src/core', dependencies: gio)
 
+ui_lib = static_library('banyan-ui',
+  'src/ui/banyan-cell.c',
+  dependencies: [core, gtk])
+ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', dependencies: [core, gtk])
+
 banyan = executable('banyan',
   'src/manager/banyan-main.c',
   'src/manager/banyan-application.c',
+  'src/manager/banyan-column.c',
   'src/manager/banyan-window.c',
-  dependencies: gtk,
+  dependencies: ui,
   install: true)
 
+subdir('data')
 subdir('tests')
