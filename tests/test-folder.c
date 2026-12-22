@@ -1,19 +1,49 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The model of a folder against folders of its own on the disk. A mirror of the list is kept from the
+ * The model of a folder against folders of its own on the disk. A disk that is slow or fails for one file
+ * is made by this program's own statx(), which GLib then calls in place of libc's. A mirror of the list is kept from the
  * items-changed signals alone, as GTK keeps its own, and is compared with the model after every signal:
  * a wrong range is caught where it is sent.
  */
+#define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <glib/gstdio.h>
 
 #include "banyan-folder.h"
+
+/* The name of a file whose stat takes so long, and of one whose stat fails; both NULL: a good disk. */
+static const char *slow_name, *bad_name;
+static int slow_msec;
+static int slow_times; /* only for the first so many questions */
+static int n_slow;     /* times the slow file was asked about */
+
+int
+statx (int fd, const char *restrict path, int flags, unsigned int mask, struct statx *restrict result)
+{
+  const char *slash = strrchr (path, '/');
+  const char *name = slash != NULL ? slash + 1 : path;
+
+  int status;
+
+  if (g_strcmp0 (name, g_atomic_pointer_get (&bad_name)) == 0)
+    {
+      errno = EIO;
+      return -1;
+    }
+  status = (int) syscall (SYS_statx, fd, path, flags, mask, result);
+  /* The answer is from before the wait: the file may be gone by the time it is given. */
+  if (g_strcmp0 (name, g_atomic_pointer_get (&slow_name)) == 0 && g_atomic_int_add (&n_slow, 1) < slow_times)
+    g_usleep ((gulong) slow_msec * 1000);
+  return status;
+}
 
 typedef struct
 {
@@ -79,6 +109,8 @@ remove_tree (const char *path)
 static void
 teardown (Fixture *f, gconstpointer data)
 {
+  g_atomic_pointer_set (&slow_name, NULL);
+  g_atomic_pointer_set (&bad_name, NULL);
   g_clear_object (&f->folder);
   g_ptr_array_unref (f->mirror);
   remove_tree (f->path);
@@ -447,6 +479,148 @@ test_abandoned (Fixture *f, gconstpointer data)
 }
 
 static void
+set_time (Fixture *f, const char *name, gint64 seconds)
+{
+  g_autofree char *path = g_build_filename (f->path, name, NULL);
+  struct timespec times[2] = { { .tv_sec = seconds }, { .tv_sec = seconds } };
+
+  g_assert_no_errno (utimensat (AT_FDCWD, path, times, 0));
+}
+
+/* A reading given up for a new order still waits for the disk; meanwhile a file it knows gets another
+ * name. Under AddressSanitizer this fails if the reading looks at the old one. */
+static void
+test_renamed_under_reading (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 1);
+  touch (f, "b", 1);
+  touch (f, "c", 1);
+  load (f);
+  slow_msec = 800;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, "b");
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_SIZE, NULL);
+  /* Nothing wakes the main loop when the thread gets there. */
+  for (int i = 0; i < 1000 && g_atomic_int_get (&n_slow) == 0; i++)
+    settle (5);
+  g_assert_cmpint (g_atomic_int_get (&n_slow), >, 0);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_NAME, NULL);
+  /* The second reading ends while the first is still out, and still finds the old name. */
+  settle (150);
+  move (f, "b", "x");
+  WAIT_FOR (names_are (f, "a|c|x"));
+  settle (900);
+  g_assert_true (names_are (f, "a|c|x"));
+}
+
+/* One file that cannot be looked at is listed, and hides none of the others. */
+static void
+test_unreadable (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 3);
+  touch (f, "bad", 2);
+  touch (f, "c", 1);
+  g_atomic_pointer_set (&bad_name, "bad");
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_SIZE, NULL);
+  load (f);
+  g_assert_cmpint (banyan_folder_get_state (f->folder), ==, BANYAN_FOLDER_READY);
+  g_assert_true (names_are (f, "bad|c|a"));
+
+  /* The same for a file that comes later. */
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_NAME, NULL);
+  WAIT_FOR (names_are (f, "a|bad|c"));
+  g_atomic_pointer_set (&bad_name, "bad2");
+  touch (f, "bad2", 1);
+  WAIT_FOR (names_are (f, "a|bad|bad2|c"));
+}
+
+/* Many files that move at once are one change of the list: GTK goes through all that is selected at
+ * every one. */
+static void
+test_one_signal (Fixture *f, gconstpointer data)
+{
+  char name[8];
+
+  for (int i = 0; i < 100; i++)
+    {
+      g_snprintf (name, sizeof name, "%d", i);
+      touch (f, name, 1);
+      set_time (f, name, 1000 + i);
+    }
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_MODIFIED, NULL);
+  load (f);
+  settle (300);
+  f->n_signals = 0;
+  for (int i = 0; i < 50; i++)
+    {
+      g_snprintf (name, sizeof name, "%d", i);
+      set_time (f, name, 2000 + i);
+    }
+  WAIT_FOR (strcmp (banyan_file_get_name (g_ptr_array_index (f->mirror, 99)), "49") == 0);
+  settle (300);
+  g_assert_cmpstr (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), ==, "50");
+  /* The changes may fall into a few batches, not into one for each file. */
+  g_assert_cmpuint (f->n_signals, <=, 5);
+}
+
+/* While changes keep coming the folder is read less and less often, also when a reading takes long. */
+static void
+test_backoff (Fixture *f, gconstpointer data)
+{
+  gint64 end;
+  char name[8];
+
+  touch (f, "slow", 1);
+  for (int i = 0; i < 150; i++)
+    {
+      g_snprintf (name, sizeof name, "%d", i);
+      touch (f, name, 1);
+    }
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_MODIFIED, NULL);
+  load (f);
+  slow_msec = 400;
+  slow_times = 1000;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, "slow");
+  end = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+  for (int round = 0; g_get_monotonic_time () < end; round++)
+    {
+      for (int i = 0; i < 150; i++)
+        {
+          g_snprintf (name, sizeof name, "%d", i);
+          set_time (f, name, 1000 + round * 7 + i);
+        }
+      settle (50);
+    }
+  g_test_message ("%d readings in 5 s", g_atomic_int_get (&n_slow));
+  g_assert_cmpint (g_atomic_int_get (&n_slow), >, 1);
+  g_assert_cmpint (g_atomic_int_get (&n_slow), <=, 6);
+}
+
+/* A time no clock shows: more microseconds than a 64-bit number holds. */
+static void
+test_absurd_time (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 1);
+  touch (f, "b", 1);
+  set_time (f, "a", 20000000000000);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_MODIFIED, NULL);
+  load (f);
+  g_assert_cmpuint (f->mirror->len, ==, 2);
+#if GLIB_SIZEOF_VOID_P == 8
+  {
+    g_autofree char *path = g_build_filename (f->path, "a", NULL);
+    GStatBuf info;
+
+    /* Where the file system can hold it, it is the newest. */
+    if (g_stat (path, &info) == 0 && info.st_mtime == 20000000000000)
+      g_assert_true (names_are (f, "b|a"));
+  }
+#endif
+}
+
+static void
 count_changed (BanyanFile *file, gpointer data)
 {
   ++*(guint *) data;
@@ -502,5 +676,10 @@ main (int argc, char **argv)
   ADD ("parts", test_parts);
   ADD ("abandoned", test_abandoned);
   ADD ("icons", test_icons);
+  ADD ("renamed-under-reading", test_renamed_under_reading);
+  ADD ("unreadable", test_unreadable);
+  ADD ("one-signal", test_one_signal);
+  ADD ("backoff", test_backoff);
+  ADD ("absurd-time", test_absurd_time);
   return g_test_run ();
 }

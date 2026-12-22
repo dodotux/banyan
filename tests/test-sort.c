@@ -35,6 +35,8 @@ check_order (BanyanOrder order, const Sample *samples, guint n, const char *expe
       entry.facts.modified = samples[i].modified;
       entry.facts.type = banyan_type_of_name (samples[i].name, samples[i].kind);
       entry.file = banyan_file_new (samples[i].name, &entry.facts);
+      entry.name = keys->len;
+      g_string_append_len (keys, samples[i].name, (gssize) strlen (samples[i].name) + 1);
       entry.key = keys->len;
       g_string_append_len (keys, key, (gssize) strlen (key) + 1);
       g_array_append_val (entries, entry);

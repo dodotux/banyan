@@ -43,7 +43,7 @@ typedef struct
   GCancellable *cancellable;
   GFile *dir;
   BanyanOrder order;
-  GPtrArray *known;    /* a reading: records to keep, NULL when the list was empty */
+  BanyanKnown *known;  /* a reading: records to keep, NULL when the list was empty */
   GArray *probes;      /* a probe: BanyanProbe */
   GHashTable *renamed; /* a probe: new name -> old name */
   GArray *details;     /* icons: BanyanDetail */
@@ -80,7 +80,7 @@ struct _BanyanFolder
   gboolean read_again;
   guint changes_id;
   guint changes_msec;
-  gint64 changes_time;
+  gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
 
   Job *details_job;
   GPtrArray *details_queue;
@@ -146,7 +146,7 @@ job_unref (gpointer data)
   g_main_context_unref (job->context);
   g_object_unref (job->cancellable);
   g_object_unref (job->dir);
-  g_clear_pointer (&job->known, g_ptr_array_unref);
+  g_clear_pointer (&job->known, banyan_known_free);
   g_clear_pointer (&job->probes, g_array_unref);
   g_clear_pointer (&job->renamed, g_hash_table_unref);
   g_clear_pointer (&job->details, g_array_unref);
@@ -289,59 +289,18 @@ folder_replace (BanyanFolder *self, GArray *entries)
     banyan_file_changed (different->pdata[i]);
 }
 
-/* Puts FILE where it belongs by its NAME (NULL: the same) and FACTS now; a file not in the list yet is
- * added. */
+/* Puts FILE where it belongs among all by its NAME (NULL: the same) and FACTS now; a file not there yet
+ * is added. The model tells of it with the next folder_show(). */
 static void
 folder_place (BanyanFolder *self, BanyanFile *file, const char *name, const BanyanFacts *facts)
 {
   g_autoptr (BanyanFile) keep = g_object_ref (file);
-  guint old, new = G_MAXUINT;
-  gboolean was_shown;
 
-  if (g_ptr_array_find (self->all, file, &old))
-    g_ptr_array_remove_index (self->all, old);
-  was_shown = g_ptr_array_find (self->shown, file, &old);
-  if (was_shown)
-    g_ptr_array_remove_index (self->shown, old);
-
+  g_ptr_array_remove (self->all, file);
   if (name != NULL)
     banyan_file_set_name (file, name);
   banyan_file_set_facts (file, facts);
-
   g_ptr_array_insert (self->all, (int) banyan_order_search (&self->order, self->all, file), g_object_ref (file));
-  if (folder_shows (self, file))
-    {
-      new = banyan_order_search (&self->order, self->shown, file);
-      g_ptr_array_insert (self->shown, (int) new, file);
-    }
-
-  if (was_shown && new != G_MAXUINT)
-    {
-      /* A move is told as one change of the whole stretch, so GTK finds the same file in it. */
-      if (old != new)
-        g_list_model_items_changed (G_LIST_MODEL (self), MIN (old, new),
-                                    MAX (old, new) - MIN (old, new) + 1, MAX (old, new) - MIN (old, new) + 1);
-      banyan_file_changed (file);
-    }
-  else if (was_shown)
-    g_list_model_items_changed (G_LIST_MODEL (self), old, 1, 0);
-  else if (new != G_MAXUINT)
-    g_list_model_items_changed (G_LIST_MODEL (self), new, 0, 1);
-}
-
-static void
-folder_remove (BanyanFolder *self, BanyanFile *file)
-{
-  g_autoptr (BanyanFile) keep = g_object_ref (file);
-  guint position;
-
-  if (g_ptr_array_find (self->all, file, &position))
-    g_ptr_array_remove_index (self->all, position);
-  if (g_ptr_array_find (self->shown, file, &position))
-    {
-      g_ptr_array_remove_index (self->shown, position);
-      g_list_model_items_changed (G_LIST_MODEL (self), position, 1, 0);
-    }
 }
 
 static void
@@ -375,6 +334,7 @@ reading_delivered (gpointer data)
 
   delivery->job->folder = NULL;
   g_clear_pointer (&self->job, job_unref);
+  self->changes_time = g_get_monotonic_time ();
   folder_replace (self, delivery->entries);
   /* What a file holds may have changed with the rest. */
   for (guint i = 0; i < self->shown->len; i++)
@@ -402,6 +362,7 @@ reading_thread (GTask *task, gpointer source, gpointer data, GCancellable *cance
                                         job->cancellable, &error);
 
   job_deliver (job, reading_delivered, entries, error, TRUE);
+  g_task_return_boolean (task, TRUE);
 }
 
 static void
@@ -421,11 +382,7 @@ folder_read (BanyanFolder *self)
   folder_forget_changes (self);
   self->job = job_new (self);
   if (self->all->len > 0)
-    {
-      self->job->known = g_ptr_array_new_full (self->all->len, g_object_unref);
-      for (guint i = 0; i < self->all->len; i++)
-        g_ptr_array_add (self->job->known, g_object_ref (self->all->pdata[i]));
-    }
+    self->job->known = banyan_known_new (self->all);
   job_start (self->job, reading_thread);
 }
 
@@ -445,12 +402,17 @@ probe_delivered (gpointer data)
   g_autoptr (BanyanFolder) self = NULL;
   g_autoptr (GHashTable) files = NULL; /* name -> the record listed under it, NULL: none */
   g_autoptr (GHashTable) gone = NULL;
+  /* Files that left the list, kept until the model has told so: their addresses must not come again
+   * with new files. And files whose rows may show something else now. */
+  g_autoptr (GPtrArray) removed = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr (GPtrArray) different = g_ptr_array_new_with_free_func (g_object_unref);
 
   if (job->folder == NULL)
     return G_SOURCE_REMOVE;
   self = g_object_ref (job->folder);
   job->folder = NULL;
   g_clear_pointer (&self->job, job_unref);
+  self->changes_time = g_get_monotonic_time ();
 
   files = g_hash_table_new (g_str_hash, g_str_equal);
   gone = g_hash_table_new (g_str_hash, g_str_equal);
@@ -483,6 +445,7 @@ probe_delivered (gpointer data)
       g_hash_table_insert (files, probe->name, old);
       g_hash_table_remove (files, old_name);
       folder_place (self, old, probe->name, &probe->facts);
+      g_ptr_array_add (different, g_object_ref (old));
     }
 
   for (guint i = 0; i < job->probes->len; i++)
@@ -491,8 +454,11 @@ probe_delivered (gpointer data)
       BanyanFile *file = g_hash_table_lookup (files, probe->name);
 
       if (probe->result == BANYAN_PROBE_GONE && file != NULL)
-        folder_remove (self, file);
-      else if (probe->result == BANYAN_PROBE_FOUND && file == NULL)
+        {
+          g_ptr_array_add (removed, g_object_ref (file));
+          g_ptr_array_remove (self->all, file);
+        }
+      else if (probe->result != BANYAN_PROBE_GONE && file == NULL)
         {
           g_autoptr (BanyanFile) new = banyan_file_new (probe->name, &probe->facts);
 
@@ -502,10 +468,18 @@ probe_delivered (gpointer data)
         {
           if (!same_facts (banyan_file_get_facts (file), &probe->facts))
             folder_place (self, file, NULL, &probe->facts);
-          if (banyan_file_is_wanted (file))
-            folder_queue_details (self, file);
+          g_ptr_array_add (different, g_object_ref (file));
         }
     }
+
+  /* All at once: GTK goes through what is selected at every change it is told of. */
+  folder_show (self, folder_filter (self));
+  for (guint i = 0; i < different->len; i++)
+    if (banyan_file_is_wanted (different->pdata[i]))
+      {
+        banyan_file_changed (different->pdata[i]);
+        folder_queue_details (self, different->pdata[i]);
+      }
   folder_schedule_changes (self);
   return G_SOURCE_REMOVE;
 }
@@ -517,6 +491,7 @@ probe_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancell
 
   banyan_probe (job->dir, &job->order, job->probes, job->cancellable);
   job_deliver (job, probe_delivered, NULL, NULL, TRUE);
+  g_task_return_boolean (task, TRUE);
 }
 
 static void
@@ -548,7 +523,6 @@ folder_handle_changes (gpointer data)
   BanyanFolder *self = data;
 
   self->changes_id = 0;
-  self->changes_time = g_get_monotonic_time ();
   if (self->read_again || self->n_events >= FLOOD_EVENTS || g_hash_table_size (self->changed) > FLOOD_NAMES)
     folder_read (self);
   else
@@ -654,6 +628,7 @@ details_thread (GTask *task, gpointer source, gpointer data, GCancellable *cance
 
   banyan_read_details (job->dir, job->details, job->cancellable);
   job_deliver (job, details_delivered, NULL, NULL, TRUE);
+  g_task_return_boolean (task, TRUE);
 }
 
 static gboolean

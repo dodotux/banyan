@@ -22,9 +22,20 @@ typedef struct
   GIcon *icon; /* NULL: could not be read */
 } BanyanDetail;
 
+/* The records a folder has before it is read again, with their names as they were then: the main thread
+ * may rename a record while the reading, given up, still waits for the disk. */
+typedef struct
+{
+  GPtrArray *files; /* owned */
+  GString *names;   /* theirs, in the same order, each with its zero */
+} BanyanKnown;
+
+BanyanKnown *banyan_known_new (GPtrArray *files);
+void banyan_known_free (BanyanKnown *known);
+
 typedef void (*BanyanPartFunc) (GArray *entries, gpointer data);
 
-GArray *banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
+GArray *banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *known,
                             BanyanPartFunc part, gpointer data,
                             GCancellable *cancellable, GError **error);
 

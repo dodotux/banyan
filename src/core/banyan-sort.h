@@ -29,7 +29,8 @@ typedef struct
 typedef struct
 {
   BanyanFile *file; /* owned */
-  gsize key;        /* where its key starts in the buffer of keys */
+  gsize name;       /* where its name starts in the buffer of keys */
+  gsize key;        /* and its key: a thread reads both there, never in the record */
   BanyanFacts facts;
 } BanyanEntry;
 

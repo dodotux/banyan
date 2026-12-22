@@ -6,7 +6,7 @@
  * A folder is read by names and kinds alone. On a local disk the kind comes with the name, so nothing is
  * asked about each file (GLib leaves out the stat when only the name and the type are wanted, and gives a
  * symbolic link as a link when told not to follow it). Sizes and times are read only for an order that
- * needs them.
+ * needs them, file by file after the names: one that cannot be looked at is still listed.
  */
 #include "banyan-reader.h"
 
@@ -17,14 +17,24 @@
 /* The clock is looked at once in so many files. */
 #define PART_FILES 256
 
+/* What a listing alone tells. */
+#define NAME_AND_TYPE G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE
+/* The farthest time that fits in microseconds, in seconds. */
+#define LAST_SECOND (G_MAXINT64 / G_USEC_PER_SEC - 1)
+
+static gboolean
+needs_facts (const BanyanOrder *order)
+{
+  return order->by == BANYAN_SORT_SIZE || order->by == BANYAN_SORT_MODIFIED;
+}
+
 static const char *
 attributes_for (const BanyanOrder *order)
 {
-  if (order->by == BANYAN_SORT_SIZE || order->by == BANYAN_SORT_MODIFIED)
-    return G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE ","
-           G_FILE_ATTRIBUTE_STANDARD_SIZE ","
+  if (needs_facts (order))
+    return NAME_AND_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE ","
            G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC;
-  return G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE;
+  return NAME_AND_TYPE;
 }
 
 static BanyanKind
@@ -50,30 +60,73 @@ kind_of_type (GFileType type)
 static void
 facts_from_info (BanyanFacts *facts, GFileInfo *info)
 {
+  gint64 seconds;
+
   facts->kind = kind_of_type (g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE));
   facts->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  facts->modified = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) * G_USEC_PER_SEC
+  /* Times before 1970 are negative in there. */
+  seconds = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
+  facts->modified = CLAMP (seconds, -LAST_SECOND, LAST_SECOND) * G_USEC_PER_SEC
                     + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
 }
 
-/* A link takes the size and time of its target; a broken one keeps its own. */
-static void
-resolve_link (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable)
+/* Asks the disk about NAME. A link takes the size and time of its target; a broken one keeps its own.
+ * FACTS stay as they are when the file cannot be looked at. */
+static gboolean
+look_at (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable,
+         GError **error)
 {
   g_autoptr (GFile) file = g_file_get_child (dir, name);
-  g_autoptr (GFileInfo) info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NONE,
-                                                  cancellable, NULL);
+  g_autoptr (GFileInfo) info = NULL;
+  g_autoptr (GFileInfo) target_info = NULL;
   BanyanFacts target = { 0 };
 
-  if (info != NULL)
-    facts_from_info (&target, info);
-  if (info == NULL || target.kind == BANYAN_KIND_LINK)
+  /* That it is a link is all a listing by name has to know of the link itself. */
+  if (facts->kind != BANYAN_KIND_LINK || needs_facts (order))
+    {
+      info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
+      if (info == NULL)
+        return FALSE;
+      facts_from_info (facts, info);
+    }
+  if (facts->kind != BANYAN_KIND_LINK)
+    return TRUE;
+  target_info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NONE, cancellable, NULL);
+  if (target_info != NULL)
+    facts_from_info (&target, target_info);
+  if (target_info == NULL || target.kind == BANYAN_KIND_LINK)
     {
       facts->kind = BANYAN_KIND_LINK_BROKEN;
-      return;
+      return TRUE;
     }
   target.kind = target.kind == BANYAN_KIND_FOLDER ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
   *facts = target;
+  return TRUE;
+}
+
+BanyanKnown *
+banyan_known_new (GPtrArray *files)
+{
+  BanyanKnown *known = g_new (BanyanKnown, 1);
+
+  known->files = g_ptr_array_new_full (files->len, g_object_unref);
+  known->names = g_string_sized_new (32 * (gsize) files->len);
+  for (guint i = 0; i < files->len; i++)
+    {
+      const char *name = banyan_file_get_name (files->pdata[i]);
+
+      g_ptr_array_add (known->files, g_object_ref (files->pdata[i]));
+      g_string_append_len (known->names, name, (gssize) strlen (name) + 1);
+    }
+  return known;
+}
+
+void
+banyan_known_free (BanyanKnown *known)
+{
+  g_ptr_array_unref (known->files);
+  g_string_free (known->names, TRUE);
+  g_free (known);
 }
 
 static GArray *
@@ -97,12 +150,13 @@ give_part (GArray *entries, const BanyanOrder *order, GString *keys, BanyanPartF
 
 /*
  * Reads DIR and returns its files in ORDER. A file whose name is in KNOWN (NULL: none) keeps its record.
- * PART (NULL: not wanted) is given the files read so far, sorted, when the reading takes long. Returns
+ * PART (NULL: not wanted) is given the files read so far, sorted, when the reading takes long, and all of
+ * them before the first is looked at. Returns
  * NULL with ERROR when the folder cannot be opened or the reading was cancelled; when it stops halfway,
  * returns the files read before that and sets ERROR too.
  */
 GArray *
-banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
+banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *known,
                     BanyanPartFunc part, gpointer data,
                     GCancellable *cancellable, GError **error)
 {
@@ -112,22 +166,20 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
   g_autoptr (GString) keys = NULL;
   gint64 start = g_get_monotonic_time ();
   GError *failure = NULL;
-  guint given = 0, links = 0;
+  guint given = 0;
+  gboolean look = needs_facts (order);
 
-  enumerator = g_file_enumerate_children (dir, attributes_for (order), G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-                                          cancellable, error);
+  enumerator = g_file_enumerate_children (dir, NAME_AND_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
   if (enumerator == NULL)
     return NULL;
 
-  if (known != NULL && known->len > 0)
+  if (known != NULL)
     {
-      by_name = g_hash_table_new (g_str_hash, g_str_equal);
-      for (guint i = 0; i < known->len; i++)
-        {
-          BanyanFile *file = g_ptr_array_index (known, i);
+      char *name = known->names->str;
 
-          g_hash_table_insert (by_name, (gpointer) banyan_file_get_name (file), file);
-        }
+      by_name = g_hash_table_new (g_str_hash, g_str_equal);
+      for (guint i = 0; i < known->files->len; i++, name += strlen (name) + 1)
+        g_hash_table_insert (by_name, name, known->files->pdata[i]);
     }
 
   entries = banyan_entries_new ();
@@ -143,8 +195,7 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
         break;
       name = g_file_info_get_name (info);
       facts_from_info (&entry.facts, info);
-      if (entry.facts.kind == BANYAN_KIND_LINK)
-        links++;
+      look = look || entry.facts.kind == BANYAN_KIND_LINK;
       if (order->by == BANYAN_SORT_TYPE)
         entry.facts.type = banyan_type_of_name (name, entry.facts.kind);
       if (by_name != NULL)
@@ -153,6 +204,8 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
         g_object_ref (entry.file);
       else
         entry.file = banyan_file_new (name, &entry.facts);
+      entry.name = keys->len;
+      g_string_append_len (keys, name, (gssize) strlen (name) + 1);
       key = banyan_sort_key (name);
       entry.key = keys->len;
       g_string_append_len (keys, key, (gssize) strlen (key) + 1);
@@ -166,20 +219,21 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, GPtrArray *known,
         }
     }
 
-  /* A link may lead to a disk that does not answer. The names are shown before the first is followed. */
-  if (links > 0 && failure == NULL)
+  /* A link may lead to a disk that does not answer: the names are shown before any file is looked at. */
+  if (look && failure == NULL)
     {
       if (part != NULL && given < entries->len)
         give_part (entries, order, keys, part, data);
       for (guint i = 0; i < entries->len && !g_cancellable_is_cancelled (cancellable); i++)
         {
           BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
+          const char *name = keys->str + entry->name;
 
-          if (entry->facts.kind != BANYAN_KIND_LINK)
+          if (entry->facts.kind != BANYAN_KIND_LINK && !needs_facts (order))
             continue;
-          resolve_link (dir, banyan_file_get_name (entry->file), order, &entry->facts, cancellable);
+          look_at (dir, name, order, &entry->facts, cancellable, NULL);
           if (order->by == BANYAN_SORT_TYPE)
-            entry->facts.type = banyan_type_of_name (banyan_file_get_name (entry->file), entry->facts.kind);
+            entry->facts.type = banyan_type_of_name (name, entry->facts.kind);
         }
     }
 
@@ -218,21 +272,15 @@ banyan_probe (GFile *dir, const BanyanOrder *order, GArray *probes, GCancellable
   for (guint i = 0; i < probes->len; i++)
     {
       BanyanProbe *probe = &g_array_index (probes, BanyanProbe, i);
-      g_autoptr (GFile) file = g_file_get_child (dir, probe->name);
       g_autoptr (GError) error = NULL;
-      g_autoptr (GFileInfo) info = g_file_query_info (file, attributes_for (order),
-                                                      G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, &error);
 
-      if (info == NULL)
-        {
-          probe->result = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ? BANYAN_PROBE_GONE
-                                                                                   : BANYAN_PROBE_FAILED;
-          continue;
-        }
-      probe->result = BANYAN_PROBE_FOUND;
-      facts_from_info (&probe->facts, info);
-      if (probe->facts.kind == BANYAN_KIND_LINK)
-        resolve_link (dir, probe->name, order, &probe->facts, cancellable);
+      /* What a file is that cannot be looked at. */
+      probe->facts.kind = BANYAN_KIND_OTHER;
+      if (look_at (dir, probe->name, order, &probe->facts, cancellable, &error))
+        probe->result = BANYAN_PROBE_FOUND;
+      else
+        probe->result = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ? BANYAN_PROBE_GONE
+                                                                                 : BANYAN_PROBE_FAILED;
       if (order->by == BANYAN_SORT_TYPE)
         probe->facts.type = banyan_type_of_name (probe->name, probe->facts.kind);
     }

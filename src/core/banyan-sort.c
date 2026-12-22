@@ -98,8 +98,8 @@ compare_entries (gconstpointer a, gconstpointer b, gpointer data)
   const SortData *sort = data;
 
   return banyan_order_compare (sort->order,
-                               banyan_file_get_name (entry_a->file), sort->keys + entry_a->key, &entry_a->facts,
-                               banyan_file_get_name (entry_b->file), sort->keys + entry_b->key, &entry_b->facts);
+                               sort->keys + entry_a->name, sort->keys + entry_a->key, &entry_a->facts,
+                               sort->keys + entry_b->name, sort->keys + entry_b->key, &entry_b->facts);
 }
 
 void
