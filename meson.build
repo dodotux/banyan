@@ -1,20 +1,34 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 The Dodotux authors
 #
-# Banyan, the file manager of Dodotux (docs/interface.md). The first commit holds an empty window; the
-# folder model, the columns and the previews come step by step. C and GTK 4, no libadwaita.
+# Banyan, the file manager of Dodotux (docs/interface.md). C and GTK 4, no libadwaita.
+#   src/core/     the model of a folder: GIO only, no display; the desktop will use it too
+#   src/ui/       widgets shared with the desktop
+#   src/manager/  the program
+# core and ui see no header of the manager: each is given only the directories it may include.
 project('banyan', 'c',
   version: '0.1.0',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 1.0',
   default_options: ['c_std=gnu11', 'warning_level=2', 'prefix=/usr'])
 
+# 2.76: the GLib of the oldest GTK named below; what later versions deprecate is still used.
 add_project_arguments('-DG_LOG_DOMAIN="banyan"', '-Wno-unused-parameter',
+  '-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_76', '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_76',
   '-DBANYAN_VERSION="@0@"'.format(meson.project_version()),
   language: 'c')
 
+gio = dependency('gio-2.0', version: '>= 2.76')
 # 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
 gtk = dependency('gtk4', version: '>= 4.14')
+
+core_lib = static_library('banyan-core',
+  'src/core/banyan-file.c',
+  'src/core/banyan-folder.c',
+  'src/core/banyan-reader.c',
+  'src/core/banyan-sort.c',
+  dependencies: gio)
+core = declare_dependency(link_with: core_lib, include_directories: 'src/core', dependencies: gio)
 
 banyan = executable('banyan',
   'src/manager/banyan-main.c',

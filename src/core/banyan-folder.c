@@ -1,0 +1,918 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * The files of one folder as a list model: read in a thread, kept in order, corrected one file at a time
+ * as the folder changes on the disk.
+ *
+ * At most one job touches the list at a time: a reading (the whole folder) or a probe (a few names that
+ * changed). Changes seen while a job runs wait for its end. What the disk says about a name is asked anew
+ * after each change, so the order in which changes are reported does not matter. A second job, on its
+ * own, reads the icons of the files shown by rows.
+ *
+ * A file keeps its record as long as it is in the folder, through a new order and a rename: selections
+ * and scroll positions of GTK hang on it.
+ *
+ * GLib does not tell when the kernel dropped changes because too many came at once, but that takes
+ * thousands of them: after a flood the folder is read again and the list is given the difference.
+ */
+#include "banyan-folder.h"
+#include "banyan-reader.h"
+
+#include <string.h>
+
+/* Changes are collected for this long; while they keep coming, for up to the longest time. */
+#define CHANGES_MSEC 80
+#define CHANGES_MSEC_MAX 2000
+/* More names than this changed at once: reading the folder again costs less than looking for each. */
+#define FLOOD_NAMES 100
+/* So many events may hide that others were dropped (the kernel's queue holds 16384 by default). */
+#define FLOOD_EVENTS 4096
+/* Icons read by one job: those of the rows that fit on a screen. */
+#define DETAILS_AT_ONCE 64
+
+typedef struct
+{
+  gatomicrefcount ref_count;
+  BanyanFolder *folder; /* main thread only; NULL: nobody wants the result any more */
+  GMainContext *context;
+  GCancellable *cancellable;
+  GFile *dir;
+  BanyanOrder order;
+  GPtrArray *known;    /* a reading: records to keep, NULL when the list was empty */
+  GArray *probes;      /* a probe: BanyanProbe */
+  GHashTable *renamed; /* a probe: new name -> old name */
+  GArray *details;     /* icons: BanyanDetail */
+} Job;
+
+/* From the thread of a job to the main one. */
+typedef struct
+{
+  Job *job;
+  GArray *entries;
+  GError *error;
+  gboolean last;
+} Delivery;
+
+struct _BanyanFolder
+{
+  GObject parent_instance;
+
+  GFile *dir;
+  GFileMonitor *monitor;
+  BanyanOrder order;
+  gboolean show_hidden;
+
+  GPtrArray *all;   /* owned records, in order */
+  GPtrArray *shown; /* those the model gives out, borrowed from ALL */
+  BanyanFolderState state;
+  GError *error;
+  gboolean loaded; /* banyan_folder_load() was called */
+
+  Job *job;
+  GHashTable *changed; /* names to look at again */
+  GHashTable *renamed; /* new name -> old name */
+  guint n_events;
+  gboolean read_again;
+  guint changes_id;
+  guint changes_msec;
+  gint64 changes_time;
+
+  Job *details_job;
+  GPtrArray *details_queue;
+  guint details_id;
+};
+
+enum
+{
+  PROP_0,
+  PROP_DIR,
+  PROP_SHOW_HIDDEN,
+  PROP_SORT_BY,
+  PROP_SORT_REVERSED,
+  PROP_FOLDERS_FIRST,
+  PROP_STATE,
+  N_PROPS
+};
+
+static GParamSpec *props[N_PROPS];
+
+static void banyan_folder_list_model_init (GListModelInterface *iface);
+static void folder_schedule_changes (BanyanFolder *self);
+static void folder_queue_details (BanyanFolder *self, BanyanFile *file);
+
+G_DEFINE_ENUM_TYPE (BanyanFolderState, banyan_folder_state,
+                    G_DEFINE_ENUM_VALUE (BANYAN_FOLDER_READING, "reading"),
+                    G_DEFINE_ENUM_VALUE (BANYAN_FOLDER_READY, "ready"),
+                    G_DEFINE_ENUM_VALUE (BANYAN_FOLDER_FAILED, "failed"))
+
+G_DEFINE_FINAL_TYPE_WITH_CODE (BanyanFolder, banyan_folder, G_TYPE_OBJECT,
+                               G_IMPLEMENT_INTERFACE (G_TYPE_LIST_MODEL, banyan_folder_list_model_init))
+
+/* Jobs */
+
+static Job *
+job_new (BanyanFolder *self)
+{
+  Job *job = g_new0 (Job, 1);
+
+  g_atomic_ref_count_init (&job->ref_count);
+  job->folder = self;
+  job->context = g_main_context_ref_thread_default ();
+  job->cancellable = g_cancellable_new ();
+  job->dir = g_object_ref (self->dir);
+  job->order = self->order;
+  return job;
+}
+
+static Job *
+job_ref (Job *job)
+{
+  g_atomic_ref_count_inc (&job->ref_count);
+  return job;
+}
+
+static void
+job_unref (gpointer data)
+{
+  Job *job = data;
+
+  if (!g_atomic_ref_count_dec (&job->ref_count))
+    return;
+  g_main_context_unref (job->context);
+  g_object_unref (job->cancellable);
+  g_object_unref (job->dir);
+  g_clear_pointer (&job->known, g_ptr_array_unref);
+  g_clear_pointer (&job->probes, g_array_unref);
+  g_clear_pointer (&job->renamed, g_hash_table_unref);
+  g_clear_pointer (&job->details, g_array_unref);
+  g_free (job);
+}
+
+static void
+job_start (Job *job, GTaskThreadFunc func)
+{
+  g_autoptr (GTask) task = g_task_new (NULL, NULL, NULL, NULL);
+
+  g_task_set_task_data (task, job_ref (job), job_unref);
+  g_task_run_in_thread (task, func);
+}
+
+/* The folder goes on without this job: its results are thrown away. */
+static void
+job_abandon (Job **job)
+{
+  if (*job == NULL)
+    return;
+  (*job)->folder = NULL;
+  g_cancellable_cancel ((*job)->cancellable);
+  g_clear_pointer (job, job_unref);
+}
+
+static void
+delivery_free (gpointer data)
+{
+  Delivery *delivery = data;
+
+  job_unref (delivery->job);
+  g_clear_pointer (&delivery->entries, g_array_unref);
+  g_clear_error (&delivery->error);
+  g_free (delivery);
+}
+
+/* Deliveries of a job arrive in the order they were sent. Drawing and input go before them. */
+static void
+job_deliver (Job *job, GSourceFunc func, GArray *entries, GError *error, gboolean last)
+{
+  g_autoptr (GSource) source = g_idle_source_new ();
+  Delivery *delivery = g_new0 (Delivery, 1);
+
+  delivery->job = job_ref (job);
+  delivery->entries = entries;
+  delivery->error = error;
+  delivery->last = last;
+  g_source_set_static_name (source, "[banyan] folder job");
+  g_source_set_callback (source, func, delivery, delivery_free);
+  g_source_attach (source, job->context);
+}
+
+/* The list */
+
+static gboolean
+folder_shows (BanyanFolder *self, BanyanFile *file)
+{
+  return self->show_hidden || !banyan_file_is_hidden (file);
+}
+
+/* Gives out SHOWN (taken) and tells what differs from before in one signal. */
+static void
+folder_show (BanyanFolder *self, GPtrArray *shown)
+{
+  g_autoptr (GPtrArray) old = self->shown;
+  guint start = 0, end = 0, shorter = MIN (old->len, shown->len);
+
+  while (start < shorter && old->pdata[start] == shown->pdata[start])
+    start++;
+  while (end < shorter - start && old->pdata[old->len - 1 - end] == shown->pdata[shown->len - 1 - end])
+    end++;
+  self->shown = shown;
+  if (old->len != shown->len || start < shown->len)
+    g_list_model_items_changed (G_LIST_MODEL (self), start, old->len - start - end, shown->len - start - end);
+}
+
+static GPtrArray *
+folder_filter (BanyanFolder *self)
+{
+  guint n = 0;
+  GPtrArray *shown;
+
+  for (guint i = 0; i < self->all->len; i++)
+    n += folder_shows (self, self->all->pdata[i]);
+  shown = g_ptr_array_sized_new (n);
+  for (guint i = 0; i < self->all->len; i++)
+    if (folder_shows (self, self->all->pdata[i]))
+      g_ptr_array_add (shown, self->all->pdata[i]);
+  return shown;
+}
+
+/* The list becomes ENTRIES (NULL: empty). */
+static void
+folder_replace (BanyanFolder *self, GArray *entries)
+{
+  guint n = entries != NULL ? entries->len : 0;
+  g_autoptr (GPtrArray) old = self->all;
+  g_autoptr (GPtrArray) different = g_ptr_array_new_with_free_func (g_object_unref);
+
+  self->all = g_ptr_array_new_full (n, g_object_unref);
+  for (guint i = 0; i < n; i++)
+    {
+      const BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
+
+      if (banyan_file_is_wanted (entry->file) && banyan_file_get_kind (entry->file) != entry->facts.kind)
+        g_ptr_array_add (different, g_object_ref (entry->file));
+      banyan_file_set_facts (entry->file, &entry->facts);
+      g_ptr_array_add (self->all, g_object_ref (entry->file));
+    }
+  folder_show (self, folder_filter (self));
+  for (guint i = 0; i < different->len; i++)
+    banyan_file_changed (different->pdata[i]);
+}
+
+/* Puts FILE where it belongs by its NAME (NULL: the same) and FACTS now; a file not in the list yet is
+ * added. */
+static void
+folder_place (BanyanFolder *self, BanyanFile *file, const char *name, const BanyanFacts *facts)
+{
+  g_autoptr (BanyanFile) keep = g_object_ref (file);
+  guint old, new = G_MAXUINT;
+  gboolean was_shown;
+
+  if (g_ptr_array_find (self->all, file, &old))
+    g_ptr_array_remove_index (self->all, old);
+  was_shown = g_ptr_array_find (self->shown, file, &old);
+  if (was_shown)
+    g_ptr_array_remove_index (self->shown, old);
+
+  if (name != NULL)
+    banyan_file_set_name (file, name);
+  banyan_file_set_facts (file, facts);
+
+  g_ptr_array_insert (self->all, (int) banyan_order_search (&self->order, self->all, file), g_object_ref (file));
+  if (folder_shows (self, file))
+    {
+      new = banyan_order_search (&self->order, self->shown, file);
+      g_ptr_array_insert (self->shown, (int) new, file);
+    }
+
+  if (was_shown && new != G_MAXUINT)
+    {
+      /* A move is told as one change of the whole stretch, so GTK finds the same file in it. */
+      if (old != new)
+        g_list_model_items_changed (G_LIST_MODEL (self), MIN (old, new),
+                                    MAX (old, new) - MIN (old, new) + 1, MAX (old, new) - MIN (old, new) + 1);
+      banyan_file_changed (file);
+    }
+  else if (was_shown)
+    g_list_model_items_changed (G_LIST_MODEL (self), old, 1, 0);
+  else if (new != G_MAXUINT)
+    g_list_model_items_changed (G_LIST_MODEL (self), new, 0, 1);
+}
+
+static void
+folder_remove (BanyanFolder *self, BanyanFile *file)
+{
+  g_autoptr (BanyanFile) keep = g_object_ref (file);
+  guint position;
+
+  if (g_ptr_array_find (self->all, file, &position))
+    g_ptr_array_remove_index (self->all, position);
+  if (g_ptr_array_find (self->shown, file, &position))
+    {
+      g_ptr_array_remove_index (self->shown, position);
+      g_list_model_items_changed (G_LIST_MODEL (self), position, 1, 0);
+    }
+}
+
+static void
+folder_set_state (BanyanFolder *self, BanyanFolderState state, const GError *error)
+{
+  g_clear_error (&self->error);
+  if (error != NULL)
+    self->error = g_error_copy (error);
+  if (self->state == state && error == NULL)
+    return;
+  self->state = state;
+  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_STATE]);
+}
+
+/* Reading the whole folder */
+
+static gboolean
+reading_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  g_autoptr (BanyanFolder) self = NULL;
+
+  if (delivery->job->folder == NULL)
+    return G_SOURCE_REMOVE;
+  self = g_object_ref (delivery->job->folder);
+  if (!delivery->last)
+    {
+      folder_replace (self, delivery->entries);
+      return G_SOURCE_REMOVE;
+    }
+
+  delivery->job->folder = NULL;
+  g_clear_pointer (&self->job, job_unref);
+  folder_replace (self, delivery->entries);
+  /* What a file holds may have changed with the rest. */
+  for (guint i = 0; i < self->shown->len; i++)
+    if (banyan_file_is_wanted (self->shown->pdata[i]))
+      folder_queue_details (self, self->shown->pdata[i]);
+  folder_set_state (self, delivery->error != NULL ? BANYAN_FOLDER_FAILED : BANYAN_FOLDER_READY, delivery->error);
+  folder_schedule_changes (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+reading_part (GArray *entries, gpointer data)
+{
+  job_deliver (data, reading_delivered, entries, NULL, FALSE);
+}
+
+static void
+reading_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+  GError *error = NULL;
+  GArray *entries = banyan_read_folder (job->dir, &job->order, job->known,
+                                        job->known == NULL ? reading_part : NULL, job,
+                                        job->cancellable, &error);
+
+  job_deliver (job, reading_delivered, entries, error, TRUE);
+}
+
+static void
+folder_forget_changes (BanyanFolder *self)
+{
+  g_clear_handle_id (&self->changes_id, g_source_remove);
+  g_hash_table_remove_all (self->changed);
+  g_hash_table_remove_all (self->renamed);
+  self->n_events = 0;
+  self->read_again = FALSE;
+}
+
+static void
+folder_read (BanyanFolder *self)
+{
+  job_abandon (&self->job);
+  folder_forget_changes (self);
+  self->job = job_new (self);
+  if (self->all->len > 0)
+    {
+      self->job->known = g_ptr_array_new_full (self->all->len, g_object_unref);
+      for (guint i = 0; i < self->all->len; i++)
+        g_ptr_array_add (self->job->known, g_object_ref (self->all->pdata[i]));
+    }
+  job_start (self->job, reading_thread);
+}
+
+/* Looking at a few names */
+
+static gboolean
+same_facts (const BanyanFacts *a, const BanyanFacts *b)
+{
+  return a->kind == b->kind && a->size == b->size && a->modified == b->modified && a->type == b->type;
+}
+
+static gboolean
+probe_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  Job *job = delivery->job;
+  g_autoptr (BanyanFolder) self = NULL;
+  g_autoptr (GHashTable) files = NULL; /* name -> the record listed under it, NULL: none */
+  g_autoptr (GHashTable) gone = NULL;
+
+  if (job->folder == NULL)
+    return G_SOURCE_REMOVE;
+  self = g_object_ref (job->folder);
+  job->folder = NULL;
+  g_clear_pointer (&self->job, job_unref);
+
+  files = g_hash_table_new (g_str_hash, g_str_equal);
+  gone = g_hash_table_new (g_str_hash, g_str_equal);
+  for (guint i = 0; i < job->probes->len; i++)
+    {
+      BanyanProbe *probe = &g_array_index (job->probes, BanyanProbe, i);
+
+      g_hash_table_insert (files, probe->name, NULL);
+      if (probe->result == BANYAN_PROBE_GONE)
+        g_hash_table_add (gone, probe->name);
+    }
+  for (guint i = 0; i < self->all->len; i++)
+    {
+      gpointer name;
+
+      if (g_hash_table_lookup_extended (files, banyan_file_get_name (self->all->pdata[i]), &name, NULL))
+        g_hash_table_insert (files, name, self->all->pdata[i]);
+    }
+
+  /* Renames first: the file under a new name is the record of the old one. */
+  for (guint i = 0; i < job->probes->len; i++)
+    {
+      BanyanProbe *probe = &g_array_index (job->probes, BanyanProbe, i);
+      const char *old_name = g_hash_table_lookup (job->renamed, probe->name);
+      BanyanFile *old = old_name != NULL ? g_hash_table_lookup (files, old_name) : NULL;
+
+      if (probe->result != BANYAN_PROBE_FOUND || old == NULL || !g_hash_table_contains (gone, old_name)
+          || g_hash_table_lookup (files, probe->name) != NULL)
+        continue;
+      g_hash_table_insert (files, probe->name, old);
+      g_hash_table_remove (files, old_name);
+      folder_place (self, old, probe->name, &probe->facts);
+    }
+
+  for (guint i = 0; i < job->probes->len; i++)
+    {
+      BanyanProbe *probe = &g_array_index (job->probes, BanyanProbe, i);
+      BanyanFile *file = g_hash_table_lookup (files, probe->name);
+
+      if (probe->result == BANYAN_PROBE_GONE && file != NULL)
+        folder_remove (self, file);
+      else if (probe->result == BANYAN_PROBE_FOUND && file == NULL)
+        {
+          g_autoptr (BanyanFile) new = banyan_file_new (probe->name, &probe->facts);
+
+          folder_place (self, new, NULL, &probe->facts);
+        }
+      else if (probe->result == BANYAN_PROBE_FOUND)
+        {
+          if (!same_facts (banyan_file_get_facts (file), &probe->facts))
+            folder_place (self, file, NULL, &probe->facts);
+          if (banyan_file_is_wanted (file))
+            folder_queue_details (self, file);
+        }
+    }
+  folder_schedule_changes (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+probe_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+
+  banyan_probe (job->dir, &job->order, job->probes, job->cancellable);
+  job_deliver (job, probe_delivered, NULL, NULL, TRUE);
+}
+
+static void
+folder_probe (BanyanFolder *self)
+{
+  GHashTableIter iter;
+  gpointer name;
+
+  self->job = job_new (self);
+  self->job->probes = banyan_probes_new ();
+  g_hash_table_iter_init (&iter, self->changed);
+  while (g_hash_table_iter_next (&iter, &name, NULL))
+    {
+      BanyanProbe probe = { .name = g_strdup (name) };
+
+      g_array_append_val (self->job->probes, probe);
+    }
+  self->job->renamed = g_steal_pointer (&self->renamed);
+  self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  folder_forget_changes (self);
+  job_start (self->job, probe_thread);
+}
+
+/* Changes on the disk */
+
+static gboolean
+folder_handle_changes (gpointer data)
+{
+  BanyanFolder *self = data;
+
+  self->changes_id = 0;
+  self->changes_time = g_get_monotonic_time ();
+  if (self->read_again || self->n_events >= FLOOD_EVENTS || g_hash_table_size (self->changed) > FLOOD_NAMES)
+    folder_read (self);
+  else
+    folder_probe (self);
+  return G_SOURCE_REMOVE;
+}
+
+/* The timer lives only while there is something to look at. */
+static void
+folder_schedule_changes (BanyanFolder *self)
+{
+  gint64 quiet;
+
+  if (self->job != NULL || self->changes_id != 0 || (g_hash_table_size (self->changed) == 0 && !self->read_again))
+    return;
+  quiet = (g_get_monotonic_time () - self->changes_time) / 1000;
+  if (quiet < 2 * (gint64) self->changes_msec)
+    self->changes_msec = MIN (2 * self->changes_msec, CHANGES_MSEC_MAX);
+  else
+    self->changes_msec = CHANGES_MSEC;
+  self->changes_id = g_timeout_add (self->changes_msec, folder_handle_changes, self);
+  g_source_set_name_by_id (self->changes_id, "[banyan] folder changes");
+}
+
+static void
+folder_note_change (BanyanFolder *self, GFile *file)
+{
+  if (file == NULL)
+    return;
+  if (g_file_equal (file, self->dir))
+    self->read_again = TRUE;
+  else
+    g_hash_table_add (self->changed, g_file_get_basename (file));
+}
+
+static void
+folder_note_rename (BanyanFolder *self, GFile *from, GFile *to)
+{
+  g_autofree char *old = g_file_get_basename (from);
+  char *first = g_strdup (g_hash_table_lookup (self->renamed, old));
+
+  /* a became b, then b became c: c was a. */
+  g_hash_table_remove (self->renamed, old);
+  g_hash_table_insert (self->renamed, g_file_get_basename (to), first != NULL ? first : g_steal_pointer (&old));
+}
+
+static void
+folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, BanyanFolder *self)
+{
+  /* A file being written says so many times; the end of the writing has an event of its own. */
+  if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
+    return;
+  self->n_events++;
+  folder_note_change (self, file);
+  folder_note_change (self, other);
+  if (event == G_FILE_MONITOR_EVENT_RENAMED && other != NULL)
+    folder_note_rename (self, file, other);
+  folder_schedule_changes (self);
+}
+
+/* Icons for the rows on the screen */
+
+static gboolean folder_start_details (gpointer data);
+
+static void
+folder_schedule_details (BanyanFolder *self)
+{
+  if (self->details_job != NULL || self->details_id != 0 || self->details_queue->len == 0)
+    return;
+  self->details_id = g_idle_add (folder_start_details, self);
+  g_source_set_name_by_id (self->details_id, "[banyan] folder icons");
+}
+
+static gboolean
+details_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  Job *job = delivery->job;
+  g_autoptr (BanyanFolder) self = NULL;
+
+  if (job->folder == NULL)
+    return G_SOURCE_REMOVE;
+  self = g_object_ref (job->folder);
+  job->folder = NULL;
+  g_clear_pointer (&self->details_job, job_unref);
+  for (guint i = 0; i < job->details->len; i++)
+    {
+      BanyanDetail *detail = &g_array_index (job->details, BanyanDetail, i);
+
+      if (detail->icon == NULL || !banyan_file_is_wanted (detail->file))
+        continue;
+      banyan_file_take_icon (detail->file, g_steal_pointer (&detail->icon));
+      banyan_file_changed (detail->file);
+    }
+  folder_schedule_details (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+details_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+
+  banyan_read_details (job->dir, job->details, job->cancellable);
+  job_deliver (job, details_delivered, NULL, NULL, TRUE);
+}
+
+static gboolean
+folder_start_details (gpointer data)
+{
+  BanyanFolder *self = data;
+  guint taken = 0;
+
+  self->details_id = 0;
+  self->details_job = job_new (self);
+  self->details_job->details = banyan_details_new ();
+  while (taken < self->details_queue->len && self->details_job->details->len < DETAILS_AT_ONCE)
+    {
+      BanyanFile *file = self->details_queue->pdata[taken++];
+      BanyanDetail detail = { 0 };
+
+      /* Its row went off the screen while it waited. */
+      if (!banyan_file_is_wanted (file))
+        continue;
+      detail.file = g_object_ref (file);
+      detail.name = g_strdup (banyan_file_get_name (file));
+      g_array_append_val (self->details_job->details, detail);
+    }
+  g_ptr_array_remove_range (self->details_queue, 0, taken);
+  if (self->details_job->details->len > 0)
+    job_start (self->details_job, details_thread);
+  else
+    job_abandon (&self->details_job);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+folder_queue_details (BanyanFolder *self, BanyanFile *file)
+{
+  if (g_ptr_array_find (self->details_queue, file, NULL))
+    return;
+  g_ptr_array_add (self->details_queue, g_object_ref (file));
+  folder_schedule_details (self);
+}
+
+/* A row shows FILE: its icon is read, and kept until the last such row lets it go. */
+void
+banyan_folder_want_details (BanyanFolder *self, BanyanFile *file)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  banyan_file_want (file);
+  if (!banyan_file_has_details (file))
+    folder_queue_details (self, file);
+}
+
+void
+banyan_folder_drop_details (BanyanFolder *self, BanyanFile *file)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  if (banyan_file_unwant (file) == 0)
+    banyan_file_take_icon (file, NULL);
+}
+
+/* The object */
+
+static GType
+banyan_folder_get_item_type (GListModel *model)
+{
+  return BANYAN_TYPE_FILE;
+}
+
+static guint
+banyan_folder_get_n_items (GListModel *model)
+{
+  return BANYAN_FOLDER (model)->shown->len;
+}
+
+static gpointer
+banyan_folder_get_item (GListModel *model, guint position)
+{
+  BanyanFolder *self = BANYAN_FOLDER (model);
+
+  return position < self->shown->len ? g_object_ref (self->shown->pdata[position]) : NULL;
+}
+
+static void
+banyan_folder_list_model_init (GListModelInterface *iface)
+{
+  iface->get_item_type = banyan_folder_get_item_type;
+  iface->get_n_items = banyan_folder_get_n_items;
+  iface->get_item = banyan_folder_get_item;
+}
+
+static void
+banyan_folder_get_property (GObject *object, guint prop_id, GValue *value, GParamSpec *pspec)
+{
+  BanyanFolder *self = BANYAN_FOLDER (object);
+
+  switch (prop_id)
+    {
+    case PROP_DIR:
+      g_value_set_object (value, self->dir);
+      break;
+    case PROP_SHOW_HIDDEN:
+      g_value_set_boolean (value, self->show_hidden);
+      break;
+    case PROP_SORT_BY:
+      g_value_set_enum (value, self->order.by);
+      break;
+    case PROP_SORT_REVERSED:
+      g_value_set_boolean (value, self->order.reversed);
+      break;
+    case PROP_FOLDERS_FIRST:
+      g_value_set_boolean (value, self->order.folders_first);
+      break;
+    case PROP_STATE:
+      g_value_set_enum (value, self->state);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+    }
+}
+
+static void
+banyan_folder_set_property (GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec)
+{
+  BanyanFolder *self = BANYAN_FOLDER (object);
+  BanyanOrder order = self->order;
+  gboolean show_hidden = self->show_hidden;
+
+  switch (prop_id)
+    {
+    case PROP_DIR:
+      self->dir = g_value_dup_object (value);
+      return;
+    case PROP_SHOW_HIDDEN:
+      show_hidden = g_value_get_boolean (value);
+      break;
+    case PROP_SORT_BY:
+      order.by = g_value_get_enum (value);
+      break;
+    case PROP_SORT_REVERSED:
+      order.reversed = g_value_get_boolean (value);
+      break;
+    case PROP_FOLDERS_FIRST:
+      order.folders_first = g_value_get_boolean (value);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+      return;
+    }
+
+  if (show_hidden != self->show_hidden)
+    {
+      self->show_hidden = show_hidden;
+      folder_show (self, folder_filter (self));
+      g_object_notify_by_pspec (object, pspec);
+    }
+  else if (order.by != self->order.by || order.reversed != self->order.reversed
+           || order.folders_first != self->order.folders_first)
+    {
+      self->order = order;
+      /* Keys and facts are not kept, so a new order reads the folder again; the records stay. */
+      if (self->loaded)
+        folder_read (self);
+      g_object_notify_by_pspec (object, pspec);
+    }
+}
+
+static void
+banyan_folder_dispose (GObject *object)
+{
+  BanyanFolder *self = BANYAN_FOLDER (object);
+
+  job_abandon (&self->job);
+  job_abandon (&self->details_job);
+  g_clear_handle_id (&self->changes_id, g_source_remove);
+  g_clear_handle_id (&self->details_id, g_source_remove);
+  if (self->monitor != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (self->monitor, self);
+      g_file_monitor_cancel (self->monitor);
+      g_clear_object (&self->monitor);
+    }
+  G_OBJECT_CLASS (banyan_folder_parent_class)->dispose (object);
+}
+
+static void
+banyan_folder_finalize (GObject *object)
+{
+  BanyanFolder *self = BANYAN_FOLDER (object);
+
+  g_ptr_array_unref (self->shown);
+  g_ptr_array_unref (self->all);
+  g_ptr_array_unref (self->details_queue);
+  g_hash_table_unref (self->changed);
+  g_hash_table_unref (self->renamed);
+  g_clear_error (&self->error);
+  g_clear_object (&self->dir);
+  G_OBJECT_CLASS (banyan_folder_parent_class)->finalize (object);
+}
+
+static void
+banyan_folder_class_init (BanyanFolderClass *klass)
+{
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  const GParamFlags flags = G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY;
+
+  object_class->get_property = banyan_folder_get_property;
+  object_class->set_property = banyan_folder_set_property;
+  object_class->dispose = banyan_folder_dispose;
+  object_class->finalize = banyan_folder_finalize;
+
+  props[PROP_DIR] = g_param_spec_object ("dir", NULL, NULL, G_TYPE_FILE,
+                                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY | G_PARAM_STATIC_STRINGS);
+  props[PROP_SHOW_HIDDEN] = g_param_spec_boolean ("show-hidden", NULL, NULL, FALSE, flags);
+  props[PROP_SORT_BY] = g_param_spec_enum ("sort-by", NULL, NULL, BANYAN_TYPE_SORT_BY, BANYAN_SORT_NAME, flags);
+  props[PROP_SORT_REVERSED] = g_param_spec_boolean ("sort-reversed", NULL, NULL, FALSE, flags);
+  props[PROP_FOLDERS_FIRST] = g_param_spec_boolean ("folders-first", NULL, NULL, TRUE, flags);
+  props[PROP_STATE] = g_param_spec_enum ("state", NULL, NULL, BANYAN_TYPE_FOLDER_STATE, BANYAN_FOLDER_READING,
+                                         G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+  g_object_class_install_properties (object_class, N_PROPS, props);
+}
+
+static void
+banyan_folder_init (BanyanFolder *self)
+{
+  self->order.folders_first = TRUE;
+  self->all = g_ptr_array_new_with_free_func (g_object_unref);
+  self->shown = g_ptr_array_new ();
+  self->details_queue = g_ptr_array_new_with_free_func (g_object_unref);
+  self->changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  self->changes_msec = CHANGES_MSEC;
+  self->changes_time = G_MININT64 / 2;
+}
+
+/* The folder is not read yet: set the order first, then banyan_folder_load(). */
+BanyanFolder *
+banyan_folder_new (GFile *dir)
+{
+  return g_object_new (BANYAN_TYPE_FOLDER, "dir", dir, NULL);
+}
+
+void
+banyan_folder_load (BanyanFolder *self)
+{
+  g_autoptr (GError) error = NULL;
+
+  g_return_if_fail (BANYAN_IS_FOLDER (self) && !self->loaded);
+
+  self->loaded = TRUE;
+  /* Watched before it is read, so that no change falls between the two. */
+  self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
+  if (self->monitor != NULL)
+    g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
+  else
+    g_debug ("the folder is not watched: %s", error->message);
+  folder_read (self);
+}
+
+GFile *
+banyan_folder_get_dir (BanyanFolder *self)
+{
+  return self->dir;
+}
+
+BanyanFolderState
+banyan_folder_get_state (BanyanFolder *self)
+{
+  return self->state;
+}
+
+const GError *
+banyan_folder_get_error (BanyanFolder *self)
+{
+  return self->error;
+}
+
+/* The files the folder holds and the model does not give out. */
+guint
+banyan_folder_get_n_hidden (BanyanFolder *self)
+{
+  return self->all->len - self->shown->len;
+}
+
+gboolean
+banyan_folder_find (BanyanFolder *self, const char *name, guint *position)
+{
+  for (guint i = 0; i < self->shown->len; i++)
+    if (strcmp (banyan_file_get_name (self->shown->pdata[i]), name) == 0)
+      {
+        if (position != NULL)
+          *position = i;
+        return TRUE;
+      }
+  return FALSE;
+}

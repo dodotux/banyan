@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+#pragma once
+
+#include <gio/gio.h>
+
+G_BEGIN_DECLS
+
+typedef enum
+{
+  BANYAN_KIND_FILE,
+  BANYAN_KIND_FOLDER,
+  BANYAN_KIND_LINK, /* a symbolic link whose target is not known yet */
+  BANYAN_KIND_LINK_FILE,
+  BANYAN_KIND_LINK_FOLDER,
+  BANYAN_KIND_LINK_BROKEN,
+  BANYAN_KIND_OTHER, /* a device, a socket, a pipe */
+} BanyanKind;
+
+/* What an order compares, beside the name. */
+typedef struct
+{
+  const char *type; /* interned; NULL: not read */
+  gint64 size;
+  gint64 modified; /* microseconds since the epoch */
+  BanyanKind kind;
+} BanyanFacts;
+
+#define BANYAN_TYPE_FILE (banyan_file_get_type ())
+G_DECLARE_FINAL_TYPE (BanyanFile, banyan_file, BANYAN, FILE, GObject)
+
+BanyanFile *banyan_file_new (const char *name, const BanyanFacts *facts);
+
+const char *banyan_file_get_name (BanyanFile *self);
+char *banyan_file_dup_display_name (BanyanFile *self);
+BanyanKind banyan_file_get_kind (BanyanFile *self);
+const BanyanFacts *banyan_file_get_facts (BanyanFile *self);
+gboolean banyan_file_is_folder (BanyanFile *self);
+gboolean banyan_file_is_hidden (BanyanFile *self);
+GIcon *banyan_file_dup_icon (BanyanFile *self);
+gboolean banyan_file_has_details (BanyanFile *self);
+
+gboolean banyan_kind_is_folder (BanyanKind kind);
+gboolean banyan_name_is_hidden (const char *name);
+const char *banyan_type_of_name (const char *name, BanyanKind kind);
+
+/* For BanyanFolder, which owns the records: no one else changes them. */
+void banyan_file_set_name (BanyanFile *self, const char *name);
+void banyan_file_set_facts (BanyanFile *self, const BanyanFacts *facts);
+void banyan_file_take_icon (BanyanFile *self, GIcon *icon);
+void banyan_file_changed (BanyanFile *self);
+guint banyan_file_want (BanyanFile *self);
+guint banyan_file_unwant (BanyanFile *self);
+gboolean banyan_file_is_wanted (BanyanFile *self);
+
+G_END_DECLS

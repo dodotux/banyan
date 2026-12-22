@@ -5,7 +5,7 @@
 # Builds and tests Banyan the way a distribution would, in a clean debian:forky container pinned by
 # digest (CI's build.yml runs it on amd64 and arm64; it runs the same on a developer's machine):
 #   1. a build with every warning an error and AddressSanitizer, UndefinedBehaviorSanitizer and
-#      LeakSanitizer, then meson test on it (tests/meson.build: the command line, the window);
+#      LeakSanitizer, then meson test on it (tests/meson.build);
 #   2. a plain build with every warning an error, meson install as root into the system, then the same
 #      tests on the installed /usr/bin/banyan.
 # Only the files git knows at HEAD are built; nothing is downloaded but Debian's packages.
@@ -33,7 +33,7 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev \
-		labwc wtype dbus-daemon >/dev/null
+		labwc wtype dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
