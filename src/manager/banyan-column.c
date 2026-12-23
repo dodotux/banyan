@@ -208,7 +208,7 @@ column_scrolled (BanyanColumn *self, double dx, double dy)
 static void
 cell_setup (GtkSignalListItemFactory *factory, GtkListItem *item)
 {
-  gtk_list_item_set_child (item, banyan_cell_new ());
+  gtk_list_item_set_child (item, banyan_cell_new (item));
 }
 
 static void
