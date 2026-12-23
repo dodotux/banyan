@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+#pragma once
+
+#include <gtk/gtk.h>
+
+G_BEGIN_DECLS
+
+/* A way to look at folders: the columns now, a list and icons later. */
+#define BANYAN_TYPE_VIEW (banyan_view_get_type ())
+G_DECLARE_INTERFACE (BanyanView, banyan_view, BANYAN, VIEW, GtkWidget)
+
+struct _BanyanViewInterface
+{
+  GTypeInterface parent_iface;
+
+  void (*open) (BanyanView *self, GFile *dir, const char *select);
+  GFile *(*get_dir) (BanyanView *self);
+  GtkSelectionModel *(*get_selection) (BanyanView *self);
+  void (*take_focus) (BanyanView *self);
+};
+
+void banyan_view_open (BanyanView *self, GFile *dir, const char *select);
+GFile *banyan_view_get_dir (BanyanView *self);
+GtkSelectionModel *banyan_view_get_selection (BanyanView *self);
+void banyan_view_take_focus (BanyanView *self);
+
+/* For the views. */
+void banyan_view_changed (BanyanView *self);
+void banyan_view_activate (BanyanView *self, GFile *file);
+
+char *banyan_dir_title (GFile *dir);
+
+G_END_DECLS

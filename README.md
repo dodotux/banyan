@@ -5,7 +5,7 @@ folders in Miller columns, previews of files without opening them, and a toolbar
 It is written in C on plain GTK 4, light on memory, and keeps no process running once its last window
 is closed.
 
-**Status: just started.** One column shows one folder at a time and opens files; nothing to use yet.
+**Status: just started.** Folders open in columns, files in their applications; nothing to use yet.
 What the first version will do, and what it promises to the rest of the system, is in
 [docs/interface.md](docs/interface.md).
 

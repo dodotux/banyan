@@ -31,4 +31,23 @@
       <description>Folders stay first when the order is reversed.</description>
     </key>
   </schema>
+  <!-- No path: each view has the same keys at its own, /org/dodotux/banyan/views/<view>/. -->
+  <schema id="org.dodotux.banyan.view">
+    <key name="row-height" type="i">
+      <range min="24" max="32"/>
+      <default>24</default>
+      <summary>The height of a row</summary>
+      <description>In logical pixels. The icon grows with it: 16 pixels, 20 from a height of 27, 24 from 31.</description>
+    </key>
+    <key name="striped-rows" type="b">
+      <default>false</default>
+      <summary>Every other row in another tone</summary>
+      <description>Whether rows are told apart by stripes.</description>
+    </key>
+    <key name="column-headings" type="b">
+      <default>true</default>
+      <summary>Headings of the columns</summary>
+      <description>Whether a column begins with the name of its folder and the number of files listed.</description>
+    </key>
+  </schema>
 </schemalist>

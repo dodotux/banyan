@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * One place the user is in: a folder, the view that shows it and what is selected there. All of that
+ * belongs to the pane and nothing of it to the window, so that a second pane can stand beside the first
+ * one day. Signal: "changed", another folder or another selection.
+ */
+#include "banyan-pane.h"
+#include "banyan-columns.h"
+
+struct _BanyanPane
+{
+  GtkWidget parent_instance;
+
+  GtkWidget *view;
+  GtkWidget *message; /* why the last thing asked for did not happen */
+  GCancellable *cancellable; /* of the location being looked at */
+};
+
+enum
+{
+  CHANGED,
+  N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
+
+G_DEFINE_FINAL_TYPE (BanyanPane, banyan_pane, GTK_TYPE_WIDGET)
+
+static void
+pane_say (BanyanPane *self, const char *text)
+{
+  gtk_label_set_label (GTK_LABEL (self->message), text != NULL ? text : "");
+  gtk_widget_set_visible (self->message, text != NULL);
+}
+
+static void
+pane_forget_location (BanyanPane *self)
+{
+  g_cancellable_cancel (self->cancellable);
+  g_clear_object (&self->cancellable);
+}
+
+static void
+location_known (GObject *source, GAsyncResult *result, gpointer data)
+{
+  GFile *location = G_FILE (source);
+  g_autoptr (BanyanPane) self = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GFileInfo) info = g_file_query_info_finish (location, result, &error);
+  g_autoptr (GFile) parent = g_file_get_parent (location);
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || self->view == NULL)
+    return;
+  pane_say (self, NULL);
+  /* What cannot be looked at is opened as a folder, which then says why it cannot be shown. */
+  if (info != NULL && parent != NULL
+      && g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE) != G_FILE_TYPE_DIRECTORY)
+    {
+      g_autofree char *name = g_file_get_basename (location);
+
+      banyan_view_open (BANYAN_VIEW (self->view), parent, name);
+    }
+  else
+    banyan_view_open (BANYAN_VIEW (self->view), location, NULL);
+}
+
+/* A folder is shown; of a file, the folder it is in, with the file selected. */
+void
+banyan_pane_show_location (BanyanPane *self, GFile *location)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  pane_forget_location (self);
+  self->cancellable = g_cancellable_new ();
+  g_file_query_info_async (location, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT,
+                           self->cancellable, location_known, g_object_ref (self));
+}
+
+/* The folder the user is in; NULL before the first. */
+GFile *
+banyan_pane_get_dir (BanyanPane *self)
+{
+  g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
+
+  return banyan_view_get_dir (BANYAN_VIEW (self->view));
+}
+
+static void
+pane_changed (BanyanPane *self)
+{
+  /* The user went on: what was still being looked at is not wanted any more. */
+  pane_forget_location (self);
+  g_signal_emit (self, signals[CHANGED], 0);
+}
+
+static void
+file_launched (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (BanyanPane) self = data;
+  g_autoptr (GError) error = NULL;
+  g_autofree char *name = g_file_get_basename (gtk_file_launcher_get_file (GTK_FILE_LAUNCHER (source)));
+  g_autofree char *display_name = g_filename_display_name (name);
+  g_autofree char *text = NULL;
+
+  if (gtk_file_launcher_launch_finish (GTK_FILE_LAUNCHER (source), result, &error)
+      || g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) || self->view == NULL)
+    return;
+  text = g_strdup_printf ("Cannot open “%s”: %s", display_name, error->message);
+  pane_say (self, text);
+  g_debug ("cannot open '%s'", name);
+}
+
+static void
+pane_activate (BanyanPane *self, GFile *file)
+{
+  g_autoptr (GtkFileLauncher) launcher = gtk_file_launcher_new (file);
+
+  pane_say (self, NULL);
+  gtk_file_launcher_launch (launcher, GTK_WINDOW (gtk_widget_get_root (GTK_WIDGET (self))), NULL, file_launched,
+                            g_object_ref (self));
+}
+
+static gboolean
+banyan_pane_grab_focus (GtkWidget *widget)
+{
+  banyan_view_take_focus (BANYAN_VIEW (BANYAN_PANE (widget)->view));
+  return TRUE;
+}
+
+static void
+banyan_pane_dispose (GObject *object)
+{
+  BanyanPane *self = BANYAN_PANE (object);
+
+  pane_forget_location (self);
+  g_clear_pointer (&self->view, gtk_widget_unparent);
+  g_clear_pointer (&self->message, gtk_widget_unparent);
+  G_OBJECT_CLASS (banyan_pane_parent_class)->dispose (object);
+}
+
+static void
+banyan_pane_class_init (BanyanPaneClass *klass)
+{
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = banyan_pane_dispose;
+  widget_class->grab_focus = banyan_pane_grab_focus;
+  gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
+  gtk_widget_class_set_css_name (widget_class, "pane");
+
+  signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 0);
+}
+
+static void
+banyan_pane_init (BanyanPane *self)
+{
+  gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
+                                  GTK_ORIENTATION_VERTICAL);
+}
+
+GtkWidget *
+banyan_pane_new (GSettings *settings)
+{
+  BanyanPane *self = g_object_new (BANYAN_TYPE_PANE, NULL);
+
+  self->view = banyan_columns_new (settings);
+  gtk_widget_set_vexpand (self->view, TRUE);
+  gtk_widget_set_hexpand (self->view, TRUE);
+  g_signal_connect_swapped (self->view, "changed", G_CALLBACK (pane_changed), self);
+  g_signal_connect_swapped (self->view, "activate", G_CALLBACK (pane_activate), self);
+  gtk_widget_set_parent (self->view, GTK_WIDGET (self));
+  self->message = gtk_label_new (NULL);
+  gtk_label_set_wrap (GTK_LABEL (self->message), TRUE);
+  gtk_widget_set_visible (self->message, FALSE);
+  gtk_widget_set_parent (self->message, GTK_WIDGET (self));
+  return GTK_WIDGET (self);
+}

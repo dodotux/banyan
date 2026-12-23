@@ -6,3 +6,6 @@ Banyan 0.1.0 (not released)
 - One column over a folder model of its own: read by names and kinds alone, kept in order and up to date
   as the folder changes; hidden files, four orders, files open with their default application. The first
   four settings of org.dodotux.banyan.
+- Miller columns: a folder opens beside the one it is in, with the way to it in sight; widths that follow
+  the window and can be dragged; folders that are empty, closed or gone say so. The settings of the view,
+  org.dodotux.banyan.view.

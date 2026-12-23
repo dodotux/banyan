@@ -46,6 +46,7 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	sh /src/tests/cli.sh /usr/bin/banyan
 	sh /src/tests/window.sh /usr/bin/banyan
 	sh /src/tests/browse.sh /usr/bin/banyan
+	sh /src/tests/columns.sh /usr/bin/banyan
 	echo "--- the budget"
 	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
 '

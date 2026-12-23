@@ -118,10 +118,17 @@ line for every key from the first day.
   link to a folder counts as a folder; a link whose target is missing, as a file. A file that cannot be
   looked at (its disk went away) is listed all the same, with no size and no time.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
-  `/org/dodotux/banyan/views/<view>/`. The first step has one view, `columns`, with one key,
-  `text-size`.
+  `/org/dodotux/banyan/views/<view>/`. There is one view now, `columns`:
+
+  | Key | Type | Meaning |
+  |---|---|---|
+  | `row-height` | `i`, 24–32; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31 |
+  | `striped-rows` | `b`, `false` | every other row in another tone |
+  | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed |
+
+  From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
 - **State** is not settings: the size of a window, the widths of the columns, the sidebar and the
-  preview pane live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one.
+  preview pane will live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; read
   only in the first step), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
@@ -134,17 +141,28 @@ Only this table is promised in the first step.
 | Key | Action |
 |---|---|
 | Space | preview |
-| arrows | move through the columns |
-| Enter | open with the default application |
+| Up, Down | the file before, the next one |
+| Right | into the selected folder |
+| Left, Backspace | to the column before; from the first column, to the folder it is in |
+| Enter | a folder: into it; a file: open with the default application |
 | F2 | rename |
 | Delete | move to the trash |
 | Ctrl+H | show or hide hidden files |
 | Ctrl+L | type a path |
 
-- Enter on a folder shows it. **Enter never runs a file**, whatever its permissions: it is opened with
+- **Enter never runs a file**, whatever its permissions: it is opened with
   the default application for its type, and when there is none Banyan says so.
-- Until the columns come, one column shows one folder at a time: Right enters the selected folder, Left
-  goes to the folder above and selects the one it came from.
+- **The columns.** A folder that is selected opens in the column after its own, without a key or a second
+  click; with a file or several files selected the columns end there. Going into a folder selects its first
+  file, going back closes nothing. A folder is opened with the way to it from the home folder on, or from
+  the top of the disk for one that is not in it. An arrow held down opens only the folder it stops at.
+  There are 16 columns at most, then the first one goes.
+- **Their width** follows the window, not the depth: as many as 260 pixels fit, at least three while each
+  has 200. An edge can be dragged, from 200 to 800 pixels: the columns left of it stay as they are, those
+  right of it share what is left; a double click on the edge undoes that. Such widths last until the
+  window is closed.
+- **A folder that cannot be shown** says why in its column, and "Try Again" looks once more. One that gets
+  another name while it is open stays open under the new one.
 
 ## What it writes
 

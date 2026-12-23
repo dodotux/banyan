@@ -4,13 +4,16 @@
 #
 # Read (with .) by the tests that need a window: a session of their own, Debian's labwc, headless, on a
 # session bus of its own, with an empty home. The caller sets $work, its work directory, $bin,
-# the program, and $me, its name in messages; and has ok and bad to report with.
+# the program, $here, the directory of the tests, and $me, its name in messages; and has ok and bad to report with.
 #
 #   need_session                    exit 77 (in CI: 2) when a tool of the session is missing
 #   run_session SECONDS SCRIPT      run SCRIPT, a file, by sh inside the session, for at most SECONDS; it
-#                                   has $w (the work directory) and $bin (the program) in its environment,
+#                                   has $w (the work directory), $bin (the program) and $here (tests/) in
+#                                   its environment,
 #                                   and ends the session with labwc --exit. labwc's exit code; the output
 #                                   of both is in $work/labwc.log
+#   report_steps                    the steps that SCRIPT wrote down with tests/steps.sh, and whether it came
+#                                   to its end
 #   report_criticals FILE           a check: FILE, the output of banyan, holds no critical and no error
 #
 # GTK_A11Y=none: the session has no accessibility bus, and GTK would warn about it. The settings go to a
@@ -28,16 +31,27 @@ need_session() {
 }
 
 run_session() {
-	: "${work:?}" "${bin:?}"
+	: "${work:?}" "${bin:?}" "${here:?}"
 	mkdir -p "$work/home"
 	mkdir -m 700 "$work/run"
-	env -u DISPLAY -u WAYLAND_DISPLAY -u GTK_THEME -u XDG_CONFIG_DIRS -u XDG_CURRENT_DESKTOP w="$work" bin="$bin" \
+	env -u DISPLAY -u WAYLAND_DISPLAY -u GTK_THEME -u XDG_CONFIG_DIRS -u XDG_CURRENT_DESKTOP w="$work" bin="$bin" here="$here" \
 		HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
 		XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" \
 		XDG_STATE_HOME="$work/home/.local/state" GSETTINGS_BACKEND=keyfile \
 		WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" WLR_LIBINPUT_NO_DEVICES=1 \
 		GSK_RENDERER="${GSK_RENDERER:-cairo}" GTK_A11Y=none LANG=C.UTF-8 \
 		timeout "$1" dbus-run-session -- labwc -s "sh $2" >"$work/labwc.log" 2>&1
+}
+
+report_steps() {
+	while IFS= read -r line; do
+		case $line in
+		PASS*) ok "${line#PASS }" ;;
+		FAIL*) bad "${line#FAIL }" ;;
+		*) printf '%s\n' "$line" ;;
+		esac
+	done <"$work/results"
+	[ -f "$work/done" ] || { bad "the session did not finish"; tail -n 15 "$work/labwc.log"; }
 }
 
 report_criticals() {

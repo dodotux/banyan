@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * The look of Banyan, in the colours of the theme by their names. Chamarel gives all of them; for any
+ * other theme those it lacks are made here from the few every theme has, weaker than the theme, so that
+ * one that does name them is always followed.
+ */
+#include "banyan-style.h"
+
+static const char colors[] =
+  "@define-color window_bg_color @theme_bg_color;"
+  "@define-color window_fg_color @theme_fg_color;"
+  "@define-color view_bg_color @theme_base_color;"
+  "@define-color view_fg_color @theme_text_color;"
+  "@define-color sidebar_bg_color mix(@theme_bg_color, @theme_fg_color, 0.04);"
+  "@define-color chamarel_hover mix(@theme_base_color, @theme_fg_color, 0.1);"
+  "@define-color chamarel_line mix(@theme_base_color, @theme_fg_color, 0.16);"
+  "@define-color chamarel_muted mix(@theme_fg_color, @theme_base_color, 0.3);"
+  "@define-color chamarel_sel_mark mix(@theme_selected_bg_color, @theme_fg_color, 0.4);";
+
+/* A row is as high as its cell. Its stripes go by its number: the list uses the same rows again and again,
+ * so :nth-child() would change as it scrolls. */
+static const char rules[] =
+  "columns { background: @view_bg_color; color: @view_fg_color; }"
+  "column { border-right: 1px solid @chamarel_line; }"
+  "column.stale { opacity: .45; }"
+  "column > .heading { min-height: 27px; padding: 0 12px; border-spacing: 6px;"
+  " border-bottom: 1px solid @chamarel_line; color: @chamarel_muted; }"
+  "column > .heading label { font-size: 9pt; font-weight: 600; }"
+  "column > .heading label.count { font-weight: 400; }"
+  "column.active > .heading { color: @view_fg_color; box-shadow: inset 0 -2px @chamarel_sel_mark; }"
+  "column listview { background: none; padding: 4px; }"
+  "column listview > row { padding: 0 6px; margin: 0; min-height: 0; border-radius: 6px; transition: none; }"
+  "column listview > row:hover { background: @chamarel_hover; }"
+  "columns.striped listview > row.odd:not(:selected):not(:hover)"
+  " { background: alpha(@sidebar_bg_color, .62); }"
+  "column listview > row:selected { background: @chamarel_hover; color: @view_fg_color; }"
+  "column.active listview > row:selected { background: @theme_selected_bg_color; color: @theme_selected_fg_color;"
+  " box-shadow: inset 3px 0 @chamarel_sel_mark; border-radius: 0 6px 6px 0; }"
+  "column listview > row:focus-visible { outline: none; }"
+  "column.active listview > row:focus-visible:not(:selected)"
+  " { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  "column .note { padding: 0 16px; border-spacing: 10px; color: @chamarel_muted; }";
+
+static void
+add (GdkDisplay *display, const char *css, guint priority)
+{
+  g_autoptr (GtkCssProvider) provider = gtk_css_provider_new ();
+
+  gtk_css_provider_load_from_string (provider, css);
+  gtk_style_context_add_provider_for_display (display, GTK_STYLE_PROVIDER (provider), priority);
+}
+
+/* Once for a display. */
+void
+banyan_style_add (GdkDisplay *display)
+{
+  add (display, colors, GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+  add (display, rules, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}

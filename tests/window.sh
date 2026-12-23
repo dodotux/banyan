@@ -16,8 +16,9 @@ export LC_ALL=C
 [ "$#" = 1 ] && [ -x "$1" ] || { echo "window.sh: usage: tests/window.sh BANYAN (an executable)" >&2; exit 2; }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 me=window.sh
+here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
-. "$(dirname "$0")/session.sh"
+. "$here/session.sh"
 need_session
 work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-window.XXXXXX") || { echo "window.sh: cannot make a work directory" >&2; exit 2; }
 trap 'rm -rf "$work"' EXIT

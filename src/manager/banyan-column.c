@@ -1,13 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * One folder as a list of its files. What to do with an activated file is the window's matter: the
- * column says "open" with the file and whether it is a folder, or "leave" for the folder above.
+ * One folder as a column: its name and how many files it shows, then the files, or a line that says why
+ * there are none. The folder is read when the column first comes on the screen: of the folders above the
+ * one that was asked for only those in sight cost anything.
+ *
+ * Signals: "selected", another selection, with whether the user made it; "listed", the files are others or
+ * have other names; "activate", with a file (Enter, a double click).
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #include "banyan-column.h"
 #include "banyan-cell.h"
+#include "banyan-view.h"
+
+#include <string.h>
 
 /* "Reading…" is said only when the reading takes longer than this. */
 #define READING_MSEC 300
@@ -16,20 +23,36 @@ struct _BanyanColumn
 {
   GtkWidget parent_instance;
 
-  GSettings *settings;
+  GSettings *view_settings;
+  GFile *dir;
+  BanyanFolder *folder;
+  GtkSelectionModel *selection;
+
+  GtkWidget *heading;
+  GtkWidget *title;
+  GtkWidget *count;
   GtkWidget *stack;
   GtkWidget *view;
-  GtkWidget *note;
-  BanyanFolder *folder;
-  char *select;     /* a name to select once it is listed */
-  gboolean touched; /* the user has scrolled or selected since the folder was opened */
+  GtkWidget *note; /* made when there is something to say; NULL until then */
+  GtkWidget *note_icon;
+  GtkWidget *note_text;
+  GtkWidget *note_button;
+
+  char *select;          /* a name to select once it is listed */
+  gboolean select_first; /* or whatever comes first */
+  gboolean placing;      /* what is selected now was not selected by the user */
+  gboolean touched;      /* the user has scrolled or selected since the folder was opened */
+  gboolean loaded;
+  guint load_id;
   guint reading_id;
+  int row_height;
 };
 
 enum
 {
-  OPEN,
-  LEAVE,
+  SELECTED,
+  LISTED,
+  ACTIVATE,
   N_SIGNALS
 };
 
@@ -37,30 +60,97 @@ static guint signals[N_SIGNALS];
 
 G_DEFINE_FINAL_TYPE (BanyanColumn, banyan_column, GTK_TYPE_WIDGET)
 
-static GtkSelectionModel *
-column_selection (BanyanColumn *self)
+static guint
+column_n_files (BanyanColumn *self)
 {
-  return gtk_list_view_get_model (GTK_LIST_VIEW (self->view));
+  return g_list_model_get_n_items (G_LIST_MODEL (self->folder));
+}
+
+static gboolean
+column_has_focus (BanyanColumn *self)
+{
+  return gtk_widget_get_focus_child (GTK_WIDGET (self)) != NULL || gtk_widget_is_focus (GTK_WIDGET (self));
+}
+
+static gboolean
+column_shows_note (BanyanColumn *self)
+{
+  return self->note != NULL && gtk_stack_get_visible_child (GTK_STACK (self->stack)) == self->note;
+}
+
+/* What the column shows */
+
+static gboolean column_reading_long (gpointer data);
+
+static void
+column_expect_reading (BanyanColumn *self)
+{
+  if (self->reading_id == 0)
+    self->reading_id = g_timeout_add (READING_MSEC, column_reading_long, self);
 }
 
 static void
-column_say (BanyanColumn *self, const char *text)
+column_try_again (BanyanColumn *self)
 {
-  gtk_label_set_label (GTK_LABEL (self->note), text);
+  gtk_widget_set_visible (self->note_button, FALSE);
+  column_expect_reading (self);
+  banyan_folder_reload (self->folder);
+}
+
+static void
+column_say (BanyanColumn *self, const char *icon, const char *text, gboolean again)
+{
+  if (self->note == NULL)
+    {
+      self->note = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+      gtk_widget_set_valign (self->note, GTK_ALIGN_CENTER);
+      gtk_widget_add_css_class (self->note, "note");
+      self->note_icon = gtk_image_new ();
+      gtk_image_set_pixel_size (GTK_IMAGE (self->note_icon), 24);
+      self->note_text = gtk_label_new (NULL);
+      gtk_label_set_wrap (GTK_LABEL (self->note_text), TRUE);
+      gtk_label_set_wrap_mode (GTK_LABEL (self->note_text), PANGO_WRAP_WORD_CHAR);
+      gtk_label_set_justify (GTK_LABEL (self->note_text), GTK_JUSTIFY_CENTER);
+      self->note_button = gtk_button_new_with_label ("Try Again");
+      gtk_widget_set_halign (self->note_button, GTK_ALIGN_CENTER);
+      g_signal_connect_swapped (self->note_button, "clicked", G_CALLBACK (column_try_again), self);
+      gtk_box_append (GTK_BOX (self->note), self->note_icon);
+      gtk_box_append (GTK_BOX (self->note), self->note_text);
+      gtk_box_append (GTK_BOX (self->note), self->note_button);
+      gtk_stack_add_child (GTK_STACK (self->stack), self->note);
+    }
+  if (!column_shows_note (self) || strcmp (gtk_label_get_label (GTK_LABEL (self->note_text)), text) != 0)
+    g_debug ("says '%s'", text);
+  gtk_image_set_from_icon_name (GTK_IMAGE (self->note_icon), icon);
+  gtk_widget_set_visible (self->note_icon, icon != NULL);
+  gtk_label_set_label (GTK_LABEL (self->note_text), text);
+  gtk_widget_set_visible (self->note_button, again);
   gtk_stack_set_visible_child (GTK_STACK (self->stack), self->note);
 }
 
-/* The list, or a line of text in its place. */
+/* The files, or a line of text in their place. The focus stays in the column when what had it goes. */
 static void
 column_update_page (BanyanColumn *self)
 {
-  if (banyan_folder_get_error (self->folder) != NULL)
-    column_say (self, banyan_folder_get_error (self->folder)->message);
-  else if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY
-           && g_list_model_get_n_items (G_LIST_MODEL (self->folder)) == 0)
-    column_say (self, banyan_folder_get_n_hidden (self->folder) > 0 ? "Only hidden files here" : "Empty folder");
+  const GError *error = banyan_folder_get_error (self->folder);
+  gboolean had_focus = column_has_focus (self), had_note = column_shows_note (self);
+  guint n = column_n_files (self);
+  g_autofree char *count = error == NULL && self->loaded ? g_strdup_printf ("%u", n) : NULL;
+
+  gtk_label_set_label (GTK_LABEL (self->count), count != NULL ? count : "");
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+    column_say (self, "changes-prevent-symbolic", "You are not allowed to look into this folder", TRUE);
+  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+    column_say (self, "dialog-warning-symbolic", "This folder is no longer here", TRUE);
+  else if (error != NULL)
+    column_say (self, "dialog-warning-symbolic", error->message, TRUE);
+  else if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY && n == 0)
+    column_say (self, NULL, banyan_folder_get_n_hidden (self->folder) > 0 ? "Only hidden files here" : "Folder is empty",
+                FALSE);
   else
     gtk_stack_set_visible_child (GTK_STACK (self->stack), gtk_widget_get_parent (self->view));
+  if (had_focus && had_note != column_shows_note (self))
+    banyan_column_take_focus (self, FALSE);
 }
 
 static gboolean
@@ -69,55 +159,76 @@ column_reading_long (gpointer data)
   BanyanColumn *self = data;
 
   self->reading_id = 0;
-  if (g_list_model_get_n_items (G_LIST_MODEL (self->folder)) == 0)
-    column_say (self, "Reading…");
+  if (column_n_files (self) == 0)
+    column_say (self, NULL, "Reading…", FALSE);
   return G_SOURCE_REMOVE;
 }
 
-/* Selects the awaited name once it is there; until the user touches the list it stays at its top while
+/* What is selected */
+
+static void
+column_place_at (BanyanColumn *self, guint position)
+{
+  self->placing = TRUE;
+  self->touched = TRUE;
+  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  self->placing = FALSE;
+}
+
+/* Selects what is awaited once it is there; until the user touches the list it stays at its top while
  * files are still being added above the ones shown first. */
 static void
 column_place (BanyanColumn *self)
 {
+  gboolean ready = banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY;
   guint position;
 
   if (self->select != NULL && banyan_folder_find (self->folder, self->select, &position))
     {
       g_clear_pointer (&self->select, g_free);
-      gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT,
-                               NULL);
-      self->touched = TRUE;
+      self->select_first = FALSE;
+      column_place_at (self, position);
     }
-  else if (!self->touched && g_list_model_get_n_items (G_LIST_MODEL (self->folder)) > 0)
+  else if (self->select_first && ready && column_n_files (self) > 0)
+    {
+      self->select_first = FALSE;
+      column_place_at (self, 0);
+    }
+  else if (!self->touched && column_n_files (self) > 0)
     gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), 0, GTK_LIST_SCROLL_FOCUS, NULL);
+}
+
+static void
+column_selection_changed (BanyanColumn *self)
+{
+  g_autoptr (BanyanFile) file = banyan_column_get_selected (self);
+  gboolean by_user = !self->placing;
+
+  self->touched = TRUE;
+  if (by_user)
+    {
+      g_clear_pointer (&self->select, g_free);
+      self->select_first = FALSE;
+    }
+  if (file != NULL)
+    g_debug ("selected '%s'", banyan_file_get_name (file));
+  g_signal_emit (self, signals[SELECTED], 0, by_user);
 }
 
 static void
 column_items_changed (BanyanColumn *self)
 {
-  if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READING || self->select != NULL)
+  if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READING || self->select != NULL || self->select_first)
     column_place (self);
   column_update_page (self);
-}
-
-/* The file that had the focus went away with the folder before this one. Where there is no file to have
- * it, the column does, so that the way back works in an empty folder too. */
-static void
-column_take_focus (BanyanColumn *self)
-{
-  gboolean note = gtk_stack_get_visible_child (GTK_STACK (self->stack)) == self->note;
-
-  gtk_widget_set_focusable (GTK_WIDGET (self), note);
-  if (note)
-    gtk_widget_grab_focus (GTK_WIDGET (self));
-  else if (gtk_widget_get_focus_child (self->view) == NULL)
-    gtk_widget_grab_focus (self->view);
+  g_signal_emit (self, signals[LISTED], 0);
 }
 
 static void
 column_state_changed (BanyanColumn *self)
 {
-  g_autofree char *name = g_file_get_basename (banyan_folder_get_dir (self->folder));
+  g_autofree char *name = g_file_get_basename (self->dir);
+  const GError *error = banyan_folder_get_error (self->folder);
 
   if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READING)
     return;
@@ -126,76 +237,24 @@ column_state_changed (BanyanColumn *self)
   self->touched = TRUE;
   /* A name that was not in the folder is not waited for any longer. */
   g_clear_pointer (&self->select, g_free);
+  self->select_first = FALSE;
   column_update_page (self);
-  column_take_focus (self);
-  if (banyan_folder_get_error (self->folder) != NULL)
-    g_debug ("folder '%s' failed: %s", name, banyan_folder_get_error (self->folder)->message);
+  if (column_has_focus (self))
+    banyan_column_take_focus (self, FALSE);
+  if (error != NULL)
+    g_debug ("folder '%s' failed: %s", name, error->message);
   else
-    g_debug ("folder '%s' ready: %u files", name, g_list_model_get_n_items (G_LIST_MODEL (self->folder)));
-}
-
-static void
-column_selection_changed (BanyanColumn *self, guint position, guint n_items, GtkSelectionModel *selection)
-{
-  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (selection);
-
-  self->touched = TRUE;
-  if (gtk_bitset_get_size (selected) == 1)
-    {
-      g_autoptr (BanyanFile) file = g_list_model_get_item (G_LIST_MODEL (selection), gtk_bitset_get_minimum (selected));
-
-      g_debug ("selected '%s'", banyan_file_get_name (file));
-    }
-  else
-    g_debug ("selected %" G_GUINT64_FORMAT " files", gtk_bitset_get_size (selected));
-}
-
-static void
-column_open (BanyanColumn *self, BanyanFile *file)
-{
-  g_autoptr (GFile) location = g_file_get_child (banyan_folder_get_dir (self->folder), banyan_file_get_name (file));
-
-  g_signal_emit (self, signals[OPEN], 0, location, banyan_file_is_folder (file));
+    g_debug ("folder '%s' ready: %u files", name, column_n_files (self));
+  g_signal_emit (self, signals[LISTED], 0);
 }
 
 static void
 column_activated (BanyanColumn *self, guint position)
 {
-  g_autoptr (BanyanFile) file = g_list_model_get_item (G_LIST_MODEL (column_selection (self)), position);
+  g_autoptr (BanyanFile) file = g_list_model_get_item (G_LIST_MODEL (self->selection), position);
 
   if (file != NULL)
-    column_open (self, file);
-}
-
-/* Right enters the one selected folder, Left goes to the folder above. With nothing selected, Down and
- * Home select the first file: the list alone would pass over it, as it already has the focus. */
-static gboolean
-column_key_pressed (BanyanColumn *self, guint keyval, guint keycode, GdkModifierType state)
-{
-  g_autoptr (GtkBitset) selected = NULL;
-  g_autoptr (BanyanFile) file = NULL;
-
-  if ((state & gtk_accelerator_get_default_mod_mask ()) != 0 || self->folder == NULL)
-    return GDK_EVENT_PROPAGATE;
-  if (keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left)
-    {
-      g_signal_emit (self, signals[LEAVE], 0);
-      return GDK_EVENT_STOP;
-    }
-  selected = gtk_selection_model_get_selection (column_selection (self));
-  if (gtk_bitset_is_empty (selected) && g_list_model_get_n_items (G_LIST_MODEL (self->folder)) > 0
-      && (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down || keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home))
-    {
-      gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), 0, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
-      return GDK_EVENT_STOP;
-    }
-  if (keyval != GDK_KEY_Right && keyval != GDK_KEY_KP_Right)
-    return GDK_EVENT_PROPAGATE;
-  if (gtk_bitset_get_size (selected) == 1)
-    file = g_list_model_get_item (G_LIST_MODEL (column_selection (self)), gtk_bitset_get_minimum (selected));
-  if (file != NULL && banyan_file_is_folder (file))
-    column_open (self, file);
-  return GDK_EVENT_STOP;
+    g_signal_emit (self, signals[ACTIVATE], 0, file);
 }
 
 static gboolean
@@ -205,16 +264,37 @@ column_scrolled (BanyanColumn *self, double dx, double dy)
   return GDK_EVENT_PROPAGATE;
 }
 
+/* The rows */
+
 static void
-cell_setup (GtkSignalListItemFactory *factory, GtkListItem *item)
+row_numbered (GtkListItem *item)
 {
-  gtk_list_item_set_child (item, banyan_cell_new (item));
+  GtkWidget *cell = gtk_list_item_get_child (item);
+  GtkWidget *row = cell != NULL ? gtk_widget_get_parent (cell) : NULL;
+
+  if (row == NULL)
+    return;
+  if (gtk_list_item_get_position (item) % 2 == 1)
+    gtk_widget_add_css_class (row, "odd");
+  else
+    gtk_widget_remove_css_class (row, "odd");
+}
+
+static void
+cell_setup (GtkSignalListItemFactory *factory, GtkListItem *item, BanyanColumn *self)
+{
+  GtkWidget *cell = banyan_cell_new (item);
+
+  banyan_cell_set_height (BANYAN_CELL (cell), self->row_height);
+  gtk_list_item_set_child (item, cell);
+  g_signal_connect (item, "notify::position", G_CALLBACK (row_numbered), NULL);
 }
 
 static void
 cell_bind (GtkSignalListItemFactory *factory, GtkListItem *item, BanyanColumn *self)
 {
   banyan_cell_set_file (BANYAN_CELL (gtk_list_item_get_child (item)), self->folder, gtk_list_item_get_item (item));
+  row_numbered (item);
 }
 
 static void
@@ -224,44 +304,49 @@ cell_unbind (GtkSignalListItemFactory *factory, GtkListItem *item)
 }
 
 static void
-column_close_folder (BanyanColumn *self)
+column_row_height_changed (BanyanColumn *self)
 {
-  g_clear_handle_id (&self->reading_id, g_source_remove);
-  g_clear_pointer (&self->select, g_free);
-  if (self->folder == NULL)
-    return;
-  g_signal_handlers_disconnect_by_data (self->folder, self);
-  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), NULL);
-  g_clear_object (&self->folder);
+  self->row_height = g_settings_get_int (self->view_settings, "row-height");
+  for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+    {
+      GtkWidget *cell = gtk_widget_get_first_child (row);
+
+      if (cell != NULL && BANYAN_IS_CELL (cell))
+        banyan_cell_set_height (BANYAN_CELL (cell), self->row_height);
+    }
 }
 
-/* Shows DIR; SELECT (NULL: none) is the name of a file in it to select. */
-void
-banyan_column_show_folder (BanyanColumn *self, GFile *dir, const char *select)
+/* The column */
+
+static gboolean
+column_load (gpointer data)
 {
-  static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
-  g_autoptr (GtkSelectionModel) selection = NULL;
+  BanyanColumn *self = data;
 
-  g_return_if_fail (BANYAN_IS_COLUMN (self));
-
-  column_close_folder (self);
-  self->folder = banyan_folder_new (dir);
-  self->select = g_strdup (select);
-  self->touched = FALSE;
-  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
-    g_settings_bind (self->settings, keys[i], self->folder, keys[i], G_SETTINGS_BIND_GET);
-
-  selection = GTK_SELECTION_MODEL (gtk_multi_selection_new (g_object_ref (G_LIST_MODEL (self->folder))));
-  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), selection);
-  /* After the view's own handlers: by then it knows the new files. */
-  g_signal_connect_object (selection, "selection-changed", G_CALLBACK (column_selection_changed), self,
-                           G_CONNECT_SWAPPED);
-  g_signal_connect_object (selection, "items-changed", G_CALLBACK (column_items_changed), self,
-                           G_CONNECT_SWAPPED | G_CONNECT_AFTER);
-  g_signal_connect_swapped (self->folder, "notify::state", G_CALLBACK (column_state_changed), self);
-  gtk_stack_set_visible_child (GTK_STACK (self->stack), gtk_widget_get_parent (self->view));
-  self->reading_id = g_timeout_add (READING_MSEC, column_reading_long, self);
+  self->load_id = 0;
+  self->loaded = TRUE;
+  column_expect_reading (self);
   banyan_folder_load (self->folder);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+banyan_column_map (GtkWidget *widget)
+{
+  BanyanColumn *self = BANYAN_COLUMN (widget);
+
+  GTK_WIDGET_CLASS (banyan_column_parent_class)->map (widget);
+  /* Not here: a column comes on the screen while the columns are being laid out. */
+  if (!self->loaded && self->load_id == 0)
+    self->load_id = g_idle_add_full (G_PRIORITY_DEFAULT, column_load, self, NULL);
+}
+
+static void
+column_update_title (BanyanColumn *self)
+{
+  g_autofree char *title = banyan_dir_title (self->dir);
+
+  gtk_label_set_label (GTK_LABEL (self->title), title);
 }
 
 static void
@@ -269,23 +354,40 @@ banyan_column_dispose (GObject *object)
 {
   BanyanColumn *self = BANYAN_COLUMN (object);
 
-  if (self->stack != NULL)
-    column_close_folder (self);
+  g_clear_handle_id (&self->load_id, g_source_remove);
+  g_clear_handle_id (&self->reading_id, g_source_remove);
+  if (self->selection != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (self->selection, self);
+      g_signal_handlers_disconnect_by_data (self->folder, self);
+      gtk_list_view_set_model (GTK_LIST_VIEW (self->view), NULL);
+      g_clear_object (&self->selection);
+      g_clear_object (&self->folder);
+    }
+  g_clear_pointer (&self->heading, gtk_widget_unparent);
   g_clear_pointer (&self->stack, gtk_widget_unparent);
-  g_clear_object (&self->settings);
+  g_clear_pointer (&self->select, g_free);
+  g_clear_object (&self->view_settings);
+  g_clear_object (&self->dir);
   G_OBJECT_CLASS (banyan_column_parent_class)->dispose (object);
 }
 
 static void
 banyan_column_class_init (BanyanColumnClass *klass)
 {
-  G_OBJECT_CLASS (klass)->dispose = banyan_column_dispose;
-  gtk_widget_class_set_layout_manager_type (GTK_WIDGET_CLASS (klass), GTK_TYPE_BIN_LAYOUT);
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
 
-  signals[OPEN] = g_signal_new ("open", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                G_TYPE_NONE, 2, G_TYPE_FILE, G_TYPE_BOOLEAN);
-  signals[LEAVE] = g_signal_new ("leave", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                 G_TYPE_NONE, 0);
+  G_OBJECT_CLASS (klass)->dispose = banyan_column_dispose;
+  widget_class->map = banyan_column_map;
+  gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
+  gtk_widget_class_set_css_name (widget_class, "column");
+
+  signals[SELECTED] = g_signal_new ("selected", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                    G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+  signals[LISTED] = g_signal_new ("listed", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                  G_TYPE_NONE, 0);
+  signals[ACTIVATE] = g_signal_new ("activate", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                    G_TYPE_NONE, 1, BANYAN_TYPE_FILE);
 }
 
 static void
@@ -295,38 +397,158 @@ banyan_column_init (BanyanColumn *self)
   GtkWidget *scrolled = gtk_scrolled_window_new ();
   GtkEventController *controller;
 
-  g_signal_connect (factory, "setup", G_CALLBACK (cell_setup), NULL);
+  gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
+                                  GTK_ORIENTATION_VERTICAL);
+  self->heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class (self->heading, "heading");
+  self->title = gtk_label_new (NULL);
+  gtk_label_set_ellipsize (GTK_LABEL (self->title), PANGO_ELLIPSIZE_MIDDLE);
+  gtk_label_set_xalign (GTK_LABEL (self->title), 0);
+  gtk_widget_set_hexpand (self->title, TRUE);
+  self->count = gtk_label_new (NULL);
+  gtk_widget_add_css_class (self->count, "count");
+  gtk_box_append (GTK_BOX (self->heading), self->title);
+  gtk_box_append (GTK_BOX (self->heading), self->count);
+  gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
+
+  g_signal_connect (factory, "setup", G_CALLBACK (cell_setup), self);
   g_signal_connect (factory, "bind", G_CALLBACK (cell_bind), self);
   g_signal_connect (factory, "unbind", G_CALLBACK (cell_unbind), NULL);
   self->view = gtk_list_view_new (NULL, factory);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (column_activated), self);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->view);
-
-  self->note = gtk_label_new (NULL);
-  gtk_label_set_wrap (GTK_LABEL (self->note), TRUE);
-  gtk_widget_add_css_class (self->note, "dim-label");
-
   self->stack = gtk_stack_new ();
   gtk_stack_add_child (GTK_STACK (self->stack), scrolled);
-  gtk_stack_add_child (GTK_STACK (self->stack), self->note);
+  gtk_widget_set_vexpand (self->stack, TRUE);
   gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
 
-  /* Before the list sees them: it has uses of its own for the arrows. */
-  controller = gtk_event_controller_key_new ();
-  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
-  g_signal_connect_swapped (controller, "key-pressed", G_CALLBACK (column_key_pressed), self);
-  gtk_widget_add_controller (GTK_WIDGET (self), controller);
   controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
   gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
   g_signal_connect_swapped (controller, "scroll", G_CALLBACK (column_scrolled), self);
   gtk_widget_add_controller (GTK_WIDGET (self), controller);
 }
 
+/* SETTINGS are Banyan's, VIEW_SETTINGS those of the columns. */
 GtkWidget *
-banyan_column_new (GSettings *settings)
+banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_settings)
 {
+  static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
   BanyanColumn *self = g_object_new (BANYAN_TYPE_COLUMN, NULL);
 
-  self->settings = g_object_ref (settings);
+  self->dir = g_object_ref (dir);
+  column_update_title (self);
+  self->view_settings = g_object_ref (view_settings);
+  self->row_height = g_settings_get_int (view_settings, "row-height");
+  g_signal_connect_object (view_settings, "changed::row-height", G_CALLBACK (column_row_height_changed), self,
+                           G_CONNECT_SWAPPED);
+  g_settings_bind (view_settings, "column-headings", self->heading, "visible", G_SETTINGS_BIND_GET);
+
+  self->folder = banyan_folder_new (dir);
+  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
+    g_settings_bind (settings, keys[i], self->folder, keys[i], G_SETTINGS_BIND_GET);
+  self->selection = GTK_SELECTION_MODEL (gtk_multi_selection_new (g_object_ref (G_LIST_MODEL (self->folder))));
+  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
+  /* After the view's own handlers: by then it knows the new files. */
+  g_signal_connect_swapped (self->selection, "selection-changed", G_CALLBACK (column_selection_changed), self);
+  g_signal_connect_data (self->selection, "items-changed", G_CALLBACK (column_items_changed), self, NULL,
+                         G_CONNECT_SWAPPED | G_CONNECT_AFTER);
+  g_signal_connect_swapped (self->folder, "notify::state", G_CALLBACK (column_state_changed), self);
   return GTK_WIDGET (self);
+}
+
+GFile *
+banyan_column_get_dir (BanyanColumn *self)
+{
+  return self->dir;
+}
+
+/* The folder has another name or place now; what is selected in it stays. */
+void
+banyan_column_move (BanyanColumn *self, GFile *dir)
+{
+  g_set_object (&self->dir, dir);
+  banyan_folder_move (self->folder, dir);
+  column_update_title (self);
+}
+
+/* The files are all there. */
+gboolean
+banyan_column_is_ready (BanyanColumn *self)
+{
+  return self->loaded && banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY;
+}
+
+GtkSelectionModel *
+banyan_column_get_selection (BanyanColumn *self)
+{
+  return self->selection;
+}
+
+/* The one file that is selected; NULL when there is none or more. The caller owns a reference. */
+BanyanFile *
+banyan_column_get_selected (BanyanColumn *self)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+
+  if (gtk_bitset_get_size (selected) != 1)
+    return NULL;
+  return g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
+}
+
+/* Selects NAME, at once or when it is listed; NULL: nothing. */
+void
+banyan_column_select (BanyanColumn *self, const char *name)
+{
+  g_free (self->select);
+  self->select = g_strdup (name);
+  self->select_first = FALSE;
+  if (name != NULL)
+    {
+      column_place (self);
+      /* Nothing more is going to come. */
+      if (banyan_column_is_ready (self))
+        g_clear_pointer (&self->select, g_free);
+      return;
+    }
+  self->placing = TRUE;
+  gtk_selection_model_unselect_all (self->selection);
+  self->placing = FALSE;
+}
+
+/* Selects the first file when nothing is selected; FALSE: something is, or there is no file. */
+gboolean
+banyan_column_select_first (BanyanColumn *self)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+
+  if (!gtk_bitset_is_empty (selected) || column_n_files (self) == 0)
+    return FALSE;
+  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), 0, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  return TRUE;
+}
+
+/* The focus goes to the file selected here, or with SELECT_FIRST to the first one, which is then selected,
+ * as soon as there is one. Without files the column itself has it, so that the way back works there too. */
+void
+banyan_column_take_focus (BanyanColumn *self, gboolean select_first)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  gboolean files = column_n_files (self) > 0 && !column_shows_note (self);
+
+  gtk_widget_set_focusable (GTK_WIDGET (self), !files);
+  if (select_first && gtk_bitset_is_empty (selected) && self->select == NULL && !banyan_column_is_ready (self))
+    self->select_first = TRUE;
+  if (!files)
+    {
+      gtk_widget_grab_focus (GTK_WIDGET (self));
+      return;
+    }
+  /* Scrolling moves the focus only within a list that has it. */
+  if (gtk_widget_get_focus_child (self->view) == NULL)
+    gtk_widget_grab_focus (self->view);
+  if (!gtk_bitset_is_empty (selected))
+    gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), gtk_bitset_get_minimum (selected), GTK_LIST_SCROLL_FOCUS, NULL);
+  else if (select_first && banyan_column_is_ready (self))
+    column_place_at (self, 0);
 }

@@ -11,7 +11,16 @@ G_BEGIN_DECLS
 #define BANYAN_TYPE_COLUMN (banyan_column_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanColumn, banyan_column, BANYAN, COLUMN, GtkWidget)
 
-GtkWidget *banyan_column_new (GSettings *settings);
-void banyan_column_show_folder (BanyanColumn *self, GFile *dir, const char *select);
+GtkWidget *banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_settings);
+
+GFile *banyan_column_get_dir (BanyanColumn *self);
+void banyan_column_move (BanyanColumn *self, GFile *dir);
+gboolean banyan_column_is_ready (BanyanColumn *self);
+
+GtkSelectionModel *banyan_column_get_selection (BanyanColumn *self);
+BanyanFile *banyan_column_get_selected (BanyanColumn *self);
+void banyan_column_select (BanyanColumn *self, const char *name);
+gboolean banyan_column_select_first (BanyanColumn *self);
+void banyan_column_take_focus (BanyanColumn *self, gboolean select_first);
 
 G_END_DECLS
