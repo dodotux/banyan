@@ -1,3 +1,15 @@
 # What Banyan weighs: architecture, state, KiB of USS (tests/budget.sh says what each state is). Measured
 # by CI on its own runners (tools/ci-build.sh); another machine gives other numbers. A growth is accepted
 # by changing a line here, with the reason in the commit.
+x86_64	window	1900
+x86_64	rows	608
+x86_64	folder-10k	3080
+x86_64	after-10k	396
+x86_64	folder-100k	18000
+x86_64	after-100k	2072
+aarch64	window	1924
+aarch64	rows	588
+aarch64	folder-10k	3088
+aarch64	after-10k	372
+aarch64	folder-100k	17468
+aarch64	after-100k	1392
