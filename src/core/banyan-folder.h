@@ -22,6 +22,8 @@ G_DECLARE_FINAL_TYPE (BanyanFolder, banyan_folder, BANYAN, FOLDER, GObject)
 
 BanyanFolder *banyan_folder_new (GFile *dir);
 void banyan_folder_load (BanyanFolder *self);
+void banyan_folder_reload (BanyanFolder *self);
+void banyan_folder_move (BanyanFolder *self, GFile *dir);
 
 GFile *banyan_folder_get_dir (BanyanFolder *self);
 BanyanFolderState banyan_folder_get_state (BanyanFolder *self);

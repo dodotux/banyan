@@ -510,6 +510,71 @@ test_folder_gone (Fixture *f, gconstpointer data)
   g_assert_error (banyan_folder_get_error (f->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
 }
 
+/* The folder itself gets another name, and so does one that an open folder is in: told of it, the model
+ * goes on under the new name with the records it had, and sees what changes there. */
+static void
+test_moved (Fixture *f, gconstpointer data)
+{
+  g_autofree char *old_path = g_build_filename (f->path, "old", NULL);
+  g_autofree char *new_path = g_build_filename (f->path, "new", NULL);
+  g_autofree char *old_deep = g_build_filename (old_path, "deep", NULL);
+  g_autofree char *new_deep = g_build_filename (new_path, "deep", NULL);
+  g_autofree char *added = g_build_filename (new_deep, "c", NULL);
+  g_autofree char *stranger = g_build_filename (old_path, "stranger", NULL);
+  const char *from[] = { old_path, old_deep }, *to[] = { new_path, new_deep };
+  Fixture inner[2] = { { 0 }, { 0 } };
+  BanyanFile *file[2];
+
+  g_assert_no_errno (g_mkdir_with_parents (old_deep, 0755));
+  for (int i = 0; i < 2; i++)
+    {
+      g_autoptr (GFile) dir = g_file_new_for_path (from[i]);
+
+      inner[i].path = g_strdup (from[i]);
+      inner[i].folder = banyan_folder_new (dir);
+      inner[i].mirror = g_ptr_array_new_with_free_func (g_object_unref);
+      g_signal_connect (inner[i].folder, "items-changed", G_CALLBACK (items_changed), &inner[i]);
+      touch (&inner[i], "a", 1);
+      touch (&inner[i], "b", 1);
+      load (&inner[i]);
+      file[i] = get (&inner[i], "a");
+      inner[i].n_signals = 0;
+    }
+  /* Changes are looked at the soonest after a quiet while. */
+  settle (400);
+  g_assert_no_errno (g_rename (old_path, new_path));
+  /* A little later, as the folder above tells of it: until then the folder must not call itself gone. */
+  settle (200);
+  for (int i = 0; i < 2; i++)
+    {
+      g_autoptr (GFile) dir = g_file_new_for_path (to[i]);
+
+      banyan_folder_move (inner[i].folder, dir);
+      g_assert_true (banyan_folder_get_dir (inner[i].folder) == dir);
+    }
+  settle (600);
+  for (int i = 0; i < 2; i++)
+    {
+      g_assert_cmpint (banyan_folder_get_state (inner[i].folder), ==, BANYAN_FOLDER_READY);
+      g_assert_true (file[i] == get (&inner[i], "a"));
+      g_assert_cmpuint (inner[i].n_signals, ==, 0);
+    }
+
+  /* Another folder under the old name is no concern of it. */
+  g_assert_no_errno (g_mkdir (old_path, 0755));
+  g_assert_true (g_file_set_contents (stranger, "x", 1, NULL));
+  g_assert_true (g_file_set_contents (added, "x", 1, NULL));
+  WAIT_FOR (names_are (&inner[1], "a|b|c"));
+  settle (300);
+  g_assert_true (names_are (&inner[0], "deep|a|b"));
+  for (int i = 0; i < 2; i++)
+    {
+      g_object_unref (inner[i].folder);
+      g_ptr_array_unref (inner[i].mirror);
+      g_free (inner[i].path);
+    }
+}
+
 /* Thousands of changes while the folder is open, and one more after them. */
 static void
 test_flood (Fixture *f, gconstpointer data)
@@ -882,6 +947,7 @@ main (int argc, char **argv)
   ADD ("order", test_order);
   ADD ("changes", test_changes);
   ADD ("folder-gone", test_folder_gone);
+  ADD ("moved", test_moved);
   ADD ("flood", test_flood);
   ADD ("parts", test_parts);
   ADD ("abandoned", test_abandoned);

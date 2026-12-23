@@ -30,6 +30,8 @@
 /* Changes are collected for this long; while they keep coming, for up to the longest time. */
 #define CHANGES_MSEC 80
 #define CHANGES_MSEC_MAX 2000
+/* The folder itself was moved or deleted: whoever knows its new name has this long to say so. */
+#define SELF_MSEC 300
 /* More names than this changed at once: reading the folder again costs less than looking for each. */
 #define FLOOD_NAMES 100
 /* So many events may hide that others were dropped (the kernel's queue holds 16384 by default). */
@@ -87,6 +89,7 @@ struct _BanyanFolder
   GHashTable *renamed; /* new name -> old name */
   guint n_events;
   gboolean read_again;
+  gboolean self_changed; /* the folder itself was moved or deleted */
   gboolean came_or_left; /* some of the changed names: links may lead there */
   guint changes_id;
   guint changes_msec;
@@ -427,6 +430,7 @@ folder_forget_changes (BanyanFolder *self)
   g_hash_table_remove_all (self->renamed);
   self->n_events = 0;
   self->read_again = FALSE;
+  self->self_changed = FALSE;
   self->came_or_left = FALSE;
 }
 
@@ -701,7 +705,8 @@ folder_schedule_changes (BanyanFolder *self)
     self->changes_msec = MIN (2 * self->changes_msec, CHANGES_MSEC_MAX);
   else
     self->changes_msec = CHANGES_MSEC;
-  self->changes_id = g_timeout_add (self->changes_msec, folder_handle_changes, self);
+  self->changes_id = g_timeout_add (self->self_changed ? MAX (SELF_MSEC, self->changes_msec) : self->changes_msec,
+                                    folder_handle_changes, self);
   g_source_set_name_by_id (self->changes_id, "[banyan] folder changes");
 }
 
@@ -711,7 +716,10 @@ folder_note_change (BanyanFolder *self, GFile *file)
   if (file == NULL)
     return;
   if (g_file_equal (file, self->dir))
-    self->read_again = TRUE;
+    {
+      self->read_again = TRUE;
+      self->self_changed = TRUE;
+    }
   else
     g_hash_table_add (self->changed, g_file_get_basename (file));
 }
@@ -957,6 +965,34 @@ banyan_folder_set_property (GObject *object, guint prop_id, const GValue *value,
 }
 
 static void
+folder_watch (BanyanFolder *self)
+{
+  g_autoptr (GError) error = NULL;
+
+  self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
+  if (self->monitor == NULL)
+    {
+      g_debug ("the folder is not watched: %s", error->message);
+      return;
+    }
+  g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
+  if (watched == NULL)
+    watched = g_ptr_array_new ();
+  g_ptr_array_add (watched, self);
+}
+
+static void
+folder_unwatch (BanyanFolder *self)
+{
+  if (self->monitor == NULL)
+    return;
+  g_signal_handlers_disconnect_by_data (self->monitor, self);
+  g_file_monitor_cancel (self->monitor);
+  g_clear_object (&self->monitor);
+  g_ptr_array_remove_fast (watched, self);
+}
+
+static void
 banyan_folder_dispose (GObject *object)
 {
   BanyanFolder *self = BANYAN_FOLDER (object);
@@ -965,13 +1001,7 @@ banyan_folder_dispose (GObject *object)
   job_abandon (&self->details_job);
   g_clear_handle_id (&self->changes_id, g_source_remove);
   g_clear_handle_id (&self->details_id, g_source_remove);
-  if (self->monitor != NULL)
-    {
-      g_signal_handlers_disconnect_by_data (self->monitor, self);
-      g_file_monitor_cancel (self->monitor);
-      g_clear_object (&self->monitor);
-      g_ptr_array_remove_fast (watched, self);
-    }
+  folder_unwatch (self);
   G_OBJECT_CLASS (banyan_folder_parent_class)->dispose (object);
 }
 
@@ -1036,22 +1066,43 @@ banyan_folder_new (GFile *dir)
 void
 banyan_folder_load (BanyanFolder *self)
 {
-  g_autoptr (GError) error = NULL;
-
   g_return_if_fail (BANYAN_IS_FOLDER (self) && !self->loaded);
 
   self->loaded = TRUE;
   /* Watched before it is read, so that no change falls between the two. */
-  self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
-  if (self->monitor != NULL)
+  folder_watch (self);
+  folder_read (self);
+}
+
+/* The folder is DIR now, moved there or under another name: the files keep their records. */
+void
+banyan_folder_move (BanyanFolder *self, GFile *dir)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  if (g_file_equal (dir, self->dir))
+    return;
+  /* What was asked under the old name finds nothing any more. */
+  job_abandon (&self->job);
+  job_abandon (&self->details_job);
+  folder_unwatch (self);
+  g_set_object (&self->dir, dir);
+  if (self->loaded)
     {
-      g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
-      if (watched == NULL)
-        watched = g_ptr_array_new ();
-      g_ptr_array_add (watched, self);
+      folder_watch (self);
+      folder_read (self);
     }
-  else
-    g_debug ("the folder is not watched: %s", error->message);
+  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DIR]);
+}
+
+/* Reads the folder once more, for one that could not be read. */
+void
+banyan_folder_reload (BanyanFolder *self)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self) && self->loaded);
+
+  folder_unwatch (self);
+  folder_watch (self);
   folder_read (self);
 }
 
