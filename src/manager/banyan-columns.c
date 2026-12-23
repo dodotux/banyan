@@ -410,6 +410,15 @@ columns_set_stale (BanyanColumns *self, int from)
       gtk_widget_remove_css_class (GTK_WIDGET (column_at (self, i)), "stale");
 }
 
+/* A column before column I waits for the key to rest, and then I may have to close. Nothing that I itself
+ * says may lead there at once: it may be in the middle of selecting or scrolling, and GTK with it. The
+ * end of the wait looks at I too. */
+static gboolean
+columns_wait_before (BanyanColumns *self, int i)
+{
+  return self->rest_id != 0 && self->rest_at < i;
+}
+
 static void
 columns_forget_rest (BanyanColumns *self)
 {
@@ -474,7 +483,7 @@ column_updated (BanyanColumns *self, BanyanColumn *column)
   Link *next = link_at (self, i + 1);
   g_autoptr (GtkBitset) selected = NULL;
 
-  if (i < 0 || self->opening)
+  if (i < 0 || self->opening || columns_wait_before (self, i))
     return;
   if (banyan_column_failed (column))
     {
@@ -526,15 +535,14 @@ column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
   self->selected_time = now;
   if (by_user)
     columns_set_active (self, i);
+  if (columns_wait_before (self, i))
+    return;
   if (!held)
     {
       columns_go (self, i);
       return;
     }
-  /* What stands to the right belongs to a row passed by. Another column may be waiting too: then all from
-   * the first of them on is looked at. */
-  if (self->rest_id != 0)
-    i = MIN (i, self->rest_at);
+  /* What stands to the right belongs to a row passed by. */
   g_clear_handle_id (&self->rest_id, g_source_remove);
   columns_set_stale (self, i + 1);
   self->rest_at = i;
@@ -553,7 +561,7 @@ column_activate (BanyanColumns *self, BanyanFile *file, BanyanColumn *column)
       g_autoptr (BanyanFile) selected = banyan_column_get_selected (column);
 
       /* For a double click the first of the two has opened it already. */
-      if (!self->by_key)
+      if (!self->by_key || columns_wait_before (self, index_of (self, column)))
         return;
       /* The focus may be on another file than the selection. */
       if (selected != file)

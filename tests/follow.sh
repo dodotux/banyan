@@ -8,7 +8,8 @@
 # right after a file came to it, in a folder where files come all the time. A file that becomes a folder
 # opens, a folder that becomes a file closes. After the selected file is deleted Down goes to the next
 # one. Enter goes where the focus is. What is open is what is selected, however fast the keys come. A
-# folder made after it was asked for is one of its parent's like any other.
+# folder made after it was asked for is one of its parent's like any other. A large folder can be entered
+# and left while it is being read.
 #
 # Usage: tests/follow.sh BANYAN   BANYAN: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
@@ -35,6 +36,12 @@ mkdir -p "$home/same/foo/in" "$home/same/zed" "$home/far/a/b/c/d" "$home/busy/a/
 : >"$home/kind/x"
 : >"$home/far/a/b/c/d/f1"
 (cd "$home/del" && touch f01 f02 f03 f04 f05)
+sizes="4000 8000 12000 20000"
+for n in $sizes; do
+	mkdir -p "$home/of-$n/0" "$home/of-$n/a" "$home/of-$n/b" "$home/of-$n/c"
+	(cd "$home/of-$n/a" && seq "$n" | xargs touch)
+done
+export sizes
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -102,6 +109,14 @@ next "$h/fast" "three folders"
 key Home; sleep 0.3
 from_here; wtype -s 80 -k Down -s 60 -k Down -s 15 -k Tab -s 15 -k Down -s 60
 expect "keys that leave a column before it rested: what is selected there is open" "selected 'c'" "columns 'Home/fast/c'"
+
+# The large folder is ready while the key has not rested; which size takes that long depends on the machine.
+for size in $sizes; do
+	next "$h/of-$size" "a folder with one of $size files"
+	key Home; sleep 0.2
+	from_here; wtype -s 80 -k Down -s 8 -k Right -s 8 -k Left -s 8 -k Down -s 30 -k Down -s 60
+	expect "that is entered and left while it is read" "selected 'c'" "columns 'Home/of-$size/c'"
+done
 
 start_gone() { sleep 0.2; wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null; start "$bin" "$h/later/gone"; }
 start_gone
