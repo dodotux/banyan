@@ -16,11 +16,16 @@ GtkWidget *banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_s
 GFile *banyan_column_get_dir (BanyanColumn *self);
 void banyan_column_move (BanyanColumn *self, GFile *dir);
 gboolean banyan_column_is_ready (BanyanColumn *self);
+gboolean banyan_column_is_settled (BanyanColumn *self);
+gboolean banyan_column_is_gone (BanyanColumn *self);
+gboolean banyan_column_failed (BanyanColumn *self);
+gboolean banyan_column_lists (BanyanColumn *self, const char *name);
+void banyan_column_await_instead (BanyanColumn *self, const char *old_name, const char *new_name);
 
 GtkSelectionModel *banyan_column_get_selection (BanyanColumn *self);
 BanyanFile *banyan_column_get_selected (BanyanColumn *self);
 void banyan_column_select (BanyanColumn *self, const char *name);
-gboolean banyan_column_select_first (BanyanColumn *self);
+gboolean banyan_column_select_one (BanyanColumn *self, gboolean first);
 void banyan_column_take_focus (BanyanColumn *self, gboolean select_first);
 
 G_END_DECLS

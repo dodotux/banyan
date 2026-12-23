@@ -3,10 +3,11 @@
 /*
  * One folder as a column: its name and how many files it shows, then the files, or a line that says why
  * there are none. The folder is read when the column first comes on the screen: of the folders above the
- * one that was asked for only those in sight cost anything.
+ * one that was asked for only those in sight cost anything. The others are watched, for they may get
+ * another name.
  *
- * Signals: "selected", another selection, with whether the user made it; "listed", the files are others or
- * have other names; "activate", with a file (Enter, a double click).
+ * Signals: "selected", another selection, with whether the user made it; "updated" and "renamed", as the
+ * folder says them; "activate", with a file (Enter, a double click).
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
@@ -51,7 +52,8 @@ struct _BanyanColumn
 enum
 {
   SELECTED,
-  LISTED,
+  UPDATED,
+  RENAMED,
   ACTIVATE,
   N_SIGNALS
 };
@@ -221,7 +223,18 @@ column_items_changed (BanyanColumn *self)
   if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READING || self->select != NULL || self->select_first)
     column_place (self);
   column_update_page (self);
-  g_signal_emit (self, signals[LISTED], 0);
+}
+
+static void
+column_updated (BanyanColumn *self)
+{
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+static void
+column_renamed (BanyanColumn *self, const char *from, const char *to)
+{
+  g_signal_emit (self, signals[RENAMED], 0, from, to);
 }
 
 static void
@@ -245,7 +258,6 @@ column_state_changed (BanyanColumn *self)
     g_debug ("folder '%s' failed: %s", name, error->message);
   else
     g_debug ("folder '%s' ready: %u files", name, column_n_files (self));
-  g_signal_emit (self, signals[LISTED], 0);
 }
 
 static void
@@ -384,8 +396,10 @@ banyan_column_class_init (BanyanColumnClass *klass)
 
   signals[SELECTED] = g_signal_new ("selected", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
-  signals[LISTED] = g_signal_new ("listed", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                  G_TYPE_NONE, 0);
+  signals[UPDATED] = g_signal_new ("updated", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 0);
+  signals[RENAMED] = g_signal_new ("renamed", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
   signals[ACTIVATE] = g_signal_new ("activate", BANYAN_TYPE_COLUMN, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 1, BANYAN_TYPE_FILE);
 }
@@ -454,6 +468,9 @@ banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_settings)
   g_signal_connect_data (self->selection, "items-changed", G_CALLBACK (column_items_changed), self, NULL,
                          G_CONNECT_SWAPPED | G_CONNECT_AFTER);
   g_signal_connect_swapped (self->folder, "notify::state", G_CALLBACK (column_state_changed), self);
+  g_signal_connect_swapped (self->folder, "updated", G_CALLBACK (column_updated), self);
+  g_signal_connect_swapped (self->folder, "renamed", G_CALLBACK (column_renamed), self);
+  banyan_folder_watch (self->folder);
   return GTK_WIDGET (self);
 }
 
@@ -477,6 +494,42 @@ gboolean
 banyan_column_is_ready (BanyanColumn *self)
 {
   return self->loaded && banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY;
+}
+
+/* The files are what the disk was last heard to hold. */
+gboolean
+banyan_column_is_settled (BanyanColumn *self)
+{
+  return banyan_folder_is_settled (self->folder);
+}
+
+gboolean
+banyan_column_failed (BanyanColumn *self)
+{
+  return banyan_folder_get_error (self->folder) != NULL;
+}
+
+/* There is no such folder: moved or deleted. */
+gboolean
+banyan_column_is_gone (BanyanColumn *self)
+{
+  return g_error_matches (banyan_folder_get_error (self->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+}
+
+gboolean
+banyan_column_lists (BanyanColumn *self, const char *name)
+{
+  return banyan_folder_find (self->folder, name, NULL);
+}
+
+/* The file waited for has another name now. */
+void
+banyan_column_await_instead (BanyanColumn *self, const char *old_name, const char *new_name)
+{
+  if (g_strcmp0 (self->select, old_name) != 0)
+    return;
+  g_free (self->select);
+  self->select = g_strdup (new_name);
 }
 
 GtkSelectionModel *
@@ -516,15 +569,20 @@ banyan_column_select (BanyanColumn *self, const char *name)
   self->placing = FALSE;
 }
 
-/* Selects the first file when nothing is selected; FALSE: something is, or there is no file. */
+/* When nothing is selected, selects the FIRST file or the one with the focus: that is the first at the
+ * start, and the next one after what was selected is gone. FALSE: something is selected, or there is no file. */
 gboolean
-banyan_column_select_first (BanyanColumn *self)
+banyan_column_select_one (BanyanColumn *self, gboolean first)
 {
   g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  GtkWidget *row = gtk_widget_get_focus_child (self->view);
+  GtkWidget *cell = row != NULL ? gtk_widget_get_first_child (row) : NULL;
+  guint position = !first && cell != NULL && BANYAN_IS_CELL (cell) ? banyan_cell_get_position (BANYAN_CELL (cell)) : 0;
 
   if (!gtk_bitset_is_empty (selected) || column_n_files (self) == 0)
     return FALSE;
-  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), 0, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position < column_n_files (self) ? position : 0,
+                           GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
   return TRUE;
 }
 

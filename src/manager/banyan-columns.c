@@ -63,7 +63,8 @@ struct _BanyanColumns
 };
 
 static void banyan_columns_view_init (BanyanViewInterface *iface);
-static void columns_follow (BanyanColumns *self, int i);
+static gboolean columns_follow (BanyanColumns *self, int i);
+static void columns_go (BanyanColumns *self, int i);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE (BanyanColumns, banyan_columns, GTK_TYPE_WIDGET,
                                G_IMPLEMENT_INTERFACE (BANYAN_TYPE_VIEW, banyan_columns_view_init))
@@ -442,13 +443,18 @@ is_child (BanyanColumn *column, BanyanFile *file, GFile *dir)
   return g_file_equal (child, dir);
 }
 
-/* The folder of column I + 1 got another name: it goes on under that, and so do those deeper. */
+/* A folder in COLUMN got another name. When it is the one open after it, that goes on under the new name,
+ * and so do those deeper; at once, before any of them finds nothing under the old one. */
 static void
-columns_move (BanyanColumns *self, int i, BanyanFile *file)
+column_renamed (BanyanColumns *self, const char *old_name, const char *new_name, BanyanColumn *column)
 {
-  g_autoptr (GFile) from = g_object_ref (banyan_column_get_dir (column_at (self, i + 1)));
-  g_autoptr (GFile) to = g_file_get_child (banyan_column_get_dir (column_at (self, i)), banyan_file_get_name (file));
+  int i = index_of (self, column);
+  g_autoptr (GFile) from = g_file_get_child (banyan_column_get_dir (column), old_name);
+  g_autoptr (GFile) to = g_file_get_child (banyan_column_get_dir (column), new_name);
 
+  if (i < 0 || link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_column_get_dir (column_at (self, i + 1))))
+    return;
+  banyan_column_await_instead (column, old_name, new_name);
   for (int k = i + 1; k < (int) self->chain->len; k++)
     {
       g_autofree char *deeper = g_file_get_relative_path (from, banyan_column_get_dir (column_at (self, k)));
@@ -459,22 +465,43 @@ columns_move (BanyanColumns *self, int i, BanyanFile *file)
   columns_changed (self);
 }
 
-/* The files of a column are others now: is the folder that is open after it still there, and called the
- * same? One the column does not list, a hidden one on the way to where the user went, stays open. */
+/* The disk said something of a column: the folder open after it may be gone, or a file by now, and what is
+ * selected may have become a folder. */
 static void
-column_listed (BanyanColumns *self, BanyanColumn *column)
+column_updated (BanyanColumns *self, BanyanColumn *column)
 {
   int i = index_of (self, column);
   Link *next = link_at (self, i + 1);
-  g_autoptr (BanyanFile) file = NULL;
+  g_autoptr (GtkBitset) selected = NULL;
 
-  if (i < 0 || self->opening || next == NULL || next->file == NULL || !banyan_column_is_ready (column))
+  if (i < 0 || self->opening)
     return;
-  file = banyan_column_get_selected (column);
-  if (file != next->file || !banyan_file_is_folder (file))
+  if (banyan_column_failed (column))
+    {
+      /* One that is not there any more: the column before it knows whether it was moved or deleted. */
+      if (next != NULL && (i == 0 || !banyan_column_is_gone (column)))
+        {
+          columns_cut (self, i + 1);
+          columns_changed (self);
+        }
+      return;
+    }
+  if (!banyan_column_is_ready (column))
+    return;
+  selected = gtk_selection_model_get_selection (banyan_column_get_selection (column));
+  if (next != NULL && gtk_bitset_is_empty (selected))
+    {
+      g_autofree char *name = g_file_get_basename (banyan_column_get_dir (next->column));
+
+      /* The list did not have the open folder, or lost sight of it: selecting it leads to columns_follow(). */
+      if (banyan_column_lists (column, name))
+        {
+          banyan_column_select (column, name);
+          return;
+        }
+    }
+  if (i < BANYAN_COLUMNS_MAX - 1)
     columns_follow (self, i);
-  else if (!is_child (column, file, banyan_column_get_dir (next->column)))
-    columns_move (self, i, file);
 }
 
 static gboolean
@@ -483,7 +510,7 @@ key_rested (gpointer data)
   BanyanColumns *self = data;
 
   self->rest_id = 0;
-  columns_follow (self, self->rest_at);
+  columns_go (self, self->rest_at);
   return G_SOURCE_REMOVE;
 }
 
@@ -501,10 +528,13 @@ column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
     columns_set_active (self, i);
   if (!held)
     {
-      columns_follow (self, i);
+      columns_go (self, i);
       return;
     }
-  /* What stands to the right belongs to a row passed by. */
+  /* What stands to the right belongs to a row passed by. Another column may be waiting too: then all from
+   * the first of them on is looked at. */
+  if (self->rest_id != 0)
+    i = MIN (i, self->rest_at);
   g_clear_handle_id (&self->rest_id, g_source_remove);
   columns_set_stale (self, i + 1);
   self->rest_at = i;
@@ -520,9 +550,15 @@ column_activate (BanyanColumns *self, BanyanFile *file, BanyanColumn *column)
 
   if (banyan_file_is_folder (file))
     {
-      /* Enter goes there; for a double click the first of the two has opened it already. */
-      if (self->by_key)
-        columns_enter (self);
+      g_autoptr (BanyanFile) selected = banyan_column_get_selected (column);
+
+      /* For a double click the first of the two has opened it already. */
+      if (!self->by_key)
+        return;
+      /* The focus may be on another file than the selection. */
+      if (selected != file)
+        banyan_column_select (column, banyan_file_get_name (file));
+      columns_enter (self);
     }
   else
     banyan_view_activate (BANYAN_VIEW (self), location);
@@ -549,7 +585,8 @@ columns_insert (BanyanColumns *self, int i, GFile *dir)
   GtkEventController *focus = gtk_event_controller_focus_new ();
 
   g_signal_connect_swapped (column, "selected", G_CALLBACK (column_selected), self);
-  g_signal_connect_swapped (column, "listed", G_CALLBACK (column_listed), self);
+  g_signal_connect_swapped (column, "updated", G_CALLBACK (column_updated), self);
+  g_signal_connect_swapped (column, "renamed", G_CALLBACK (column_renamed), self);
   g_signal_connect_swapped (column, "activate", G_CALLBACK (column_activate), self);
   g_signal_connect (focus, "enter", G_CALLBACK (column_focused), self);
   gtk_widget_add_controller (column, focus);
@@ -574,24 +611,55 @@ columns_append (BanyanColumns *self, GFile *dir)
   return columns_insert (self, (int) self->chain->len, dir);
 }
 
-/* After column I comes the one folder selected in it, or nothing. */
-static void
-columns_follow (BanyanColumns *self, int i)
+/* Whether the column after I is the one that belongs there: the folder FILE (NULL: no single folder is
+ * selected), or one the column does not list, a hidden one on the way to where the user went. */
+static gboolean
+columns_fit (BanyanColumns *self, int i, BanyanFile *file)
 {
   BanyanColumn *column = column_at (self, i);
   Link *next = link_at (self, i + 1);
-  g_autoptr (BanyanFile) file = NULL;
+  g_autoptr (GtkBitset) selected = NULL;
 
-  columns_forget_rest (self);
-  if (column == NULL)
-    return;
-  file = banyan_column_get_selected (column);
-  if (file != NULL && !banyan_file_is_folder (file))
-    g_clear_object (&file);
-  if (next != NULL && file != NULL && is_child (column, file, banyan_column_get_dir (next->column)))
-    g_set_object (&next->file, file);
-  else if (next != NULL || file != NULL)
+  if (next == NULL)
+    return file == NULL;
+  /* A folder that is gone may only have moved: the column before it is about to say. */
+  if (i > 0 && banyan_column_is_gone (column))
+    return TRUE;
+  if (file == NULL)
     {
+      selected = gtk_selection_model_get_selection (banyan_column_get_selection (column));
+      return next->file == NULL && gtk_bitset_is_empty (selected);
+    }
+  if (is_child (column, file, banyan_column_get_dir (next->column)))
+    {
+      g_set_object (&next->file, file);
+      return TRUE;
+    }
+  /* It has just got another name, and the list is about to learn it. */
+  return file == next->file && !banyan_column_is_settled (column);
+}
+
+/* After every column from I on comes the one folder selected in it, or nothing: the first that differs is
+ * put right, and nothing stands after it. */
+static gboolean
+columns_follow (BanyanColumns *self, int i)
+{
+  int first;
+
+  /* An earlier column that waits for the key to rest goes first: this one may not stay. */
+  if (self->rest_id != 0)
+    i = MIN (i, self->rest_at);
+  columns_forget_rest (self);
+  for (first = i; i < (int) self->chain->len; i++)
+    {
+      BanyanColumn *column = column_at (self, i);
+      g_autoptr (BanyanFile) file = banyan_column_get_selected (column);
+
+      if (file != NULL && !banyan_file_is_folder (file))
+        g_clear_object (&file);
+      /* The way back past the first column closes the row at its end: only the user opens that again. */
+      if (columns_fit (self, i, file) || (i == BANYAN_COLUMNS_MAX - 1 && i > first))
+        continue;
       columns_cut (self, i + 1);
       if (file != NULL)
         {
@@ -601,10 +669,20 @@ columns_follow (BanyanColumns *self, int i)
           link_at (self, (int) self->chain->len - 1)->file = g_object_ref (file);
         }
       columns_changed (self);
+      columns_reveal (self);
+      return TRUE;
     }
-  else
-    /* One file or another: the folder is the same, what is selected is not. */
-    banyan_view_changed (BANYAN_VIEW (self));
+  return FALSE;
+}
+
+/* The user selected something in column I. */
+static void
+columns_go (BanyanColumns *self, int i)
+{
+  if (columns_follow (self, i))
+    return;
+  /* The folders are the same, what is selected is not. */
+  banyan_view_changed (BANYAN_VIEW (self));
   columns_reveal (self);
 }
 
@@ -672,8 +750,9 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
     case GDK_KEY_KP_Down:
     case GDK_KEY_Home:
     case GDK_KEY_KP_Home:
-      /* The list alone would pass over the first file, as it already has the focus. */
-      return banyan_column_select_first (column_at (self, self->active));
+      /* The list alone would pass over a file that already has the focus. */
+      return banyan_column_select_one (column_at (self, self->active),
+                                       keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home);
     default:
       return GDK_EVENT_PROPAGATE;
     }

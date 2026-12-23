@@ -145,6 +145,13 @@ banyan_cell_set_file (BanyanCell *self, BanyanFolder *folder, BanyanFile *file)
   banyan_cell_update (self);
 }
 
+/* The place in the list of the file it shows. */
+guint
+banyan_cell_get_position (BanyanCell *self)
+{
+  return gtk_list_item_get_position (self->item);
+}
+
 void
 banyan_cell_set_height (BanyanCell *self, int height)
 {

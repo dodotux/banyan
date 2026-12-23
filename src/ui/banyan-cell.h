@@ -17,6 +17,7 @@ G_DECLARE_FINAL_TYPE (BanyanCell, banyan_cell, BANYAN, CELL, GtkWidget)
 
 GtkWidget *banyan_cell_new (GtkListItem *item);
 void banyan_cell_set_file (BanyanCell *self, BanyanFolder *folder, BanyanFile *file);
+guint banyan_cell_get_position (BanyanCell *self);
 void banyan_cell_set_height (BanyanCell *self, int height);
 
 G_END_DECLS

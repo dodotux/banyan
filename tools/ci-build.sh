@@ -43,10 +43,13 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	meson compile -C /tmp/build
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
-	sh /src/tests/cli.sh /usr/bin/banyan
-	sh /src/tests/window.sh /usr/bin/banyan
-	sh /src/tests/browse.sh /usr/bin/banyan
-	sh /src/tests/columns.sh /usr/bin/banyan
+	# Side by side: each has a session of its own.
+	for t in cli window browse columns follow; do
+		(sh "/src/tests/$t.sh" /usr/bin/banyan >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
+	done
+	wait
+	for t in cli window browse columns follow; do echo "--- $t"; cat "/tmp/$t.log"; done
+	for t in cli window browse columns follow; do [ -f "/tmp/$t.passed" ]; done
 	echo "--- the budget"
 	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
 '
