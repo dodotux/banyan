@@ -354,6 +354,56 @@ test_links (Fixture *f, gconstpointer data)
   g_assert_cmpint (banyan_file_get_kind (get (f, "to-itself")), ==, BANYAN_KIND_LINK_BROKEN);
 }
 
+static BanyanKind
+kind_of (Fixture *f, const char *name)
+{
+  return banyan_file_get_kind (get (f, name));
+}
+
+/* What a link is follows its target in the same folder. */
+static void
+test_link_targets (Fixture *f, gconstpointer data)
+{
+  g_autofree char *absolute = g_build_filename (f->path, "t", NULL);
+  g_autofree char *inside = g_build_filename (f->path, "sub", "deep", NULL);
+
+  touch (f, "t", 1);
+  touch (f, "u", 1);
+  make_folder (f, "sub");
+  g_assert_no_errno (g_mkdir (inside, 0755));
+  make_link (f, "t", "l1");
+  make_link (f, "./t", "l2");
+  make_link (f, absolute, "l3");
+  make_link (f, "l1", "l4"); /* a link to a link */
+  make_link (f, "l4", "l5");
+  make_link (f, "sub/deep", "l6");
+  make_link (f, "u", "other");
+  load (f);
+  g_assert_cmpint (kind_of (f, "l5"), ==, BANYAN_KIND_LINK_FILE);
+  g_assert_cmpint (kind_of (f, "l6"), ==, BANYAN_KIND_LINK_FOLDER);
+
+  /* A link that leads elsewhere is not looked at. */
+  slow_times = 0;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, "other");
+  delete (f, "t");
+  WAIT_FOR (names_are (f, "l6|sub|l1|l2|l3|l4|l5|other|u"));
+  for (const char *const *name = (const char *const[]) { "l1", "l2", "l3", "l4", "l5", NULL }; *name != NULL; name++)
+    g_assert_cmpint (kind_of (f, *name), ==, BANYAN_KIND_LINK_BROKEN);
+  g_assert_cmpint (kind_of (f, "other"), ==, BANYAN_KIND_LINK_FILE);
+  g_assert_cmpint (g_atomic_int_get (&n_slow), <=, 1);
+
+  /* The target comes back as a folder: the links stand with the folders. */
+  make_folder (f, "t");
+  WAIT_FOR (names_are (f, "l1|l2|l3|l4|l5|l6|sub|t|other|u"));
+  /* And goes away under another name. */
+  move (f, "t", "v");
+  WAIT_FOR (names_are (f, "l6|sub|v|l1|l2|l3|l4|l5|other|u"));
+  move (f, "sub", "tub");
+  WAIT_FOR (names_are (f, "tub|v|l1|l2|l3|l4|l5|l6|other|u"));
+  g_assert_cmpint (kind_of (f, "l6"), ==, BANYAN_KIND_LINK_BROKEN);
+}
+
 static void
 test_missing (Fixture *f, gconstpointer data)
 {
@@ -826,6 +876,7 @@ main (int argc, char **argv)
   ADD ("empty", test_empty);
   ADD ("hidden", test_hidden);
   ADD ("links", test_links);
+  ADD ("link-targets", test_link_targets);
   ADD ("missing", test_missing);
   ADD ("denied", test_denied);
   ADD ("order", test_order);

@@ -96,6 +96,13 @@ banyan_kind_is_folder (BanyanKind kind)
 }
 
 gboolean
+banyan_kind_is_link (BanyanKind kind)
+{
+  return kind == BANYAN_KIND_LINK || kind == BANYAN_KIND_LINK_FILE || kind == BANYAN_KIND_LINK_FOLDER
+         || kind == BANYAN_KIND_LINK_BROKEN;
+}
+
+gboolean
 banyan_file_is_folder (BanyanFile *self)
 {
   return banyan_kind_is_folder (self->facts.kind);

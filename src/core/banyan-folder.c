@@ -53,6 +53,7 @@ typedef struct
   BanyanKnown *known;  /* a reading: records to keep, NULL when the list was empty */
   GArray *probes;      /* a probe: BanyanProbe */
   GHashTable *renamed; /* a probe: new name -> old name */
+  GPtrArray *links;    /* a probe: names of the links in the folder, NULL: they stay as they are */
   GArray *details;     /* icons: BanyanDetail */
   guint64 stamp;       /* a reading, a check: banyan_folder_stamp() */
 } Job;
@@ -86,6 +87,7 @@ struct _BanyanFolder
   GHashTable *renamed; /* new name -> old name */
   guint n_events;
   gboolean read_again;
+  gboolean came_or_left; /* some of the changed names: links may lead there */
   guint changes_id;
   guint changes_msec;
   gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
@@ -159,6 +161,7 @@ job_unref (gpointer data)
   g_clear_pointer (&job->known, banyan_known_free);
   g_clear_pointer (&job->probes, g_array_unref);
   g_clear_pointer (&job->renamed, g_hash_table_unref);
+  g_clear_pointer (&job->links, g_ptr_array_unref);
   g_clear_pointer (&job->details, g_array_unref);
   g_free (job);
 }
@@ -424,6 +427,7 @@ folder_forget_changes (BanyanFolder *self)
   g_hash_table_remove_all (self->renamed);
   self->n_events = 0;
   self->read_again = FALSE;
+  self->came_or_left = FALSE;
 }
 
 static void
@@ -542,6 +546,8 @@ probe_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancell
   Job *job = data;
 
   banyan_probe (job->dir, &job->order, job->probes, job->cancellable);
+  if (job->links != NULL)
+    banyan_probe_links (job->dir, &job->order, job->probes, job->links, job->cancellable);
   job_deliver (job, probe_delivered, NULL, NULL, TRUE);
   g_task_return_boolean (task, TRUE);
 }
@@ -560,6 +566,13 @@ folder_probe (BanyanFolder *self)
       BanyanProbe probe = { .name = g_strdup (name) };
 
       g_array_append_val (self->job->probes, probe);
+    }
+  if (self->came_or_left)
+    {
+      self->job->links = g_ptr_array_new_with_free_func (g_free);
+      for (guint i = 0; i < self->all->len; i++)
+        if (banyan_kind_is_link (banyan_file_get_kind (self->all->pdata[i])))
+          g_ptr_array_add (self->job->links, g_strdup (banyan_file_get_name (self->all->pdata[i])));
     }
   self->job->renamed = g_steal_pointer (&self->renamed);
   self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
@@ -722,6 +735,8 @@ folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileM
   if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
     return;
   self->n_events++;
+  if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
+    self->came_or_left = TRUE;
   folder_note_change (self, file);
   folder_note_change (self, other);
   if (event == G_FILE_MONITOR_EVENT_RENAMED && other != NULL)

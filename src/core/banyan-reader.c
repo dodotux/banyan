@@ -280,24 +280,80 @@ banyan_probes_new (void)
   return probes;
 }
 
+static void
+probe_one (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable)
+{
+  g_autoptr (GError) error = NULL;
+
+  /* What a file is that cannot be looked at. */
+  probe->facts.kind = BANYAN_KIND_OTHER;
+  if (look_at (dir, probe->name, order, &probe->facts, cancellable, &error))
+    probe->result = BANYAN_PROBE_FOUND;
+  else
+    probe->result = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ? BANYAN_PROBE_GONE
+                                                                             : BANYAN_PROBE_FAILED;
+  if (order->by == BANYAN_SORT_TYPE)
+    probe->facts.type = banyan_type_of_name (probe->name, probe->facts.kind);
+}
+
 /* Fills in what each name of PROBES is in DIR now. */
 void
 banyan_probe (GFile *dir, const BanyanOrder *order, GArray *probes, GCancellable *cancellable)
 {
   for (guint i = 0; i < probes->len; i++)
-    {
-      BanyanProbe *probe = &g_array_index (probes, BanyanProbe, i);
-      g_autoptr (GError) error = NULL;
+    probe_one (dir, order, &g_array_index (probes, BanyanProbe, i), cancellable);
+}
 
-      /* What a file is that cannot be looked at. */
-      probe->facts.kind = BANYAN_KIND_OTHER;
-      if (look_at (dir, probe->name, order, &probe->facts, cancellable, &error))
-        probe->result = BANYAN_PROBE_FOUND;
-      else
-        probe->result = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ? BANYAN_PROBE_GONE
-                                                                                 : BANYAN_PROBE_FAILED;
-      if (order->by == BANYAN_SORT_TYPE)
-        probe->facts.type = banyan_type_of_name (probe->name, probe->facts.kind);
+/* The name in DIR that the target of its link NAME begins with; NULL: it leads elsewhere. */
+static char *
+link_leads_to (GFile *dir, const char *name, GCancellable *cancellable)
+{
+  g_autoptr (GFile) file = g_file_get_child (dir, name);
+  g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET,
+                                                  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, NULL);
+  const char *target = info != NULL
+                           ? g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET)
+                           : NULL;
+  g_autoptr (GFile) end = NULL;
+  char *path;
+
+  if (target == NULL)
+    return NULL;
+  end = g_file_resolve_relative_path (dir, target);
+  path = g_file_get_relative_path (dir, end);
+  if (path != NULL && strchr (path, '/') != NULL)
+    *strchr (path, '/') = '\0';
+  return path;
+}
+
+/* Adds to PROBES those of LINKS (names in DIR) that lead to a name there, by way of other links too. */
+void
+banyan_probe_links (GFile *dir, const BanyanOrder *order, GArray *probes, GPtrArray *links,
+                    GCancellable *cancellable)
+{
+  g_autoptr (GHashTable) changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  g_autoptr (GPtrArray) ends = g_ptr_array_new_full (links->len, g_free);
+  gboolean more = TRUE;
+
+  for (guint i = 0; i < probes->len; i++)
+    g_hash_table_add (changed, g_strdup (g_array_index (probes, BanyanProbe, i).name));
+  for (guint i = 0; i < links->len && !g_cancellable_is_cancelled (cancellable); i++)
+    g_ptr_array_add (ends, link_leads_to (dir, links->pdata[i], cancellable));
+  while (more)
+    {
+      more = FALSE;
+      for (guint i = 0; i < ends->len; i++)
+        {
+          BanyanProbe probe = { 0 };
+
+          if (ends->pdata[i] == NULL || !g_hash_table_contains (changed, ends->pdata[i])
+              || !g_hash_table_add (changed, g_strdup (links->pdata[i])))
+            continue;
+          probe.name = g_strdup (links->pdata[i]);
+          probe_one (dir, order, &probe, cancellable);
+          g_array_append_val (probes, probe);
+          more = TRUE;
+        }
     }
 }
 

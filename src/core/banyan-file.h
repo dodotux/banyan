@@ -41,6 +41,7 @@ GIcon *banyan_file_dup_icon (BanyanFile *self);
 gboolean banyan_file_has_details (BanyanFile *self);
 
 gboolean banyan_kind_is_folder (BanyanKind kind);
+gboolean banyan_kind_is_link (BanyanKind kind);
 gboolean banyan_name_is_hidden (const char *name);
 const char *banyan_type_of_name (const char *name, BanyanKind kind);
 
