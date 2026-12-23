@@ -6,11 +6,11 @@
 # measured on every build and compared with what is written down in tests/budget.tsv. In a session of its
 # own (tests/session.sh), under the cairo renderer, one program at a time, three times over:
 #   window       what a window on a small folder adds to an empty GTK window (budget-empty)
-#   rows         what stays with the window once a list has had all the rows GTK makes for one (200, for
-#                a folder of 250 files) and the window has gone back to the small folder: GTK's part of
-#                every larger folder, paid once. The folders below are measured from there
-#   folder-10k   what a folder of 10 000 files adds while it is open
-#   after-10k    what is left of it once the window has gone back to the small folder
+#   rows         what one more column adds with a folder of 250 files: the rows GTK makes for a list, 200
+#                at most, are its part of every column. The folders below are measured from there
+#   columns      what five more columns add, each with 250 files
+#   folder-10k   what a column with 10 000 files adds, beyond one with 250
+#   after-10k    what is left of it once that column has closed, beyond what the small one left
 #   folder-100k  the same for 100 000 files
 #   after-100k   what is left after the third visit to that folder: a leak would show here
 # in KiB of USS, the memory that would come free if the process ended; the median of the three counts.
@@ -57,13 +57,16 @@ failures=0
 ok() { echo "PASS $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
-mkdir -p "$work/root/9" "$work/root/10k" "$work/root/100k"
-: >"$work/root/readme.txt"
-: >"$work/root/photo.png"
+# The home folder, so that it is the first column and the only one there when the window opens.
+home=$work/home
+mkdir -p "$home/9" "$home/10k" "$home/100k" "$home/five/1/2/3/4"
+: >"$home/readme.txt"
+: >"$home/photo.png"
 fill() { (cd "$1" && seq -f 'Document number %g.txt' "$2" | tr '\n' '\0' | xargs -0 touch); }
-fill "$work/root/9" 250
-fill "$work/root/10k" 10000
-fill "$work/root/100k" 100000
+fill "$home/9" 250
+for d in five five/1 five/1/2 five/1/2/3 five/1/2/3/4; do fill "$home/$d" 250; done
+fill "$home/10k" 10000
+fill "$home/100k" 100000
 
 # What runs inside the session: "STATE NUMBER" lines in $w/numbers.
 cat >"$work/session.sh" <<'SESSION'
@@ -88,26 +91,32 @@ wait_for() {
 	done
 }
 key() { wtype -s 50 -k "$1" -s 30; }
+# KEY FOLDER SECONDS: the key selects FOLDER, which opens in a column more.
 go() { : >"$w/out"; key "$1"; wait_for "folder '$2' ready"; sleep "$3"; }
+# SECONDS: the last file is selected, and only the first column stays.
+back() { : >"$w/out"; key End; wait_for "columns 'Home'"; sleep "$1"; }
 for run in 1 2 3; do
 	start "$empty"; wait_for "window mapped"; sleep 1.5; uss empty; stop
 	t=$(date +%s%N)
-	start "$bin" "$w/root"
-	until grep -qF "folder 'root' ready" "$w/out" || ! kill -0 "$pid"; do sleep 0.005; done
+	start "$bin"
+	until grep -qF "folder 'home' ready" "$w/out" || ! kill -0 "$pid"; do sleep 0.005; done
 	echo "start-ms $((($(date +%s%N) - t) / 1000000))" >>"$w/numbers"
-	wait_for "folder 'root' ready"; sleep 1.5; uss home; pss home-pss
+	wait_for "folder 'home' ready"; sleep 1.5; uss home; pss home-pss
 	if [ "$run" = 1 ]; then before=$(ticks); sleep 10; echo "ticks $(($(ticks) - before))" >>"$w/numbers"; fi
-	key Home
-	go Right 9 1; go Left root 1; uss rows
-	key Down
-	go Right 10k 1.5; uss in-10k
-	go Left root 1; uss out-10k
-	key Down
-	go Right 100k 1.5; uss in-100k
-	go Left root 0.5; go Right 100k 0.5; go Left root 0.5; go Right 100k 0.5
-	go Left root 1; uss out-100k
+	go Home 9 1; uss in-9; back 1; uss out-9
+	key Home; go Down 10k 1.5; uss in-10k; back 1; uss out-10k
+	key Home; key Down; go Down 100k 1.5; uss in-100k
+	back 0.5; key Home; key Down; go Down 100k 0.5
+	back 0.5; key Home; key Down; go Down 100k 0.5
+	back 1; uss out-100k
 	stop
-	timeout 30 "$stall" "$w/root/100k" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
+	# A window of its own: what the large folders left is not to be filled by the columns.
+	start "$bin"; wait_for "folder 'home' ready"; sleep 0.5
+	key Home; key Down; key Down; go Down five 0
+	for d in 1 2 3 4; do go Right "$d" 0; done
+	sleep 1.5; uss in-five
+	stop
+	timeout 30 "$stall" "$w/home/100k" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
 	awk '$1 == "stall" { print "stall-ms", $2 / 1000; print "read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
 done
 : >"$w/done"
@@ -128,12 +137,13 @@ median() {
 	echo "$v"
 }
 empty_kb=$(median empty)
-home=$(median home)
-rows=$(median rows)
+window=$(median home)
+rows=$(median in-9)
+left=$(median out-9)
 arch=$(uname -m)
 thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)
 echo "$arch, renderer ${GSK_RENDERER:-cairo}, transparent huge pages: $thp"
-echo "an empty GTK window $empty_kb KiB USS; Banyan $home KiB USS, $(median home-pss) KiB PSS; first folder after $(median start-ms) ms"
+echo "an empty GTK window $empty_kb KiB USS; Banyan $window KiB USS, $(median home-pss) KiB PSS; first folder after $(median start-ms) ms"
 
 compared=0
 # STATE KIB GOAL
@@ -151,12 +161,13 @@ judge() {
 	if [ "$2" -gt "$limit" ]; then bad "$1: $2 KiB, was $was: over the limit of $limit"
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
-judge window $((home - empty_kb)) 4096
-judge rows $((rows - home)) 1536
+judge window $((window - empty_kb)) 4096
+judge rows $((rows - window)) 1536
+judge columns $(($(median in-five) - window)) 8192
 judge folder-10k $(($(median in-10k) - rows)) 4096
-judge after-10k $(($(median out-10k) - rows)) 1024
+judge after-10k $(($(median out-10k) - left)) 1024
 judge folder-100k $(($(median in-100k) - rows)) 35840
-judge after-100k $(($(median out-100k) - rows)) 5120
+judge after-100k $(($(median out-100k) - left)) 5120
 t=$(median ticks)
 if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s"; else bad "$t CPU ticks in 10 s with nothing happening"; fi
 t=$(median stall-ms)
