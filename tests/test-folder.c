@@ -52,6 +52,7 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
 /* GLib's descriptor of inotify, and what the names begin with whose changes are dropped (NULL: none). */
 static int inotify_fd = -1;
 static const char *lost_prefix;
+static gboolean lost_all; /* every change */
 static int n_lost;
 
 int
@@ -70,13 +71,15 @@ read (int fd, void *buffer, size_t count)
   ssize_t length = syscall (SYS_read, fd, buffer, count);
   const char *prefix = g_atomic_pointer_get (&lost_prefix);
 
-  if (length <= 0 || fd != g_atomic_int_get (&inotify_fd) || prefix == NULL)
+  if (length <= 0 || fd != g_atomic_int_get (&inotify_fd) || (prefix == NULL && !g_atomic_int_get (&lost_all)))
     return length;
   for (char *at = buffer; at < (char *) buffer + length;)
     {
       struct inotify_event *event = (struct inotify_event *) at;
 
-      if (event->len > 0 && g_str_has_prefix (event->name, prefix))
+      /* That a watch has ended is never dropped. */
+      if (g_atomic_int_get (&lost_all) ? (event->mask & IN_IGNORED) == 0
+                                       : event->len > 0 && g_str_has_prefix (event->name, prefix))
         {
           event->wd = -1;
           event->mask = IN_Q_OVERFLOW;
@@ -167,6 +170,7 @@ teardown (Fixture *f, gconstpointer data)
   g_atomic_pointer_set (&slow_name, NULL);
   g_atomic_pointer_set (&bad_name, NULL);
   g_atomic_pointer_set (&lost_prefix, NULL);
+  g_atomic_int_set (&lost_all, FALSE);
   g_atomic_pointer_set (&counted_path, NULL);
   g_clear_object (&f->folder);
   g_ptr_array_unref (f->mirror);
@@ -813,6 +817,82 @@ test_lost (Fixture *f, gconstpointer data)
   g_assert_cmpint (g_atomic_int_get (&n_lost), >, 0);
 }
 
+/* The folder itself was deleted and nobody heard of it: with the next change elsewhere it is found gone. */
+static void
+test_lost_folder (Fixture *f, gconstpointer data)
+{
+  Fixture other = { 0 };
+
+  setup (&other, NULL);
+  load (f);
+  load (&other);
+  g_atomic_int_set (&lost_all, TRUE);
+  g_assert_no_errno (g_rmdir (f->path));
+  settle (400);
+  g_atomic_int_set (&lost_all, FALSE);
+  g_assert_cmpint (banyan_folder_get_state (f->folder), ==, BANYAN_FOLDER_READY);
+  touch (&other, "a", 1);
+  WAIT_FOR (banyan_folder_get_state (f->folder) == BANYAN_FOLDER_FAILED);
+  g_assert_error (banyan_folder_get_error (f->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  teardown (&other, NULL);
+}
+
+static void
+note_renamed (BanyanFolder *folder, const char *from, const char *to, gpointer data)
+{
+  g_string_append_printf (data, "%s>%s ", from, to);
+}
+
+static void
+note_state (BanyanFolder *folder, gpointer data)
+{
+  *(BanyanFolderState *) data = banyan_folder_get_state (folder);
+}
+
+static void
+note_state_when_changed (BanyanFolder *folder, guint position, guint removed, guint added, gpointer data)
+{
+  note_state (folder, data);
+}
+
+/* A folder that is watched and not read tells who got another name, and stays unread. One that is read
+ * says when it is done, with the state it has then: a list that is empty because the folder is gone is
+ * never told of as that of a folder that is fine. */
+static void
+test_told (Fixture *f, gconstpointer data)
+{
+  g_autoptr (GString) renamed = g_string_new (NULL);
+  g_autofree char *moved = NULL;
+  BanyanFolderState state = BANYAN_FOLDER_READING;
+
+  touch (f, "a", 1);
+  g_signal_connect (f->folder, "renamed", G_CALLBACK (note_renamed), renamed);
+  banyan_folder_watch (f->folder);
+  move (f, "a", "b");
+  WAIT_FOR (renamed->len > 0);
+  g_assert_cmpstr (renamed->str, ==, "a>b ");
+  settle (300);
+  g_assert_cmpint (banyan_folder_get_state (f->folder), ==, BANYAN_FOLDER_READING);
+  g_assert_cmpuint (f->n_signals, ==, 0);
+
+  load (f);
+  g_assert_true (names_are (f, "b"));
+  g_signal_connect (f->folder, "updated", G_CALLBACK (note_state), &state);
+  /* The name is another, the place and the record are the same. */
+  move (f, "b", "c");
+  WAIT_FOR (state == BANYAN_FOLDER_READY);
+  g_assert_true (names_are (f, "c"));
+  g_assert_true (banyan_folder_is_settled (f->folder));
+
+  /* The list is emptied and told of once more, now by a folder that failed. */
+  g_signal_connect (f->folder, "items-changed", G_CALLBACK (note_state_when_changed), &state);
+  moved = g_strconcat (f->path, ".moved", NULL);
+  g_assert_no_errno (g_rename (f->path, moved));
+  WAIT_FOR (f->mirror->len == 0);
+  g_assert_cmpint (state, ==, BANYAN_FOLDER_FAILED);
+  g_assert_no_errno (g_rename (moved, f->path));
+}
+
 /* Changes of another open folder took all the room: of this one nothing was heard at all. That one only
  * says that a file is being written, which changes neither folder. */
 static void
@@ -961,5 +1041,7 @@ main (int argc, char **argv)
   ADD ("lost", test_lost);
   ADD ("lost-to-another", test_lost_to_another);
   ADD ("nothing-lost", test_nothing_lost);
+  ADD ("lost-folder", test_lost_folder);
+  ADD ("told", test_told);
   return g_test_run ();
 }

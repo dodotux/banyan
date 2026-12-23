@@ -9,6 +9,10 @@
  * after each change, so the order in which changes are reported does not matter. A second job, on its
  * own, reads the icons of the files shown by rows.
  *
+ * Signals, beside those of a list: "updated", all that one look at the disk brought is in the list, kinds
+ * and names that changed in place too; "renamed", with the old name and the new one, at the moment the
+ * disk says so and before the list knows.
+ *
  * A file keeps its record as long as it is in the folder, through a new order and a rename: selections
  * and scroll positions of GTK hang on it.
  *
@@ -115,6 +119,15 @@ enum
 };
 
 static GParamSpec *props[N_PROPS];
+
+enum
+{
+  UPDATED,
+  RENAMED,
+  N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
 
 static void banyan_folder_list_model_init (GListModelInterface *iface);
 static void folder_schedule_changes (BanyanFolder *self);
@@ -390,12 +403,17 @@ reading_delivered (gpointer data)
   g_clear_pointer (&self->job, job_unref);
   self->changes_time = g_get_monotonic_time ();
   folder_keep_renamed (self, delivery->entries);
+  /* A folder that failed must not pass for an empty one, not for a moment. */
+  if (delivery->error != NULL)
+    folder_set_state (self, BANYAN_FOLDER_FAILED, delivery->error);
   folder_replace (self, delivery->entries);
   /* What a file holds may have changed with the rest. */
   for (guint i = 0; i < self->shown->len; i++)
     if (banyan_file_is_wanted (self->shown->pdata[i]))
       folder_queue_details (self, self->shown->pdata[i]);
-  folder_set_state (self, delivery->error != NULL ? BANYAN_FOLDER_FAILED : BANYAN_FOLDER_READY, delivery->error);
+  if (delivery->error == NULL)
+    folder_set_state (self, BANYAN_FOLDER_READY, NULL);
+  g_signal_emit (self, signals[UPDATED], 0);
   folder_schedule_changes (self);
   trim_soon ();
   return G_SOURCE_REMOVE;
@@ -540,6 +558,7 @@ probe_delivered (gpointer data)
         banyan_file_changed (different->pdata[i]);
         folder_queue_details (self, different->pdata[i]);
       }
+  g_signal_emit (self, signals[UPDATED], 0);
   folder_schedule_changes (self);
   return G_SOURCE_REMOVE;
 }
@@ -598,7 +617,7 @@ check_delivered (gpointer data)
   self = g_object_ref (job->folder);
   job->folder = NULL;
   g_clear_pointer (&self->job, job_unref);
-  if (job->stamp == 0 || job->stamp == self->stamp)
+  if (job->stamp == self->stamp)
     folder_schedule_changes (self);
   else if (g_hash_table_size (self->changed) > 0)
     {
@@ -738,6 +757,19 @@ folder_note_rename (BanyanFolder *self, GFile *from, GFile *to)
 static void
 folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, BanyanFolder *self)
 {
+  if (event == G_FILE_MONITOR_EVENT_RENAMED && other != NULL)
+    {
+      g_autoptr (BanyanFolder) keep = g_object_ref (self);
+      g_autofree char *from = g_file_get_basename (file);
+      g_autofree char *to = g_file_get_basename (other);
+
+      g_signal_emit (self, signals[RENAMED], 0, from, to);
+      /* Whoever heard it may have closed or moved this folder. */
+      if (self->monitor != monitor)
+        return;
+    }
+  if (!self->loaded)
+    return;
   note_noise ();
   /* A file being written says so many times; the end of the writing has an event of its own. */
   if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
@@ -951,6 +983,7 @@ banyan_folder_set_property (GObject *object, guint prop_id, const GValue *value,
     {
       self->show_hidden = show_hidden;
       folder_show (self, folder_filter (self));
+      g_signal_emit (self, signals[UPDATED], 0);
       g_object_notify_by_pspec (object, pspec);
     }
   else if (order.by != self->order.by || order.reversed != self->order.reversed
@@ -964,11 +997,16 @@ banyan_folder_set_property (GObject *object, guint prop_id, const GValue *value,
     }
 }
 
-static void
-folder_watch (BanyanFolder *self)
+/* Renames are told from now on, also of a folder that is not read. */
+void
+banyan_folder_watch (BanyanFolder *self)
 {
   g_autoptr (GError) error = NULL;
 
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  if (self->monitor != NULL)
+    return;
   self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
   if (self->monitor == NULL)
     {
@@ -1041,6 +1079,11 @@ banyan_folder_class_init (BanyanFolderClass *klass)
   props[PROP_STATE] = g_param_spec_enum ("state", NULL, NULL, BANYAN_TYPE_FOLDER_STATE, BANYAN_FOLDER_READING,
                                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
   g_object_class_install_properties (object_class, N_PROPS, props);
+
+  signals[UPDATED] = g_signal_new ("updated", BANYAN_TYPE_FOLDER, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 0);
+  signals[RENAMED] = g_signal_new ("renamed", BANYAN_TYPE_FOLDER, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
 }
 
 static void
@@ -1070,7 +1113,7 @@ banyan_folder_load (BanyanFolder *self)
 
   self->loaded = TRUE;
   /* Watched before it is read, so that no change falls between the two. */
-  folder_watch (self);
+  banyan_folder_watch (self);
   folder_read (self);
 }
 
@@ -1078,6 +1121,8 @@ banyan_folder_load (BanyanFolder *self)
 void
 banyan_folder_move (BanyanFolder *self, GFile *dir)
 {
+  gboolean watched_before = self->monitor != NULL;
+
   g_return_if_fail (BANYAN_IS_FOLDER (self));
 
   if (g_file_equal (dir, self->dir))
@@ -1087,11 +1132,10 @@ banyan_folder_move (BanyanFolder *self, GFile *dir)
   job_abandon (&self->details_job);
   folder_unwatch (self);
   g_set_object (&self->dir, dir);
+  if (self->loaded || watched_before)
+    banyan_folder_watch (self);
   if (self->loaded)
-    {
-      folder_watch (self);
-      folder_read (self);
-    }
+    folder_read (self);
   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DIR]);
 }
 
@@ -1102,7 +1146,7 @@ banyan_folder_reload (BanyanFolder *self)
   g_return_if_fail (BANYAN_IS_FOLDER (self) && self->loaded);
 
   folder_unwatch (self);
-  folder_watch (self);
+  banyan_folder_watch (self);
   folder_read (self);
 }
 
@@ -1122,6 +1166,13 @@ const GError *
 banyan_folder_get_error (BanyanFolder *self)
 {
   return self->error;
+}
+
+/* The list is what the disk was last heard to be: no change waits to be looked at. */
+gboolean
+banyan_folder_is_settled (BanyanFolder *self)
+{
+  return self->job == NULL && g_hash_table_size (self->changed) == 0 && !self->read_again;
 }
 
 /* The files the folder holds and the model does not give out. */

@@ -21,6 +21,7 @@ GType banyan_folder_state_get_type (void);
 G_DECLARE_FINAL_TYPE (BanyanFolder, banyan_folder, BANYAN, FOLDER, GObject)
 
 BanyanFolder *banyan_folder_new (GFile *dir);
+void banyan_folder_watch (BanyanFolder *self);
 void banyan_folder_load (BanyanFolder *self);
 void banyan_folder_reload (BanyanFolder *self);
 void banyan_folder_move (BanyanFolder *self, GFile *dir);
@@ -28,6 +29,7 @@ void banyan_folder_move (BanyanFolder *self, GFile *dir);
 GFile *banyan_folder_get_dir (BanyanFolder *self);
 BanyanFolderState banyan_folder_get_state (BanyanFolder *self);
 const GError *banyan_folder_get_error (BanyanFolder *self);
+gboolean banyan_folder_is_settled (BanyanFolder *self);
 gboolean banyan_folder_find (BanyanFolder *self, const char *name, guint *position);
 guint banyan_folder_get_n_hidden (BanyanFolder *self);
 
