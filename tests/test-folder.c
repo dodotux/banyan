@@ -2,15 +2,19 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The model of a folder against folders of its own on the disk. A disk that is slow or fails for one file
- * is made by this program's own statx(), which GLib then calls in place of libc's. A mirror of the list is kept from the
- * items-changed signals alone, as GTK keeps its own, and is compared with the model after every signal:
- * a wrong range is caught where it is sent.
+ * is made by this program's own statx(), which GLib then calls in place of libc's; a kernel that drops
+ * changes, by its own read(); and its own opendir() counts how often a folder is read. A mirror of the
+ * list is kept from the items-changed signals alone, as GTK keeps its own, and is compared with the model
+ * after every signal: a wrong range is caught where it is sent.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -43,6 +47,57 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
   if (g_strcmp0 (name, g_atomic_pointer_get (&slow_name)) == 0 && g_atomic_int_add (&n_slow, 1) < slow_times)
     g_usleep ((gulong) slow_msec * 1000);
   return status;
+}
+
+/* GLib's descriptor of inotify, and what the names begin with whose changes are dropped (NULL: none). */
+static int inotify_fd = -1;
+static const char *lost_prefix;
+static int n_lost;
+
+int
+inotify_init1 (int flags)
+{
+  int fd = (int) syscall (SYS_inotify_init1, flags);
+
+  g_atomic_int_set (&inotify_fd, fd);
+  return fd;
+}
+
+/* What the kernel says in place of the changes it had no room for. */
+ssize_t
+read (int fd, void *buffer, size_t count)
+{
+  ssize_t length = syscall (SYS_read, fd, buffer, count);
+  const char *prefix = g_atomic_pointer_get (&lost_prefix);
+
+  if (length <= 0 || fd != g_atomic_int_get (&inotify_fd) || prefix == NULL)
+    return length;
+  for (char *at = buffer; at < (char *) buffer + length;)
+    {
+      struct inotify_event *event = (struct inotify_event *) at;
+
+      if (event->len > 0 && g_str_has_prefix (event->name, prefix))
+        {
+          event->wd = -1;
+          event->mask = IN_Q_OVERFLOW;
+          g_atomic_int_inc (&n_lost);
+        }
+      at += sizeof *event + event->len;
+    }
+  return length;
+}
+
+static const char *counted_path;
+static int n_readings;
+
+DIR *
+opendir (const char *path)
+{
+  DIR *(*real) (const char *) = (DIR * (*) (const char *) ) dlsym (RTLD_NEXT, "opendir");
+
+  if (g_strcmp0 (path, g_atomic_pointer_get (&counted_path)) == 0)
+    g_atomic_int_inc (&n_readings);
+  return real (path);
 }
 
 typedef struct
@@ -111,6 +166,8 @@ teardown (Fixture *f, gconstpointer data)
 {
   g_atomic_pointer_set (&slow_name, NULL);
   g_atomic_pointer_set (&bad_name, NULL);
+  g_atomic_pointer_set (&lost_prefix, NULL);
+  g_atomic_pointer_set (&counted_path, NULL);
   g_clear_object (&f->folder);
   g_ptr_array_unref (f->mirror);
   remove_tree (f->path);
@@ -514,6 +571,33 @@ test_renamed_under_reading (Fixture *f, gconstpointer data)
   g_assert_true (names_are (f, "a|c|x"));
 }
 
+/* A file that gets another name while the folder is being read is the record it was. */
+static void
+test_renamed_while_reading (Fixture *f, gconstpointer data)
+{
+  BanyanFile *file;
+
+  touch (f, "a", 1);
+  touch (f, "b", 1);
+  touch (f, "slow", 1);
+  load (f);
+  file = get (f, "a");
+  slow_msec = 600;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, g_strrstr (f->path, "/") + 1);
+  /* The reading waits before its first name, and the file is another by then. */
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_SIZE, NULL);
+  for (int i = 0; i < 1000 && g_atomic_int_get (&n_slow) == 0; i++)
+    settle (5);
+  move (f, "a", "z");
+  WAIT_FOR (names_are (f, "b|slow|z"));
+  g_assert_true (file == get (f, "z"));
+  settle (300);
+  g_assert_true (names_are (f, "b|slow|z"));
+  g_assert_true (file == get (f, "z"));
+}
+
 /* One file that cannot be looked at is listed, and hides none of the others. */
 static void
 test_unreadable (Fixture *f, gconstpointer data)
@@ -598,6 +682,81 @@ test_backoff (Fixture *f, gconstpointer data)
   g_assert_cmpint (g_atomic_int_get (&n_slow), <=, 6);
 }
 
+/* The kernel dropped a change of this folder among others that arrived. */
+static void
+test_lost (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 1);
+  touch (f, "lost-old", 1);
+  load (f);
+  g_atomic_int_set (&n_lost, 0);
+  g_atomic_pointer_set (&lost_prefix, "lost");
+  touch (f, "lost-new", 1);
+  delete (f, "lost-old");
+  touch (f, "z", 1);
+  WAIT_FOR (names_are (f, "a|lost-new|z"));
+  g_assert_cmpint (g_atomic_int_get (&n_lost), >, 0);
+}
+
+/* Changes of another open folder took all the room: of this one nothing was heard at all. That one only
+ * says that a file is being written, which changes neither folder. */
+static void
+test_lost_to_another (Fixture *f, gconstpointer data)
+{
+  Fixture other = { 0 };
+  g_autofree char *path = NULL;
+  int fd;
+
+  setup (&other, NULL);
+  touch (&other, "log", 1);
+  touch (f, "a", 1);
+  load (f);
+  load (&other);
+  g_atomic_int_set (&n_lost, 0);
+  g_atomic_pointer_set (&lost_prefix, "lost");
+  touch (f, "lost-new", 1);
+  path = g_build_filename (other.path, "log", NULL);
+  fd = g_open (path, O_WRONLY | O_CLOEXEC, 0);
+  g_assert_cmpint (fd, >=, 0);
+  g_assert_cmpint (write (fd, "x", 1), ==, 1);
+  WAIT_FOR (names_are (f, "a|lost-new"));
+  g_assert_cmpint (g_atomic_int_get (&n_lost), >, 0);
+  g_close (fd, NULL);
+  teardown (&other, NULL);
+}
+
+/* A file written to for a while, with the folder as it was: the folder is not read for that. */
+static void
+test_nothing_lost (Fixture *f, gconstpointer data)
+{
+  g_autofree char *path = g_build_filename (f->path, "log", NULL);
+  int fd;
+
+  touch (f, "log", 1);
+  load (f);
+  f->n_signals = 0;
+  g_atomic_int_set (&n_readings, 0);
+  g_atomic_pointer_set (&counted_path, f->path);
+  fd = g_open (path, O_WRONLY | O_CLOEXEC, 0);
+  g_assert_cmpint (fd, >=, 0);
+  for (int i = 0; i < 10; i++)
+    {
+      g_assert_cmpint (write (fd, "x", 1), ==, 1);
+      settle (50);
+    }
+  g_close (fd, NULL);
+  settle (2500);
+  g_assert_cmpint (g_atomic_int_get (&n_readings), ==, 0);
+  g_assert_cmpuint (f->n_signals, ==, 0);
+
+  /* A new file is looked at at once; the folder is read once more when all is quiet, and tells nothing new. */
+  touch (f, "new", 1);
+  WAIT_FOR (names_are (f, "log|new"));
+  settle (3500);
+  g_assert_cmpint (g_atomic_int_get (&n_readings), ==, 1);
+  g_assert_cmpuint (f->n_signals, ==, 1);
+}
+
 /* A time no clock shows: more microseconds than a 64-bit number holds. */
 static void
 test_absurd_time (Fixture *f, gconstpointer data)
@@ -677,9 +836,13 @@ main (int argc, char **argv)
   ADD ("abandoned", test_abandoned);
   ADD ("icons", test_icons);
   ADD ("renamed-under-reading", test_renamed_under_reading);
+  ADD ("renamed-while-reading", test_renamed_while_reading);
   ADD ("unreadable", test_unreadable);
   ADD ("one-signal", test_one_signal);
   ADD ("backoff", test_backoff);
   ADD ("absurd-time", test_absurd_time);
+  ADD ("lost", test_lost);
+  ADD ("lost-to-another", test_lost_to_another);
+  ADD ("nothing-lost", test_nothing_lost);
   return g_test_run ();
 }

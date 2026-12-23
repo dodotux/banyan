@@ -104,6 +104,21 @@ look_at (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *fa
   return TRUE;
 }
 
+/* A number that is another one once a file has come to DIR, left it or changed its name there: the time
+ * of that, as far as the file system keeps it. 0: not known. */
+guint64
+banyan_folder_stamp (GFile *dir, GCancellable *cancellable)
+{
+  g_autoptr (GFileInfo) info = g_file_query_info (dir,
+                                                  G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_NSEC,
+                                                  G_FILE_QUERY_INFO_NONE, cancellable, NULL);
+
+  if (info == NULL)
+    return 0;
+  return g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) * G_GUINT64_CONSTANT (1000000000)
+         + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_NSEC);
+}
+
 BanyanKnown *
 banyan_known_new (GPtrArray *files)
 {

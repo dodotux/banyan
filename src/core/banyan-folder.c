@@ -12,8 +12,12 @@
  * A file keeps its record as long as it is in the folder, through a new order and a rename: selections
  * and scroll positions of GTK hang on it.
  *
- * GLib does not tell when the kernel dropped changes because too many came at once, but that takes
- * thousands of them: after a flood the folder is read again and the list is given the difference.
+ * GLib does not tell when the kernel dropped changes because too many came at once. After a flood of
+ * changes the folder is read again and the list is given the difference. Changes may also be lost to a
+ * flood elsewhere, as every folder of the process shares one queue: once nothing has changed anywhere for
+ * a moment, each folder is asked for the time of its last change, and read again when that is not the one
+ * it had at the last reading. This finds files that came, left or got another name; that a file grew is
+ * not seen in the time of its folder, so a size may stay old until the next change.
  */
 #include "banyan-folder.h"
 #include "banyan-reader.h"
@@ -30,6 +34,9 @@
 #define FLOOD_NAMES 100
 /* So many events may hide that others were dropped (the kernel's queue holds 16384 by default). */
 #define FLOOD_EVENTS 4096
+/* All folders are quiet when nothing changed for this long; without a quiet moment, after the longest time. */
+#define QUIET_MSEC 1000
+#define QUIET_MSEC_MAX 30000
 /* How long after a folder was read or let go the memory freed by that is given back. */
 #define TRIM_MSEC 500
 /* Icons read by one job: those of the rows that fit on a screen. */
@@ -47,6 +54,7 @@ typedef struct
   GArray *probes;      /* a probe: BanyanProbe */
   GHashTable *renamed; /* a probe: new name -> old name */
   GArray *details;     /* icons: BanyanDetail */
+  guint64 stamp;       /* a reading, a check: banyan_folder_stamp() */
 } Job;
 
 /* From the thread of a job to the main one. */
@@ -81,6 +89,8 @@ struct _BanyanFolder
   guint changes_id;
   guint changes_msec;
   gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
+  guint64 stamp;       /* from before the last reading; 0: not known */
+  gboolean check;      /* the stamp is to be compared once there is no other job */
 
   Job *details_job;
   GPtrArray *details_queue;
@@ -317,6 +327,43 @@ folder_set_state (BanyanFolder *self, BanyanFolderState state, const GError *err
 
 /* Reading the whole folder */
 
+/* A file that got another name while the folder was being read came out of the reading as a new one: it is
+ * the record it was before. */
+static void
+folder_keep_renamed (BanyanFolder *self, GArray *entries)
+{
+  g_autoptr (GHashTable) before = NULL; /* name -> record */
+  g_autoptr (GHashTable) now = NULL;    /* name -> entry */
+
+  if (entries == NULL || g_hash_table_size (self->renamed) == 0)
+    return;
+  before = g_hash_table_new (g_str_hash, g_str_equal);
+  now = g_hash_table_new (g_str_hash, g_str_equal);
+  for (guint i = 0; i < self->all->len; i++)
+    g_hash_table_insert (before, (gpointer) banyan_file_get_name (self->all->pdata[i]), self->all->pdata[i]);
+  for (guint i = 0; i < entries->len; i++)
+    {
+      BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
+
+      g_hash_table_insert (now, (gpointer) banyan_file_get_name (entry->file), entry);
+    }
+  for (guint i = 0; i < entries->len; i++)
+    {
+      BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
+      const char *name = banyan_file_get_name (entry->file);
+      const char *old_name = g_hash_table_lookup (self->renamed, name);
+      BanyanFile *old = old_name != NULL ? g_hash_table_lookup (before, old_name) : NULL;
+
+      if (old == NULL || g_hash_table_contains (now, old_name) || g_hash_table_contains (before, name))
+        continue;
+      /* The tables borrow the names of both records: neither is looked up again. */
+      g_hash_table_remove (before, old_name);
+      g_hash_table_remove (now, name);
+      banyan_file_set_name (old, name);
+      g_set_object (&entry->file, old);
+    }
+}
+
 static gboolean
 reading_delivered (gpointer data)
 {
@@ -333,8 +380,10 @@ reading_delivered (gpointer data)
     }
 
   delivery->job->folder = NULL;
+  self->stamp = delivery->error == NULL ? delivery->job->stamp : 0;
   g_clear_pointer (&self->job, job_unref);
   self->changes_time = g_get_monotonic_time ();
+  folder_keep_renamed (self, delivery->entries);
   folder_replace (self, delivery->entries);
   /* What a file holds may have changed with the rest. */
   for (guint i = 0; i < self->shown->len; i++)
@@ -357,10 +406,12 @@ reading_thread (GTask *task, gpointer source, gpointer data, GCancellable *cance
 {
   Job *job = data;
   GError *error = NULL;
-  GArray *entries = banyan_read_folder (job->dir, &job->order, job->known,
-                                        job->known == NULL ? reading_part : NULL, job,
-                                        job->cancellable, &error);
+  GArray *entries;
 
+  /* First: what changes while the folder is being read must not pass for known. */
+  job->stamp = banyan_folder_stamp (job->dir, job->cancellable);
+  entries = banyan_read_folder (job->dir, &job->order, job->known, job->known == NULL ? reading_part : NULL, job,
+                                job->cancellable, &error);
   job_deliver (job, reading_delivered, entries, error, TRUE);
   g_task_return_boolean (task, TRUE);
 }
@@ -380,6 +431,7 @@ folder_read (BanyanFolder *self)
 {
   job_abandon (&self->job);
   folder_forget_changes (self);
+  self->check = FALSE;
   self->job = job_new (self);
   if (self->all->len > 0)
     self->job->known = banyan_known_new (self->all);
@@ -515,6 +567,93 @@ folder_probe (BanyanFolder *self)
   job_start (self->job, probe_thread);
 }
 
+/* Looking whether a change was missed */
+
+static gboolean
+check_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  Job *job = delivery->job;
+  g_autoptr (BanyanFolder) self = NULL;
+
+  if (job->folder == NULL)
+    return G_SOURCE_REMOVE;
+  self = g_object_ref (job->folder);
+  job->folder = NULL;
+  g_clear_pointer (&self->job, job_unref);
+  if (job->stamp == 0 || job->stamp == self->stamp)
+    folder_schedule_changes (self);
+  else if (g_hash_table_size (self->changed) > 0)
+    {
+      /* What came meanwhile goes first: a reading would forget who got which name. */
+      self->check = TRUE;
+      folder_schedule_changes (self);
+    }
+  else
+    folder_read (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+check_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+
+  job->stamp = banyan_folder_stamp (job->dir, job->cancellable);
+  job_deliver (job, check_delivered, NULL, NULL, TRUE);
+  g_task_return_boolean (task, TRUE);
+}
+
+static void
+folder_check (BanyanFolder *self)
+{
+  self->check = FALSE;
+  /* A folder that could not be read says so until it is asked for again. */
+  if (self->stamp == 0)
+    return;
+  self->job = job_new (self);
+  job_start (self->job, check_thread);
+}
+
+/* Every folder that is watched; borrowed. */
+static GPtrArray *watched;
+static guint quiet_id;
+static gint64 noise_first, noise_last;
+
+static gboolean
+quiet_now (gpointer data)
+{
+  gint64 now = g_get_monotonic_time ();
+  gint64 left = QUIET_MSEC - (now - noise_last) / 1000;
+
+  quiet_id = 0;
+  if (left > 0 && now - noise_first < QUIET_MSEC_MAX * G_GINT64_CONSTANT (1000))
+    {
+      quiet_id = g_timeout_add ((guint) left, quiet_now, NULL);
+      return G_SOURCE_REMOVE;
+    }
+  for (guint i = 0; i < watched->len; i++)
+    {
+      BanyanFolder *self = watched->pdata[i];
+
+      self->check = TRUE;
+      folder_schedule_changes (self);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+/* The timer lives only from a change until all is quiet. */
+static void
+note_noise (void)
+{
+  noise_last = g_get_monotonic_time ();
+  if (quiet_id != 0)
+    return;
+  noise_first = noise_last;
+  quiet_id = g_timeout_add (QUIET_MSEC, quiet_now, NULL);
+  g_source_set_name_by_id (quiet_id, "[banyan] folders quiet");
+}
+
 /* Changes on the disk */
 
 static gboolean
@@ -530,14 +669,20 @@ folder_handle_changes (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
-/* The timer lives only while there is something to look at. */
+/* The next thing to do once no job runs. The timer lives only while there is something to look at. */
 static void
 folder_schedule_changes (BanyanFolder *self)
 {
   gint64 quiet;
 
-  if (self->job != NULL || self->changes_id != 0 || (g_hash_table_size (self->changed) == 0 && !self->read_again))
+  if (self->job != NULL || self->changes_id != 0)
     return;
+  if (g_hash_table_size (self->changed) == 0 && !self->read_again)
+    {
+      if (self->check)
+        folder_check (self);
+      return;
+    }
   quiet = (g_get_monotonic_time () - self->changes_time) / 1000;
   if (quiet < 2 * (gint64) self->changes_msec)
     self->changes_msec = MIN (2 * self->changes_msec, CHANGES_MSEC_MAX);
@@ -572,6 +717,7 @@ folder_note_rename (BanyanFolder *self, GFile *from, GFile *to)
 static void
 folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, BanyanFolder *self)
 {
+  note_noise ();
   /* A file being written says so many times; the end of the writing has an event of its own. */
   if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
     return;
@@ -809,6 +955,7 @@ banyan_folder_dispose (GObject *object)
       g_signal_handlers_disconnect_by_data (self->monitor, self);
       g_file_monitor_cancel (self->monitor);
       g_clear_object (&self->monitor);
+      g_ptr_array_remove_fast (watched, self);
     }
   G_OBJECT_CLASS (banyan_folder_parent_class)->dispose (object);
 }
@@ -882,7 +1029,12 @@ banyan_folder_load (BanyanFolder *self)
   /* Watched before it is read, so that no change falls between the two. */
   self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
   if (self->monitor != NULL)
-    g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
+    {
+      g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
+      if (watched == NULL)
+        watched = g_ptr_array_new ();
+      g_ptr_array_add (watched, self);
+    }
   else
     g_debug ("the folder is not watched: %s", error->message);
   folder_read (self);

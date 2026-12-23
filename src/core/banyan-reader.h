@@ -35,6 +35,8 @@ void banyan_known_free (BanyanKnown *known);
 
 typedef void (*BanyanPartFunc) (GArray *entries, gpointer data);
 
+guint64 banyan_folder_stamp (GFile *dir, GCancellable *cancellable);
+
 GArray *banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *known,
                             BanyanPartFunc part, gpointer data,
                             GCancellable *cancellable, GError **error);
