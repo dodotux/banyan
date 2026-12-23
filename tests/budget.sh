@@ -18,6 +18,10 @@
 # with nothing happening, how long the window stands still while 100 000 files are read (budget-stall),
 # and the time to the first folder on the screen.
 #
+# malloc is told to ask for no huge pages. On AArch64 glibc asks for them by itself (since 2.43), and the
+# kernel then fills 2 MiB where a few KiB are in use, at a moment of its own: the same Banyan weighed up
+# to 2 MiB more or less from one second to the next. What the kernel adds that way is not judged here.
+#
 # Refused: more than 10 % over the number written down, or than SLACK KiB where 10 % is less (the same
 # code measured again differs by up to that much); more than the goal, written down or not; any idle tick;
 # a window that stands still for STALL_MS. An architecture with no numbers is said to be NOT compared.
@@ -28,6 +32,7 @@
 # Exit: 0 within the budget, 1 over it, 2 could not measure, 77 skipped (a tool is missing, outside CI).
 set -eu
 export LC_ALL=C
+export GLIBC_TUNABLES=glibc.malloc.hugetlb=0
 SLACK=600
 STALL_MS=100
 usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL [NUMBERS]" >&2; exit 2; }
@@ -147,7 +152,7 @@ judge() {
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
 judge window $((home - empty_kb)) 4096
-judge rows $((rows - home)) 2048
+judge rows $((rows - home)) 1536
 judge folder-10k $(($(median in-10k) - rows)) 4096
 judge after-10k $(($(median out-10k) - rows)) 1024
 judge folder-100k $(($(median in-100k) - rows)) 35840
