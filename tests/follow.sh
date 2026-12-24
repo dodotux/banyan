@@ -37,6 +37,8 @@ printf 'x' >"$home/open/file.nothing-opens-this"
 : >"$home/kind/x"
 : >"$home/far/a/b/c/d/f1"
 (cd "$home/del" && touch f01 f02 f03 f04 f05)
+mkdir "$home/held"
+(cd "$home/held" && touch f01 f02 f03 f04 f05)
 sizes="4000 8000 12000 20000"
 for n in $sizes; do
 	mkdir -p "$home/of-$n/0" "$home/of-$n/a" "$home/of-$n/b" "$home/of-$n/c"
@@ -145,9 +147,9 @@ for size in $sizes; do
 done
 
 # A write in the folder while an arrow has not rested: what is selected in the end is what is found again.
-next "$h/del" "files, and a write among them"
+next "$h/held" "files, and a write among them"
 key Home; sleep 0.3
-(sleep 0.1; echo x >>"$h/del/f05") &
+(sleep 0.1; echo x >>"$h/held/f05") &
 wtype -s 50 -k Down -s 25 -k Down -s 25 -k Down -s 300; sleep 0.4
 go "~/later"
 expect "away from them" "path 'Home/later'"
