@@ -2,16 +2,44 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * What the sidebar offers: the bookmarks as they are read, the disks (tests/fake-disks.c in place of the
- * system's), and the three sections as the settings make them of these. The home folder and the settings are
+ * system's, and this program's own statfs(), which GLib then calls, for how full they are), and the three sections as the settings make them of these. The home folder and the settings are
  * the test's own.
  */
+#define _GNU_SOURCE
 #include <locale.h>
 #include <string.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <glib/gstdio.h>
 
 #include "banyan-places.h"
 #include "fake-disks.h"
+
+/* A disk that is full to a quarter, and one like it that does not answer until it is let go. */
+static gboolean hung;
+static int n_asked; /* the second */
+
+int
+statfs (const char *path, struct statfs *result)
+{
+  int status = (int) syscall (SYS_statfs, path, result);
+
+  if (!g_str_equal (path, "/quarter") && !g_str_equal (path, "/hung"))
+    return status;
+  if (g_str_equal (path, "/hung"))
+    {
+      g_atomic_int_inc (&n_asked);
+      while (g_atomic_int_get (&hung))
+        g_usleep (5000);
+    }
+  memset (result, 0, sizeof *result);
+  result->f_bsize = 4096;
+  result->f_blocks = 1000;
+  result->f_bfree = result->f_bavail = 750;
+  return 0;
+}
 
 typedef struct
 {
@@ -272,8 +300,8 @@ test_devices (Fixture *f, gconstpointer data)
   assert_spots (BANYAN_SECTION_DEVICES, "System");
   fake_disks_set (f->monitor, all);
   banyan_disks_start (f->disks, f->monitor);
-  /* By the order of the system, each once; a disk with no number goes by its device. */
-  assert_spots (BANYAN_SECTION_DEVICES, "System Data Backup! Stick mac");
+  /* By the order of the system; a disk with no number goes by its device, and so does the copy of one. */
+  assert_spots (BANYAN_SECTION_DEVICES, "System Data Backup! Stick Data mac");
   disk = banyan_disks_find (f->disks, "uuid:u2");
   g_assert_nonnull (disk);
   g_assert_nonnull (disk->volume);
@@ -283,17 +311,66 @@ test_devices (Fixture *f, gconstpointer data)
 
   banyan_places_show (f->places, BANYAN_SECTION_DEVICES, "uuid:u2", FALSE);
   banyan_places_move (f->places, BANYAN_SECTION_DEVICES, "mount:sftp://mac/", "system");
-  assert_spots (BANYAN_SECTION_DEVICES, "mac System Data (Backup!) Stick");
+  assert_spots (BANYAN_SECTION_DEVICES, "mac System Data (Backup!) Stick Data");
 
   /* Another name, another plug: still hidden, still in its place. A new one comes last, and is shown. */
   g_string_truncate (f->told, 0);
   fake_disks_set (f->monitor, "sdz Other u2 connected /o\nsda Data u1 connected /srv/data\nsde New u5 apart /n\n");
   assert_spots (BANYAN_SECTION_DEVICES, "System Data (Other) New!");
-  g_assert_cmpstr (f->told->str, ==, "-Stick /media/stick -mac (null) +/o ");
+  g_assert_cmpstr (f->told->str, ==, "-Stick /media/stick -Data /again -mac (null) +/o ");
   banyan_places_move (f->places, BANYAN_SECTION_DEVICES, "uuid:u5", "system");
   /* What is away keeps its place too. */
   fake_disks_set (f->monitor, all);
-  assert_spots (BANYAN_SECTION_DEVICES, "System Data (Backup!) mac Stick");
+  assert_spots (BANYAN_SECTION_DEVICES, "System Data (Backup!) mac Stick Data");
+}
+
+/* A copy of a disk that is there: the one that is known stays what it is, whichever comes first, and neither
+ * hides the other. */
+static void
+test_twins (Fixture *f, gconstpointer data)
+{
+  fake_disks_set (f->monitor, "b Stick u9 connected /b\n");
+  banyan_disks_start (f->disks, f->monitor);
+  assert_spots (BANYAN_SECTION_DEVICES, "System Stick");
+  g_string_truncate (f->told, 0);
+  fake_disks_set (f->monitor, "a Copy u9 connected /a\nb Stick u9 connected /b\n");
+  assert_spots (BANYAN_SECTION_DEVICES, "System Copy Stick");
+  g_assert_cmpstr (f->told->str, ==, "+/a ");
+  g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
+  g_assert_cmpstr (banyan_disks_find (f->disks, "device:a")->name, ==, "Copy");
+  /* Not connected it is known by its device, and connected elsewhere. */
+  fake_disks_set (f->monitor, "a Copy u9 connected /a\nb Stick u9 apart /b\n");
+  assert_spots (BANYAN_SECTION_DEVICES, "System Copy Stick!");
+  g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
+  fake_disks_set (f->monitor, "a Copy u9 connected /a\nb Stick u9 connected /elsewhere\n");
+  g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
+  /* Two parts of one file system have one top folder. */
+  fake_disks_set (f->monitor, "a One u9 connected /a\nb Two u9 connected /a\n");
+  assert_spots (BANYAN_SECTION_DEVICES, "System One");
+}
+
+/* How full a disk is; one that does not answer is asked once, however often anybody looks. */
+static void
+test_used (Fixture *f, gconstpointer data)
+{
+  fake_disks_set (f->monitor, "a Full u1 connected /quarter\nb Hung u2 connected /hung\n");
+  g_atomic_int_set (&n_asked, 0);
+  g_atomic_int_set (&hung, TRUE);
+  banyan_disks_start (f->disks, f->monitor);
+  for (int i = 0; i < 20; i++)
+    {
+      banyan_disks_refresh (f->disks);
+      settle (20);
+    }
+  g_assert_cmpint (g_atomic_int_get (&n_asked), ==, 1);
+  g_assert_cmpfloat_with_epsilon (banyan_disks_find (f->disks, "uuid:u1")->used, 0.25, 0.001);
+  g_assert_cmpfloat (banyan_disks_find (f->disks, "uuid:u2")->used, <, 0);
+  g_atomic_int_set (&hung, FALSE);
+  settle (200);
+  g_assert_cmpfloat_with_epsilon (banyan_disks_find (f->disks, "uuid:u2")->used, 0.25, 0.001);
+  banyan_disks_refresh (f->disks);
+  settle (100);
+  g_assert_cmpint (g_atomic_int_get (&n_asked), ==, 2);
 }
 
 /* The way to a folder begins at home, or at the top of the disk it is on. */
@@ -422,6 +499,8 @@ main (int argc, char **argv)
   ADD ("standard", test_places);
   ADD ("favorites", test_favorites);
   ADD ("devices", test_devices);
+  ADD ("twins", test_twins);
+  ADD ("used", test_used);
   ADD ("top", test_top);
   ADD ("sections", test_sections);
   g_test_add_func ("/places/no-config", test_no_config);

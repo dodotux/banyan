@@ -16,7 +16,7 @@ struct _BanyanDisks
 
   GVolumeMonitor *monitor; /* NULL until banyan_disks_start() */
   GPtrArray *list;         /* BanyanDisk */
-  GCancellable *cancellable;
+  GHashTable *asked;       /* addresses of the top folders of disks that have not said yet how full they are */
 };
 
 enum
@@ -38,6 +38,7 @@ disk_free (gpointer data)
 
   g_free (disk->id);
   g_free (disk->name);
+  g_free (disk->device);
   g_clear_object (&disk->icon);
   g_clear_object (&disk->root);
   g_clear_object (&disk->location);
@@ -45,6 +46,7 @@ disk_free (gpointer data)
   g_free (disk);
 }
 
+/* ID: NULL, it gets one later. */
 static BanyanDisk *
 disk_new (char *id, char *name, GIcon *icon, GMount *mount, GVolume *volume)
 {
@@ -64,26 +66,34 @@ disk_new (char *id, char *name, GIcon *icon, GMount *mount, GVolume *volume)
   return disk;
 }
 
-static char *
-volume_id (GVolume *volume)
+/* What the disk may be called by, the best first. */
+static char **
+volume_ids (GVolume *volume)
 {
   static const char *const kinds[][2] = { { G_VOLUME_IDENTIFIER_KIND_UUID, "uuid" },
                                           { G_VOLUME_IDENTIFIER_KIND_LABEL, "label" },
                                           { G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE, "device" } };
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
   g_autofree char *uuid = g_volume_get_uuid (volume);
-  g_autofree char *name = NULL;
+  g_autofree char *name = g_volume_get_name (volume);
+  g_autofree char *by_name = g_strdup_printf ("name:%s", name);
 
   if (uuid != NULL && *uuid != '\0')
-    return g_strdup_printf ("uuid:%s", uuid);
+    {
+      g_autofree char *id = g_strdup_printf ("uuid:%s", uuid);
+
+      g_strv_builder_add (builder, id);
+    }
   for (guint i = 0; i < G_N_ELEMENTS (kinds); i++)
     {
       g_autofree char *value = g_volume_get_identifier (volume, kinds[i][0]);
+      g_autofree char *id = g_strdup_printf ("%s:%s", kinds[i][1], value);
 
       if (value != NULL && *value != '\0')
-        return g_strdup_printf ("%s:%s", kinds[i][1], value);
+        g_strv_builder_add (builder, id);
     }
-  name = g_volume_get_name (volume);
-  return g_strdup_printf ("name:%s", name);
+  g_strv_builder_add (builder, by_name);
+  return g_strv_builder_end (builder);
 }
 
 /* A disk that can be taken out looks so; all the others look alike, whatever is in them. */
@@ -134,53 +144,120 @@ static BanyanDisk *
 find (GPtrArray *list, const char *id)
 {
   for (guint i = 0; i < list->len; i++)
-    if (g_str_equal (((BanyanDisk *) list->pdata[i])->id, id))
+    if (g_strcmp0 (((BanyanDisk *) list->pdata[i])->id, id) == 0)
       return list->pdata[i];
   return NULL;
 }
 
-static void
-add_disk (GPtrArray *list, BanyanDisk *disk)
+static gboolean
+same_root (const BanyanDisk *a, const BanyanDisk *b)
 {
-  /* The disk of the system is there already; and a copy of a disk has the number of the first one. */
-  g_autofree char *path = disk->root != NULL ? g_file_get_path (disk->root) : NULL;
+  return a->root == b->root || (a->root != NULL && b->root != NULL && g_file_equal (a->root, b->root));
+}
 
-  if (g_strcmp0 (path, "/") == 0 || find (list, disk->id) != NULL)
-    disk_free (disk);
-  else
-    g_ptr_array_add (list, disk);
+/* The disk of the system is there already, and one with the same top folder is the same one. */
+static gboolean
+is_listed (GPtrArray *list, const BanyanDisk *disk)
+{
+  for (guint i = 0; i < list->len && disk->root != NULL; i++)
+    if (same_root (list->pdata[i], disk))
+      return TRUE;
+  return FALSE;
+}
+
+/* What DISK, a volume called by one of IDS, was called BEFORE (NULL: there was nothing); NULL: it is new. */
+static const char *
+id_before (GPtrArray *before, const BanyanDisk *disk, const char *const *ids)
+{
+  for (guint i = 0; before != NULL && i < before->len; i++)
+    {
+      const BanyanDisk *old = before->pdata[i];
+
+      if (((old->device != NULL && g_strcmp0 (old->device, disk->device) == 0) || (old->root != NULL && same_root (old, disk)))
+          && g_strv_contains (ids, old->id))
+        return old->id;
+    }
+  return NULL;
+}
+
+/* The volumes of the monitor go to LIST. A copy of a disk has the number of the first one: each goes by the
+ * first name that is not taken, and one that is known keeps the name it has. */
+static void
+add_volumes (GPtrArray *list, GVolumeMonitor *monitor, GPtrArray *before)
+{
+  GList *volumes = g_list_sort (g_volume_monitor_get_volumes (monitor), compare_volumes);
+  g_autoptr (GPtrArray) names = g_ptr_array_new_with_free_func ((GDestroyNotify) g_strfreev); /* of those added */
+  guint first = list->len;
+
+  for (GList *l = volumes; l != NULL; l = l->next)
+    {
+      g_autoptr (GMount) mount = g_volume_get_mount (l->data);
+      BanyanDisk *disk;
+
+      if (mount == NULL && !g_volume_can_mount (l->data))
+        continue;
+      disk = disk_new (NULL, g_volume_get_name (l->data), volume_icon (l->data), mount, l->data);
+      disk->device = g_volume_get_identifier (l->data, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+      if (is_listed (list, disk))
+        {
+          disk_free (disk);
+          continue;
+        }
+      g_ptr_array_add (list, disk);
+      g_ptr_array_add (names, volume_ids (l->data));
+    }
+  g_list_free_full (volumes, g_object_unref);
+
+  for (guint i = first; i < list->len; i++)
+    {
+      BanyanDisk *disk = list->pdata[i];
+      const char *id = id_before (before, disk, names->pdata[i - first]);
+
+      if (id != NULL && find (list, id) == NULL)
+        disk->id = g_strdup (id);
+    }
+  for (guint i = first; i < list->len; i++)
+    {
+      BanyanDisk *disk = list->pdata[i];
+
+      for (char **id = names->pdata[i - first]; disk->id == NULL && *id != NULL; id++)
+        if (find (list, *id) == NULL)
+          disk->id = g_strdup (*id);
+    }
+  /* Nothing tells them apart. */
+  for (guint i = list->len; i > first; i--)
+    if (((BanyanDisk *) list->pdata[i - 1])->id == NULL)
+      g_ptr_array_remove_index (list, i - 1);
 }
 
 static GPtrArray *
 disks_look (BanyanDisks *self)
 {
   GPtrArray *list = g_ptr_array_new_with_free_func (disk_free);
-  GList *volumes, *mounts;
+  GList *mounts;
 
   g_ptr_array_add (list, system_disk ());
   if (self->monitor == NULL)
     return list;
-  volumes = g_list_sort (g_volume_monitor_get_volumes (self->monitor), compare_volumes);
-  for (GList *l = volumes; l != NULL; l = l->next)
-    {
-      g_autoptr (GMount) mount = g_volume_get_mount (l->data);
-
-      if (mount != NULL || g_volume_can_mount (l->data))
-        add_disk (list, disk_new (volume_id (l->data), g_volume_get_name (l->data), volume_icon (l->data), mount, l->data));
-    }
-  g_list_free_full (volumes, g_object_unref);
+  add_volumes (list, self->monitor, self->list);
   mounts = g_volume_monitor_get_mounts (self->monitor);
   for (GList *l = mounts; l != NULL; l = l->next)
     {
       g_autoptr (GVolume) volume = g_mount_get_volume (l->data);
       g_autoptr (GFile) root = g_mount_get_root (l->data);
       g_autofree char *uri = g_file_get_uri (root);
+      BanyanDisk *disk;
 
-      if (volume == NULL && !g_mount_is_shadowed (l->data))
-        add_disk (list, disk_new (g_strconcat ("mount:", uri, NULL), g_mount_get_name (l->data),
-                                  g_themed_icon_new_with_default_fallbacks (
-                                      g_file_is_native (root) ? "drive-harddisk-symbolic" : "folder-remote-symbolic"),
-                                  l->data, NULL));
+      if (volume != NULL || g_mount_is_shadowed (l->data))
+        continue;
+      disk = disk_new (g_strconcat ("mount:", uri, NULL), g_mount_get_name (l->data),
+                       g_themed_icon_new_with_default_fallbacks (
+                           g_file_is_native (root) ? "drive-harddisk-symbolic" : "folder-remote-symbolic"),
+                       l->data, NULL);
+      if (is_listed (list, disk))
+        disk_free (disk);
+      else
+        g_ptr_array_add (list, disk);
     }
   g_list_free_full (mounts, g_object_unref);
   return list;
@@ -198,12 +275,14 @@ used_known (GObject *source, GAsyncResult *result, gpointer data)
   Question *question = data;
   g_autoptr (BanyanDisks) self = question->disks;
   g_autofree char *id = question->id;
+  g_autofree char *uri = g_file_get_uri (G_FILE (source));
   g_autoptr (GFileInfo) info = g_file_query_filesystem_info_finish (G_FILE (source), result, NULL);
   BanyanDisk *disk = find (self->list, id);
   guint64 size, free;
   double used = -1;
 
   g_free (question);
+  g_hash_table_remove (self->asked, uri);
   if (info == NULL || disk == NULL || disk->root == NULL || !g_file_equal (disk->root, G_FILE (source)))
     return;
   size = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
@@ -223,29 +302,21 @@ banyan_disks_refresh (BanyanDisks *self)
 {
   g_return_if_fail (BANYAN_IS_DISKS (self));
 
-  /* A disk that has not answered yet is not asked a second time beside the first. */
-  g_cancellable_cancel (self->cancellable);
-  g_object_unref (self->cancellable);
-  self->cancellable = g_cancellable_new ();
   for (guint i = 0; i < self->list->len; i++)
     {
       BanyanDisk *disk = self->list->pdata[i];
       Question *question;
 
-      if (disk->root == NULL)
+      /* One that has not answered yet is not asked again: each question holds a thread until then, and to
+       * give it up would not free that. */
+      if (disk->root == NULL || !g_hash_table_add (self->asked, g_file_get_uri (disk->root)))
         continue;
       question = g_new (Question, 1);
       question->disks = g_object_ref (self);
       question->id = g_strdup (disk->id);
       g_file_query_filesystem_info_async (disk->root, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE "," G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
-                                          G_PRIORITY_LOW, self->cancellable, used_known, question);
+                                          G_PRIORITY_LOW, NULL, used_known, question);
     }
-}
-
-static gboolean
-same_root (const BanyanDisk *a, const BanyanDisk *b)
-{
-  return a->root == b->root || (a->root != NULL && b->root != NULL && g_file_equal (a->root, b->root));
 }
 
 static void
@@ -325,7 +396,6 @@ banyan_disks_find (BanyanDisks *self, const char *id)
 static void
 banyan_disks_dispose (GObject *object)
 {
-  g_cancellable_cancel (BANYAN_DISKS (object)->cancellable);
   g_clear_object (&BANYAN_DISKS (object)->monitor);
   G_OBJECT_CLASS (banyan_disks_parent_class)->dispose (object);
 }
@@ -334,7 +404,7 @@ static void
 banyan_disks_finalize (GObject *object)
 {
   g_ptr_array_unref (BANYAN_DISKS (object)->list);
-  g_object_unref (BANYAN_DISKS (object)->cancellable);
+  g_hash_table_unref (BANYAN_DISKS (object)->asked);
   G_OBJECT_CLASS (banyan_disks_parent_class)->finalize (object);
 }
 
@@ -353,7 +423,7 @@ banyan_disks_class_init (BanyanDisksClass *klass)
 static void
 banyan_disks_init (BanyanDisks *self)
 {
-  self->cancellable = g_cancellable_new ();
+  self->asked = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->list = disks_look (self);
 }
 

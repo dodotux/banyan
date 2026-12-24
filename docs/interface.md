@@ -118,7 +118,8 @@ line for every key from the first day.
   Those with a default given are there now; the others come with their code.
 - **How the settings call a device**: `system` is the disk the system is on; any other goes by the first of
   these it has, so that it is known again at another plug and under another name: `uuid:…`, `label:…`,
-  `device:…` (`/dev/…`); a place on the net that is connected by `mount:` and its address. A favorite goes by its address.
+  `device:…` (`/dev/…`), `name:…`. A copy of a disk has the same number as the first one: whichever is there
+  first goes by that, the other by the next of these that no disk has. A place on the net that is connected by `mount:` and its address. A favorite goes by its address.
 - **The toolbar's items**: `back` and `forward`; `path`; `sidebar` and `show-hidden`, buttons that stay down while the
   sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
   Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons

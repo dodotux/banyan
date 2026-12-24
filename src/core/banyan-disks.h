@@ -9,12 +9,13 @@ G_BEGIN_DECLS
 /* A disk, a part of one, or a place on the net that is connected. */
 typedef struct
 {
-  char *id;        /* the same whenever this disk is there: "system", "uuid:…", "label:…", "device:…", "mount:…" */
+  char *id;        /* the same whenever this disk is there: "system", "uuid:…", "label:…", "device:…", "name:…", "mount:…" */
   char *name;
   GIcon *icon;     /* of one colour */
   GFile *root;     /* its top folder; NULL: it is not connected */
   GFile *location; /* where a visit begins; NULL: it is not connected */
   GVolume *volume; /* to connect it with; NULL: it is connected, or not ours to connect */
+  char *device;    /* /dev/…; NULL: it has none */
   double used;     /* 0 to 1; less than 0: not known */
 } BanyanDisk;
 
