@@ -19,6 +19,7 @@ foreach name : ['sort', 'folder']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
     protocol: 'tap', args: ['--tap'], timeout: 180)
 endforeach
+test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
 
 sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)

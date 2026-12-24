@@ -23,6 +23,7 @@ gio = dependency('gio-2.0', version: '>= 2.76')
 gtk = dependency('gtk4', version: '>= 4.14')
 
 core_lib = static_library('banyan-core',
+  'src/core/banyan-bookmarks.c',
   'src/core/banyan-file.c',
   'src/core/banyan-folder.c',
   'src/core/banyan-reader.c',
