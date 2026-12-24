@@ -18,6 +18,10 @@
 # with nothing happening, how long the window stands still while 100 000 files are read (budget-stall),
 # and the time to the first folder on the screen.
 #
+# The pictures of the window that GTK hands to the compositor are not judged either, for Banyan or for the
+# empty window: a renderer without a graphics card keeps one or two of them in shared memory, each as large
+# as the window, and how many there are is up to the last frame. They are printed on a line of their own.
+#
 # malloc is told to ask for no huge pages. On AArch64 glibc asks for them by itself (since 2.43), and the
 # kernel then fills 2 MiB where a few KiB are in use, at a moment of its own: the same Banyan weighed up
 # to 2 MiB more or less from one second to the next. What the kernel adds that way is not judged here.
@@ -74,8 +78,10 @@ set -u
 : >"$w/numbers"
 fail() { echo "$1" >"$w/failed"; kill "$pid" 2>/dev/null; labwc --exit; exit 0; }
 uss() {
-	n=$(awk '/^Private_/ { sum += $2 } END { print sum }' "/proc/$pid/smaps_rollup") || fail "cannot read the memory of $pid"
-	echo "$1 $n" >>"$w/numbers"
+	awk -v s="$1" '/^[0-9a-f]+-[0-9a-f]+ / { frame = /memfd:gdk-wayland/ }
+		/^Private_/ { if (frame) frames += $2; else sum += $2 }
+		END { if (sum == 0) exit 1; print s, sum; print s "-frames", frames + 0 }' "/proc/$pid/smaps" >>"$w/numbers" ||
+		fail "cannot read the memory of $pid"
 }
 pss() { awk -v s="$1" '/^Pss:/ { print s, $2 }' "/proc/$pid/smaps_rollup" >>"$w/numbers"; }
 ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat"; }
@@ -144,6 +150,7 @@ arch=$(uname -m)
 thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)
 echo "$arch, renderer ${GSK_RENDERER:-cairo}, transparent huge pages: $thp"
 echo "an empty GTK window $empty_kb KiB USS; Banyan $window KiB USS, $(median home-pss) KiB PSS; first folder after $(median start-ms) ms"
+echo "not judged, frames for the compositor: the empty window $(median empty-frames) KiB, Banyan $(median home-frames) KiB"
 
 compared=0
 # STATE KIB GOAL
