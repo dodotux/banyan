@@ -139,6 +139,13 @@ line for every key from the first day.
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+- **The path** in the toolbar begins where the columns do; a click on a folder of it goes there, and what
+  does not fit is in a list behind "…". A click on its empty part, or Ctrl+L, turns it into text to copy or
+  to type into: a full path, one that begins with `~`, an address (`file://…`), or a path from the open
+  folder. One that is not there is refused and stays to be put right; Escape or a click beside gives it up.
+- **A hidden file that is asked for**, on the command line or in the path, while hidden files are not shown:
+  its folder opens, a line under the columns says that the file is hidden, and a button there shows hidden
+  files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
@@ -158,7 +165,7 @@ Only this table is promised in the first step.
 | F2 | rename |
 | Delete | move to the trash |
 | Ctrl+H | show or hide hidden files |
-| Ctrl+L | type a path |
+| Ctrl+L | the path as text: to copy, or to type another |
 
 - **Enter never runs a file**, whatever its permissions: it is opened with
   the default application for its type, and when there is none Banyan says so.

@@ -87,7 +87,7 @@ until said "selected 'zz.nothing-opens-this'" || [ "$n" -gt 20 ]; do n=$((n + 1)
 expect "gsettings changes the order of an open window: the smallest file is first" "selected 'zz.nothing-opens-this'"
 
 from_here; key Return
-expect "a file with no application: said so" "cannot open 'zz.nothing-opens-this'"
+expect "a file with no application: said so" "message 'Cannot open “zz.nothing-opens-this”: "
 from_here; key Down Return
 expect "the next smallest" "selected 'b.txt'"
 expect_file "Enter opens a file with the default application" "$w/opened" "$w/home/tree/b.txt"

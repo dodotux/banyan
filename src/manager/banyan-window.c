@@ -7,6 +7,7 @@
 #include "banyan-window.h"
 #include "banyan-frame.h"
 #include "banyan-pane.h"
+#include "banyan-path.h"
 #include "banyan-status.h"
 #include "banyan-toolbar.h"
 #include "banyan-view.h"
@@ -16,6 +17,7 @@ struct _BanyanWindow
   GtkApplicationWindow parent_instance;
 
   GtkWidget *pane;
+  GtkWidget *path;
   GtkWidget *status;
 };
 
@@ -33,6 +35,7 @@ window_pane_changed (BanyanWindow *self)
   title = banyan_dir_title (dir);
   /* For the list of windows: the window itself shows the path. */
   gtk_window_set_title (GTK_WINDOW (self), title);
+  banyan_path_set (BANYAN_PATH (self->path), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
   banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
 }
 
@@ -43,6 +46,26 @@ banyan_window_show_location (BanyanWindow *self, GFile *location)
   g_return_if_fail (BANYAN_IS_WINDOW (self));
 
   banyan_pane_show_location (BANYAN_PANE (self->pane), location);
+}
+
+static void
+window_go (BanyanWindow *self, GFile *location)
+{
+  gtk_widget_grab_focus (self->pane);
+  banyan_pane_show_location (BANYAN_PANE (self->pane), location);
+}
+
+static void
+window_path_closed (BanyanWindow *self)
+{
+  gtk_widget_grab_focus (self->pane);
+}
+
+static void
+window_edit_path (BanyanWindow *self)
+{
+  if (self->path != NULL)
+    banyan_path_edit (BANYAN_PATH (self->path));
 }
 
 static void
@@ -66,7 +89,7 @@ banyan_window_dispose (GObject *object)
   BanyanWindow *self = BANYAN_WINDOW (object);
 
   /* They go with the content of the window, and what is said on the way is not for them. */
-  self->pane = self->status = NULL;
+  self->pane = self->path = self->status = NULL;
   G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
 }
 
@@ -98,15 +121,21 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
 {
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
+  g_autoptr (GSimpleAction) location = g_simple_action_new ("location", NULL);
   GtkWidget *frame;
 
   self->pane = banyan_pane_new (settings);
   self->status = banyan_status_new ();
+  self->path = banyan_path_new ();
+  g_signal_connect_object (self->path, "go", G_CALLBACK (window_go), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->path, "closed", G_CALLBACK (window_path_closed), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);
   g_signal_connect (self, "notify::is-active", G_CALLBACK (window_is_active), NULL);
-  frame = banyan_frame_new (banyan_toolbar_new (), self->pane, self->status);
+  frame = banyan_frame_new (banyan_toolbar_new (self->path), self->pane, self->status);
   g_signal_connect_object (frame, "slide", G_CALLBACK (banyan_pane_slide), self->pane, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), frame);
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
+  g_signal_connect_object (location, "activate", G_CALLBACK (window_edit_path), self, G_CONNECT_SWAPPED);
+  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (location));
   return self;
 }

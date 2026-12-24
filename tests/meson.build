@@ -2,10 +2,10 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
-# how wide the columns are, room on who gives way in a narrow window; they need no display. cli, window, browse, columns and follow are scripts
-# tools/ci-build.sh runs again on the installed program: cli needs no display, the others need labwc,
-# wtype and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style, and frame, the
-# parts of the window and the panels on their way.
+# how wide the columns are, room on who gives way in a narrow window; they need no display. The scripts are
+# run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
+# wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style, and
+# frame, the parts of the window and the panels on their way.
 test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan-widths.c',
     include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
@@ -21,7 +21,7 @@ sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
 # Leaks of libraries that are not ours (each with its reason in lsan.supp); read only by a build with
 # the sanitizers.
-foreach name : ['window', 'browse', 'columns', 'follow']
+foreach name : ['window', 'browse', 'columns', 'follow', 'bar']
   test(name, sh, args: [files(name + '.sh'), banyan], timeout: 180,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])

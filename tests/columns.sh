@@ -62,7 +62,6 @@ set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
 view=org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/
-super() { wtype -s 50 -M logo -k "$1" -m logo -s 30; }
 
 start "$w/plain-user" "$w/home/t/a/b"
 expect "the way to a folder is open from the home folder on" "columns 'Home/t/a/b'" "active 'b'" "folder 'b' ready: 2 files"

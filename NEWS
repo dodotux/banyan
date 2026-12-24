@@ -11,3 +11,5 @@ Banyan 0.1.0 (not released)
   org.dodotux.banyan.view.
 - A window of its own making: a toolbar in place of the title bar, and a line with the number of files, of
   those selected, and the free space. In the colours of any theme.
+- The path in the toolbar: a click goes back to a folder on the way, Ctrl+L makes it text to copy or to type
+  another. A hidden file that is asked for is said to be one, with a button that shows it.

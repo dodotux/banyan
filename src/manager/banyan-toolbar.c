@@ -58,7 +58,12 @@ banyan_toolbar_init (BanyanToolbar *self)
 }
 
 GtkWidget *
-banyan_toolbar_new (void)
+banyan_toolbar_new (GtkWidget *path)
 {
-  return g_object_new (BANYAN_TYPE_TOOLBAR, NULL);
+  BanyanToolbar *self = g_object_new (BANYAN_TYPE_TOOLBAR, NULL);
+
+  gtk_widget_set_hexpand (path, TRUE);
+  gtk_widget_set_valign (path, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (self->items), path);
+  return GTK_WIDGET (self);
 }

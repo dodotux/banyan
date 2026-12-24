@@ -8,6 +8,8 @@
 #
 #   start ARGS...                 banyan, its pid in $pid, what it says in $w/out
 #   key KEY...   ctrl KEY         press them one after another
+#   super KEY   type TEXT         a key of labwc's, given in the test's rc.xml; TEXT letter by letter
+#   point X Y   click             the pointer goes there, from the corner of the screen; its left button
 #   from_here                     what was said before is not looked at any more
 #   expect LABEL TEXT...          within 5 s banyan says each TEXT
 #   expect_file LABEL FILE TEXT   within 5 s FILE holds the line TEXT
@@ -28,6 +30,10 @@ start() {
 # banyan has learned of that keyboard, and one unplugged at once may take its key along.
 key() { for k in "$@"; do wtype -s 50 -k "$k" -s 30; done; }
 ctrl() { wtype -s 50 -M ctrl -k "$1" -m ctrl -s 30; }
+super() { wtype -s 50 -M logo -k "$1" -m logo -s 30; }
+type() { wtype -s 50 -d 10 "$1" -s 30; }
+point() { wlrctl pointer move -9999 -9999; wlrctl pointer move "$1" "$2"; sleep 0.1; }
+click() { wlrctl pointer click left; }
 # Everything said from now on is an answer to what comes next.
 from_here() { mark=$(wc -l <"$w/out"); }
 said() { tail -n "+$((mark + 1))" "$w/out" | grep -qF -- "$1"; }

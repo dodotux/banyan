@@ -33,7 +33,7 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
-		labwc wtype dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
+		labwc wtype wlrctl dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
@@ -44,12 +44,12 @@ docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	for t in cli window browse columns follow; do
+	for t in cli window browse columns follow bar; do
 		(sh "/src/tests/$t.sh" /usr/bin/banyan >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done
 	wait
-	for t in cli window browse columns follow; do echo "--- $t"; cat "/tmp/$t.log"; done
-	for t in cli window browse columns follow; do [ -f "/tmp/$t.passed" ]; done
+	for t in cli window browse columns follow bar; do echo "--- $t"; cat "/tmp/$t.log"; done
+	for t in cli window browse columns follow bar; do [ -f "/tmp/$t.passed" ]; done
 	echo "--- the budget"
 	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
 '

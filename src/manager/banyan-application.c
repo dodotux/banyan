@@ -47,12 +47,14 @@ static void
 banyan_application_startup (GApplication *application)
 {
   static const char *const show_hidden[] = { "<Control>h", NULL };
+  static const char *const location[] = { "<Control>l", NULL };
   BanyanApplication *self = BANYAN_APPLICATION (application);
 
   G_APPLICATION_CLASS (banyan_application_parent_class)->startup (application);
   banyan_style_add (gdk_display_get_default ());
   self->settings = g_settings_new ("org.dodotux.banyan");
   gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.show-hidden", show_hidden);
+  gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.location", location);
 }
 
 static void

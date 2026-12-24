@@ -36,6 +36,15 @@ banyan_view_open (BanyanView *self, GFile *dir, const char *select)
   BANYAN_VIEW_GET_IFACE (self)->open (self, dir, select);
 }
 
+/* The folder where the way to the open one begins; NULL before the first. */
+GFile *
+banyan_view_get_root (BanyanView *self)
+{
+  g_return_val_if_fail (BANYAN_IS_VIEW (self), NULL);
+
+  return BANYAN_VIEW_GET_IFACE (self)->get_root (self);
+}
+
 /* The folder the user is in; NULL before the first. */
 GFile *
 banyan_view_get_dir (BanyanView *self)

@@ -860,6 +860,14 @@ banyan_columns_open (BanyanView *view, GFile *dir, const char *select)
 }
 
 static GFile *
+banyan_columns_get_root (BanyanView *view)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  return self->chain->len > 0 ? banyan_column_get_dir (column_at (self, 0)) : NULL;
+}
+
+static GFile *
 banyan_columns_get_dir (BanyanView *view)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
@@ -898,6 +906,7 @@ static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
   iface->open = banyan_columns_open;
+  iface->get_root = banyan_columns_get_root;
   iface->get_dir = banyan_columns_get_dir;
   iface->get_selection = banyan_columns_get_selection;
   iface->take_focus = banyan_columns_take_focus;

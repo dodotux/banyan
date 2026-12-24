@@ -6,7 +6,7 @@
 # session bus of its own, with an empty home. The caller sets $work, its work directory, $bin,
 # the program, $here, the directory of the tests, and $me, its name in messages; and has ok and bad to report with.
 #
-#   need_session                    exit 77 (in CI: 2) when a tool of the session is missing
+#   need_session                    exit 77 (in CI: 2) when a tool of the session is missing, or one of $also
 #   run_session SECONDS SCRIPT      run SCRIPT, a file, by sh inside the session, for at most SECONDS; it
 #                                   has $w (the work directory), $bin (the program) and $here (tests/) in
 #                                   its environment,
@@ -22,10 +22,10 @@
 
 need_session() {
 	: "${me:?}"
-	for t in labwc wtype dbus-run-session gsettings timeout; do
+	for t in labwc wtype dbus-run-session gsettings timeout ${also:-}; do
 		command -v "$t" >/dev/null && continue
 		if [ -n "${CI:-}" ]; then echo "$me: $t is missing: NOT tested" >&2; exit 2; fi
-		echo "$me: SKIP: $t is missing (Debian: labwc, wtype, dbus-daemon, libglib2.0-bin)" >&2
+		echo "$me: SKIP: $t is missing (Debian: labwc, wtype, wlrctl, dbus-daemon, libglib2.0-bin)" >&2
 		exit 77
 	done
 }

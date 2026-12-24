@@ -7,13 +7,18 @@
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
+#include "banyan-file.h"
 
 struct _BanyanPane
 {
   GtkWidget parent_instance;
 
+  GSettings *settings;
   GtkWidget *view;
   GtkWidget *message; /* why the last thing asked for did not happen */
+  GtkWidget *message_text;
+  GtkWidget *message_button; /* shows hidden files */
+  GFile *hidden;             /* a file that was asked for and is not shown; NULL: none */
   GCancellable *cancellable; /* of the location being looked at */
 };
 
@@ -30,8 +35,24 @@ G_DEFINE_FINAL_TYPE (BanyanPane, banyan_pane, GTK_TYPE_WIDGET)
 static void
 pane_say (BanyanPane *self, const char *text)
 {
-  gtk_label_set_label (GTK_LABEL (self->message), text != NULL ? text : "");
+  g_clear_object (&self->hidden);
+  gtk_label_set_label (GTK_LABEL (self->message_text), text != NULL ? text : "");
+  gtk_widget_set_visible (self->message_button, FALSE);
   gtk_widget_set_visible (self->message, text != NULL);
+  if (text != NULL)
+    g_debug ("message '%s'", text);
+}
+
+/* FILE is there, but files like it are not shown: said, with a way to see it. */
+static void
+pane_say_hidden (BanyanPane *self, GFile *file, const char *name)
+{
+  g_autofree char *display_name = g_filename_display_name (name);
+  g_autofree char *text = g_strdup_printf ("“%s” is a hidden file", display_name);
+
+  pane_say (self, text);
+  self->hidden = g_object_ref (file);
+  gtk_widget_set_visible (self->message_button, TRUE);
 }
 
 static void
@@ -60,9 +81,29 @@ location_known (GObject *source, GAsyncResult *result, gpointer data)
       g_autofree char *name = g_file_get_basename (location);
 
       banyan_view_open (BANYAN_VIEW (self->view), parent, name);
+      if (banyan_name_is_hidden (name) && !g_settings_get_boolean (self->settings, "show-hidden"))
+        pane_say_hidden (self, location, name);
     }
   else
     banyan_view_open (BANYAN_VIEW (self->view), location, NULL);
+}
+
+static void
+pane_show_hidden (BanyanPane *self)
+{
+  g_settings_set_boolean (self->settings, "show-hidden", TRUE);
+}
+
+/* By the button, Ctrl+H or in another window: the file that was asked for can be selected now. */
+static void
+show_hidden_changed (BanyanPane *self)
+{
+  g_autoptr (GFile) file = g_steal_pointer (&self->hidden);
+
+  if (file == NULL)
+    return;
+  pane_say (self, NULL);
+  banyan_pane_show_location (self, file);
 }
 
 /* A folder is shown; of a file, the folder it is in, with the file selected. */
@@ -75,6 +116,15 @@ banyan_pane_show_location (BanyanPane *self, GFile *location)
   self->cancellable = g_cancellable_new ();
   g_file_query_info_async (location, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT,
                            self->cancellable, location_known, g_object_ref (self));
+}
+
+/* Where the way to the folder the user is in begins; NULL before the first. */
+GFile *
+banyan_pane_get_root (BanyanPane *self)
+{
+  g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
+
+  return banyan_view_get_root (BANYAN_VIEW (self->view));
 }
 
 /* The folder the user is in; NULL before the first. */
@@ -105,8 +155,9 @@ banyan_pane_slide (BanyanPane *self, int from, int to, double done)
 static void
 pane_changed (BanyanPane *self)
 {
-  /* The user went on: what was still being looked at is not wanted any more. */
+  /* The user went on: what was still being looked at is not wanted any more, nor what was said. */
   pane_forget_location (self);
+  pane_say (self, NULL);
   g_signal_emit (self, signals[CHANGED], 0);
 }
 
@@ -124,7 +175,6 @@ file_launched (GObject *source, GAsyncResult *result, gpointer data)
     return;
   text = g_strdup_printf ("Cannot open “%s”: %s", display_name, error->message);
   pane_say (self, text);
-  g_debug ("cannot open '%s'", name);
 }
 
 static void
@@ -152,6 +202,8 @@ banyan_pane_dispose (GObject *object)
   pane_forget_location (self);
   g_clear_pointer (&self->view, gtk_widget_unparent);
   g_clear_pointer (&self->message, gtk_widget_unparent);
+  g_clear_object (&self->hidden);
+  g_clear_object (&self->settings);
   G_OBJECT_CLASS (banyan_pane_parent_class)->dispose (object);
 }
 
@@ -181,15 +233,28 @@ banyan_pane_new (GSettings *settings)
 {
   BanyanPane *self = g_object_new (BANYAN_TYPE_PANE, NULL);
 
+  self->settings = g_object_ref (settings);
   self->view = banyan_columns_new (settings);
   gtk_widget_set_vexpand (self->view, TRUE);
   gtk_widget_set_hexpand (self->view, TRUE);
   g_signal_connect_swapped (self->view, "changed", G_CALLBACK (pane_changed), self);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (pane_activate), self);
   gtk_widget_set_parent (self->view, GTK_WIDGET (self));
-  self->message = gtk_label_new (NULL);
-  gtk_label_set_wrap (GTK_LABEL (self->message), TRUE);
+  self->message = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class (self->message, "message");
+  self->message_text = gtk_label_new (NULL);
+  gtk_label_set_wrap (GTK_LABEL (self->message_text), TRUE);
+  gtk_label_set_xalign (GTK_LABEL (self->message_text), 0);
+  gtk_widget_set_hexpand (self->message_text, TRUE);
+  self->message_button = gtk_button_new_with_label ("Show Hidden Files");
+  gtk_widget_set_valign (self->message_button, GTK_ALIGN_CENTER);
+  g_signal_connect_swapped (self->message_button, "clicked", G_CALLBACK (pane_show_hidden), self);
+  gtk_box_append (GTK_BOX (self->message), self->message_text);
+  gtk_box_append (GTK_BOX (self->message), self->message_button);
   gtk_widget_set_visible (self->message, FALSE);
   gtk_widget_set_parent (self->message, GTK_WIDGET (self));
+  /* After the folders, which learn of it by the same signal, have their files in sight. */
+  g_signal_connect_object (settings, "changed::show-hidden", G_CALLBACK (show_hidden_changed), self,
+                           G_CONNECT_SWAPPED | G_CONNECT_AFTER);
   return GTK_WIDGET (self);
 }

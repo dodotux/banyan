@@ -429,6 +429,8 @@ banyan_column_init (BanyanColumn *self)
   g_signal_connect (factory, "bind", G_CALLBACK (cell_bind), self);
   g_signal_connect (factory, "unbind", G_CALLBACK (cell_unbind), NULL);
   self->view = gtk_list_view_new (NULL, factory);
+  /* Tab goes on to the next part of the window, not through every file. */
+  gtk_list_view_set_tab_behavior (GTK_LIST_VIEW (self->view), GTK_LIST_TAB_ITEM);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (column_activated), self);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->view);
@@ -549,7 +551,7 @@ banyan_column_get_selected (BanyanColumn *self)
   return g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
 }
 
-/* Selects NAME, at once or when it is listed; NULL: nothing. */
+/* Selects NAME, at once or when it is listed, and until then nothing; NULL: nothing. */
 void
 banyan_column_select (BanyanColumn *self, const char *name)
 {
@@ -559,10 +561,11 @@ banyan_column_select (BanyanColumn *self, const char *name)
   if (name != NULL)
     {
       column_place (self);
+      if (self->select == NULL)
+        return;
       /* Nothing more is going to come. */
       if (banyan_column_is_ready (self))
         g_clear_pointer (&self->select, g_free);
-      return;
     }
   self->placing = TRUE;
   gtk_selection_model_unselect_all (self->selection);
