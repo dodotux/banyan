@@ -121,7 +121,8 @@ inotify_init1 (int flags)
 {
   int fd = (int) syscall (SYS_inotify_init1, flags);
 
-  g_atomic_int_set (&inotify_fd, fd);
+  /* The first is that of the folders; who watches the mounts has one too. */
+  g_atomic_int_compare_and_exchange (&inotify_fd, -1, fd);
   return fd;
 }
 
