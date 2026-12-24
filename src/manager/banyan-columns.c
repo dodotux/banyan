@@ -13,6 +13,7 @@
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #include "banyan-columns.h"
+#include "banyan-above.h"
 #include "banyan-column.h"
 #include "banyan-widths.h"
 
@@ -41,6 +42,7 @@ struct _BanyanColumns
   GSettings *settings;
   GSettings *view_settings;
   GArray *chain; /* Link */
+  BanyanAbove *above;
   int active;
   gboolean opening; /* the chain is being made: what gets selected meanwhile changes nothing */
 
@@ -116,6 +118,7 @@ columns_changed (BanyanColumns *self, BanyanChange how)
 {
   g_autoptr (GString) way = g_string_new (NULL);
 
+  banyan_above_set (self->above, banyan_column_get_dir (column_at (self, 0)));
   for (guint i = 0; i < self->chain->len; i++)
     {
       g_autofree char *title = banyan_dir_title (banyan_column_get_dir (column_at (self, (int) i)));
@@ -475,6 +478,34 @@ is_child (BanyanColumn *column, BanyanFile *file, GFile *dir)
   return g_file_equal (child, dir);
 }
 
+/* Those from column I on are in what was FROM and is TO now, or are it. */
+static void
+columns_move (BanyanColumns *self, int i, GFile *from, GFile *to)
+{
+  for (; i < (int) self->chain->len; i++)
+    {
+      g_autofree char *deeper = g_file_get_relative_path (from, banyan_column_get_dir (column_at (self, i)));
+      g_autoptr (GFile) dir = deeper != NULL ? g_file_resolve_relative_path (to, deeper) : g_object_ref (to);
+
+      banyan_column_move (column_at (self, i), dir);
+    }
+  columns_changed (self, BANYAN_CHANGE_DISK);
+}
+
+/* Something above the first column got another name. */
+static void
+above_moved (GFile *from, GFile *to, gpointer data)
+{
+  BanyanColumns *self = data;
+  GFile *first = self->chain->len > 0 ? banyan_column_get_dir (column_at (self, 0)) : NULL;
+
+  if (first == NULL)
+    return;
+  banyan_view_moved (BANYAN_VIEW (self), from, to);
+  if (g_file_equal (first, from) || g_file_has_prefix (first, from))
+    columns_move (self, 0, from, to);
+}
+
 /* Something in COLUMN got another name. When it is the one open after it, that goes on under the new name,
  * and so do those deeper; at once, before any of them finds nothing under the old one. */
 static void
@@ -490,14 +521,7 @@ column_renamed (BanyanColumns *self, const char *old_name, const char *new_name,
   if (link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_column_get_dir (column_at (self, i + 1))))
     return;
   banyan_column_await_instead (column, old_name, new_name);
-  for (int k = i + 1; k < (int) self->chain->len; k++)
-    {
-      g_autofree char *deeper = g_file_get_relative_path (from, banyan_column_get_dir (column_at (self, k)));
-      g_autoptr (GFile) dir = deeper != NULL ? g_file_resolve_relative_path (to, deeper) : g_object_ref (to);
-
-      banyan_column_move (column_at (self, k), dir);
-    }
-  columns_changed (self, BANYAN_CHANGE_DISK);
+  columns_move (self, i + 1, from, to);
 }
 
 /* The disk said something of a column: the folder open after it may be gone, or a file by now, and what is
@@ -1063,6 +1087,7 @@ static void
 banyan_columns_finalize (GObject *object)
 {
   g_array_unref (BANYAN_COLUMNS (object)->chain);
+  banyan_above_free (BANYAN_COLUMNS (object)->above);
   g_string_free (BANYAN_COLUMNS (object)->typed, TRUE);
   G_OBJECT_CLASS (banyan_columns_parent_class)->finalize (object);
 }
@@ -1088,6 +1113,7 @@ banyan_columns_init (BanyanColumns *self)
 
   self->chain = g_array_new (FALSE, TRUE, sizeof (Link));
   self->typed = g_string_new (NULL);
+  self->above = banyan_above_new (above_moved, self);
   g_array_set_clear_func (self->chain, link_clear);
   self->drag_column = -1;
   self->room_done = 1;

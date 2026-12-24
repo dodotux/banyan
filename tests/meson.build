@@ -24,7 +24,7 @@ sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
 # Leaks of libraries that are not ours (each with its reason in lsan.supp); read only by a build with
 # the sanitizers.
-foreach name : ['window', 'browse', 'columns', 'follow', 'bar', 'history', 'toolbar']
+foreach name : ['window', 'browse', 'columns', 'follow', 'above', 'bar', 'history', 'toolbar']
   test(name, sh, args: [files(name + '.sh'), banyan], timeout: 180,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])
@@ -47,6 +47,6 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # tools/ci-build.sh on the plain build only, one program at a time: another one beside it, or a
 # sanitizer, would change the numbers. Not a test() here for that reason.
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
-budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-column.c',
+budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-column.c',
   '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
   include_directories: '../src/manager', dependencies: ui)

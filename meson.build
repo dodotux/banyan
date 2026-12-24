@@ -39,6 +39,7 @@ ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', depend
 
 banyan = executable('banyan',
   'src/manager/banyan-main.c',
+  'src/manager/banyan-above.c',
   'src/manager/banyan-application.c',
   'src/manager/banyan-column.c',
   'src/manager/banyan-columns.c',
