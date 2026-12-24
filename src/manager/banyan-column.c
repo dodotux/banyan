@@ -577,7 +577,7 @@ banyan_column_move (BanyanColumn *self, GFile *dir)
 gboolean
 banyan_column_is_ready (BanyanColumn *self)
 {
-  return self->loaded && banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY;
+  return self->loaded && self->disk_gone == NULL && banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READY;
 }
 
 /* The files are what the disk was last heard to hold. */
@@ -647,7 +647,8 @@ banyan_column_get_selected (BanyanColumn *self)
 {
   g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
 
-  if (gtk_bitset_get_size (selected) != 1)
+  /* What was selected on a disk that is gone waits for it to come back. */
+  if (gtk_bitset_get_size (selected) != 1 || self->disk_gone != NULL)
     return NULL;
   return g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
 }

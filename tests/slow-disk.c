@@ -3,13 +3,15 @@
 /*
  * A disk that takes its time, for tests/slow.sh: loaded before libc (LD_PRELOAD), it holds the reading of a
  * folder whose name ends with "slowdir" for 2 s, a question about a file whose name ends with "slowstat"
- * for 1 s, and one about what a link whose name ends with "hunglink" leads to for 60 s. Never in the main
+ * for 1 s, one about what a link whose name ends with "hunglink" leads to for 60 s, and the opening of a file
+ * whose name ends with "slowopen" for half a second. Never in the main
  * thread: that one has to go on, and that it asked at all is said on stderr.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +48,23 @@ opendir (const char *path)
 
   hold (path, "slowdir", 2000000);
   return real (path);
+}
+
+int
+open64 (const char *path, int flags, ...)
+{
+  int mode = 0;
+
+  if ((flags & (O_CREAT | O_TMPFILE)) != 0)
+    {
+      va_list list;
+
+      va_start (list, flags);
+      mode = va_arg (list, int);
+      va_end (list);
+    }
+  hold (path, "slowopen", 500000);
+  return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
 }
 
 int

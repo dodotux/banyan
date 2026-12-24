@@ -9,6 +9,7 @@
 #include "banyan-columns.h"
 #include "banyan-file.h"
 #include "banyan-history.h"
+#include "banyan-menu.h"
 
 struct _BanyanPane
 {
@@ -445,57 +446,36 @@ pane_activate (BanyanPane *self, GFile *file)
 
 /* The menu of a folder */
 
-static gboolean
-menu_free (gpointer data)
-{
-  gtk_widget_unparent (data);
-  g_object_unref (data);
-  return G_SOURCE_REMOVE;
-}
-
-/* Not at once: what was chosen in it is done after it has closed. */
 static void
-menu_closed (GtkWidget *popover, BanyanPane *self)
+menu_closed (BanyanPane *self)
 {
   if (self->view != NULL)
     banyan_view_take_focus (BANYAN_VIEW (self->view));
-  g_idle_add_full (G_PRIORITY_LOW, menu_free, g_object_ref (popover), NULL);
 }
 
 static void
-menu_add (GtkWidget *popover, const char *text, const char *action, const char *uri)
+menu_add (GtkWidget *menu, const char *text, const char *action, const char *uri)
 {
-  GtkWidget *button = gtk_button_new_with_label (text);
+  GtkWidget *button = banyan_menu_add_button (menu, text);
 
-  gtk_label_set_xalign (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (button))), 0);
-  gtk_widget_add_css_class (button, "flat");
   gtk_actionable_set_action_target (GTK_ACTIONABLE (button), "s", uri);
   gtk_actionable_set_action_name (GTK_ACTIONABLE (button), action);
-  /* After the action, which is found by way of the window. */
-  g_signal_connect_object (button, "clicked", G_CALLBACK (gtk_popover_popdown), popover, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
-  gtk_box_append (GTK_BOX (gtk_popover_get_child (GTK_POPOVER (popover))), button);
 }
 
 static void
 pane_open_menu (BanyanPane *self, GFile *folder, double x, double y)
 {
-  GtkWidget *popover = gtk_popover_new ();
+  GtkWidget *menu = banyan_menu_new ();
   g_autofree char *uri = g_file_get_uri (folder);
   g_autofree char *title = banyan_dir_title (folder);
   graphene_point_t there;
 
   if (!gtk_widget_compute_point (self->view, GTK_WIDGET (self), &GRAPHENE_POINT_INIT ((float) x, (float) y), &there))
     there = GRAPHENE_POINT_INIT (0, 0);
-  gtk_widget_add_css_class (popover, "side");
-  gtk_popover_set_child (GTK_POPOVER (popover), gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
-  menu_add (popover, "Add to Favorites", "win.add-favorite", uri);
-  menu_add (popover, "Add to Places", "win.add-place", uri);
-  gtk_widget_set_parent (popover, GTK_WIDGET (self));
-  gtk_popover_set_has_arrow (GTK_POPOVER (popover), FALSE);
-  gtk_widget_set_halign (popover, GTK_ALIGN_START);
-  gtk_popover_set_pointing_to (GTK_POPOVER (popover), &(GdkRectangle) { (int) there.x, (int) there.y, 1, 1 });
-  g_signal_connect (popover, "closed", G_CALLBACK (menu_closed), self);
-  gtk_popover_popup (GTK_POPOVER (popover));
+  menu_add (menu, "Add to Favorites", "win.add-favorite", uri);
+  menu_add (menu, "Add to Places", "win.add-place", uri);
+  g_signal_connect_object (menu, "closed", G_CALLBACK (menu_closed), self, G_CONNECT_SWAPPED);
+  banyan_menu_open (menu, GTK_WIDGET (self), there.x, there.y);
   g_debug ("menu of '%s'", title);
 }
 
@@ -525,10 +505,7 @@ banyan_pane_dispose (GObject *object)
   g_clear_pointer (&self->message, gtk_widget_unparent);
   /* An open menu, and one that is closed and not gone yet. */
   while ((menu = gtk_widget_get_first_child (GTK_WIDGET (self))) != NULL)
-    {
-      g_signal_handlers_disconnect_by_data (menu, self);
-      gtk_widget_unparent (menu);
-    }
+    gtk_widget_unparent (menu);
   g_clear_object (&self->hidden);
   g_clear_object (&self->places);
   g_clear_object (&self->settings);

@@ -7,7 +7,8 @@
 # debug lines. The window can be used before its first folder has answered; what is asked for while a folder
 # is being read is not lost when that is there at last; what the user did not wait for does not come later;
 # a path that is changed while the disk is asked about it is not gone to; a link to a disk that never answers
-# holds neither the folder it is in nor the way that goes through it; and the main thread asks no disk.
+# holds neither the folder it is in nor the way that goes through it; the main thread asks no disk; and what the
+# user asked for last is written before the program ends.
 #
 # Usage: tests/slow.sh BANYAN SLOW_DISK   BANYAN: the program to test; SLOW_DISK: the library built from
 #        tests/slow-disk.c
@@ -33,6 +34,9 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 home=$work/home
 mkdir -p "$home/first.slowstat" "$home/quick/a" "$home/quick/b" "$home/net.slowstat/x.slowdir" "$home/late.slowstat"
 : >"$home/net.slowstat/x.slowdir/file"
+mkdir -p "$home/.config/gtk-3.0"
+echo "file:///usr" >"$home/marks.slowopen"
+ln -s ../../marks.slowopen "$home/.config/gtk-3.0/bookmarks"
 mkdir -p "$home/links/dir" "$home/links/end/of/it"
 for l in a-link m.hunglink z-link; do ln -s end "$home/links/$l"; done
 
@@ -77,7 +81,16 @@ expect "a link that answers is a folder" "columns 'Home/links/a-link'"
 expect "the folder still follows the disk" "selected 'new'"
 sleep 3.5; from_here; type "z-l"
 expect "and the links after the one that hangs" "columns 'Home/links/z-link'"
+go "~/links/m.hunglink/of"
+expect "the way through a link that never answers" "path 'Home/links/m.hunglink/of'"
+sleep 0.8
+refuse "stays open" "columns 'Home/links'"
+go "~/quick"
+expect "a folder to keep" "path 'Home/quick'"
+ctrl d
 finish 1
+if grep -qx "file://$h/quick" "$h/marks.slowopen"; then echo "PASS a favorite made last is written before the program ends" >>"$w/results"
+else echo "FAIL a favorite made last is written before the program ends" >>"$w/results"; fi
 SESSION
 
 run_session 100 "$work/session.sh" || true

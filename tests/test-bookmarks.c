@@ -225,8 +225,11 @@ test_edit (void)
       g_autofree char *have = result == NULL ? g_strdup ("=")
                                              : g_strndup (g_bytes_get_data (result, NULL) ?: "", g_bytes_get_size (result));
 
-      g_test_message ("%s", cases[i].what);
-      g_assert_cmpstr (have, ==, cases[i].result);
+      /* All of them, and not up to the first that is wrong. */
+      if (strcmp (have, cases[i].result) == 0)
+        continue;
+      g_test_message ("wrong: %s: '%s'", cases[i].what, have);
+      g_test_fail ();
     }
 }
 
@@ -357,7 +360,37 @@ test_full (Fixture *f, gconstpointer data)
   g_assert_cmpuint (n_files (f), ==, data != NULL ? 1 : 0);
 }
 
-/* A file that cannot be read is not taken for an empty one. */
+/* The same by way of a link: what it leads to is replaced as a whole too, not written over. */
+static void
+test_full_link (Fixture *f, gconstpointer data)
+{
+  g_autofree char *kept = g_build_filename (f->dir, "kept", NULL);
+
+  g_assert_no_errno (g_rename (f->path, kept));
+  g_assert_no_errno (symlink ("../kept", f->path));
+  disk_full = TRUE;
+  ask (f, PUT, "file:///c", NULL);
+  banyan_bookmarks_finish (f->bookmarks);
+  disk_full = FALSE;
+  g_assert_cmpstr (f->failed->str, !=, "");
+  assert_file (data);
+}
+
+/* A link to a file that is not there yet: that one is made. */
+static void
+test_new_link (Fixture *f, gconstpointer data)
+{
+  g_autofree char *kept = g_build_filename (f->dir, "kept", NULL);
+
+  g_assert_no_errno (g_unlink (f->path));
+  g_assert_no_errno (symlink (kept, f->path));
+  ask (f, PUT, "file:///c", NULL);
+  assert_file ("file:///c\n");
+  g_assert_true (g_file_test (kept, G_FILE_TEST_IS_REGULAR));
+  g_assert_true (g_file_test (f->path, G_FILE_TEST_IS_SYMLINK));
+}
+
+/* A file that cannot be read is not taken for an empty one, and the user is told that this is why. */
 static void
 test_closed (Fixture *f, gconstpointer data)
 {
@@ -370,6 +403,7 @@ test_closed (Fixture *f, gconstpointer data)
   ask (f, PUT, "file:///c", NULL);
   banyan_bookmarks_finish (f->bookmarks);
   g_assert_true (g_str_has_prefix (f->failed->str, "Cannot change the favorites: "));
+  g_assert_nonnull (strstr (f->failed->str, "Permission denied"));
   g_assert_no_errno (g_chmod (f->path, 0600));
   assert_file (data);
 }
@@ -392,6 +426,8 @@ main (int argc, char **argv)
   ADD ("link", test_link, TWO);
   ADD ("full", test_full, TWO);
   ADD ("full-new", test_full, NULL);
+  ADD ("full-link", test_full_link, TWO);
+  ADD ("new-link", test_new_link, TWO);
   ADD ("closed", test_closed, TWO);
   return g_test_run ();
 }

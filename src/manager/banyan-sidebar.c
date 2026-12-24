@@ -13,6 +13,7 @@
  */
 #include "banyan-sidebar.h"
 #include "banyan-drag.h"
+#include "banyan-menu.h"
 #include "banyan-side-row.h"
 #include "banyan-style.h"
 
@@ -328,44 +329,16 @@ sidebar_update (BanyanSidebar *self)
 
 /* The menus */
 
-static gboolean
-popover_free (gpointer data)
-{
-  gtk_widget_unparent (data);
-  g_object_unref (data);
-  return G_SOURCE_REMOVE;
-}
-
-/* Not at once: what was chosen in it is done after it has closed. */
 static void
-popover_closed (GtkWidget *popover, BanyanSidebar *self)
+menu_closed (BanyanSidebar *self)
 {
-  if (self->popover == popover)
-    self->popover = NULL;
-  g_idle_add_full (G_PRIORITY_LOW, popover_free, g_object_ref (popover), NULL);
-}
-
-static GtkWidget *
-menu_new (void)
-{
-  GtkWidget *popover = gtk_popover_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-
-  gtk_widget_add_css_class (popover, "side");
-  gtk_popover_set_child (GTK_POPOVER (popover), box);
-  return popover;
-}
-
-static GtkWidget *
-menu_box (GtkWidget *popover)
-{
-  return gtk_popover_get_child (GTK_POPOVER (popover));
+  self->popover = NULL;
 }
 
 /* What an entry of a menu is about. */
 typedef struct
 {
   BanyanSidebar *sidebar;
-  GtkWidget *popover;
   BanyanSection section;
   char *id;     /* NULL: the section itself */
   char *before; /* where it is moved */
@@ -384,12 +357,11 @@ about_free (gpointer data, GClosure *closure)
 }
 
 static About *
-about_new (BanyanSidebar *self, GtkWidget *popover, BanyanSection section, const char *id, const char *before)
+about_new (BanyanSidebar *self, BanyanSection section, const char *id, const char *before)
 {
   About *about = g_new0 (About, 1);
 
   about->sidebar = self;
-  about->popover = popover;
   about->section = section;
   about->id = g_strdup (id);
   about->before = g_strdup (before);
@@ -401,7 +373,6 @@ entry_clicked (GtkWidget *button, About *about)
 {
   EntryFunc func = g_object_get_data (G_OBJECT (button), "func");
 
-  gtk_popover_popdown (GTK_POPOVER (about->popover));
   func (about);
 }
 
@@ -409,13 +380,10 @@ entry_clicked (GtkWidget *button, About *about)
 static GtkWidget *
 menu_add (GtkWidget *popover, const char *text, EntryFunc func, About *about)
 {
-  GtkWidget *button = gtk_button_new_with_label (text);
+  GtkWidget *button = banyan_menu_add_button (popover, text);
 
-  gtk_label_set_xalign (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (button))), 0);
-  gtk_widget_add_css_class (button, "flat");
   g_object_set_data (G_OBJECT (button), "func", (gpointer) func);
   g_signal_connect_data (button, "clicked", G_CALLBACK (entry_clicked), about, about_free, 0);
-  gtk_box_append (GTK_BOX (menu_box (popover)), button);
   return button;
 }
 
@@ -444,14 +412,7 @@ menu_add_check (GtkWidget *popover, const char *text, gboolean on, About *about)
     }
   gtk_check_button_set_active (GTK_CHECK_BUTTON (button), on);
   g_signal_connect_data (button, "toggled", G_CALLBACK (check_toggled), about, about_free, 0);
-  gtk_box_append (GTK_BOX (menu_box (popover)), button);
-}
-
-static void
-menu_add_line (GtkWidget *popover)
-{
-  if (gtk_widget_get_first_child (menu_box (popover)) != NULL)
-    gtk_box_append (GTK_BOX (menu_box (popover)), gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
+  banyan_menu_add (popover, button);
 }
 
 static void
@@ -506,9 +467,9 @@ static void
 menu_add_moves (BanyanSidebar *self, GtkWidget *popover, BanyanSection section, const char *id, const char *up, const char *down)
 {
   if (up != NOWHERE)
-    menu_add (popover, "Move Up", entry_move, about_new (self, popover, section, id, up));
+    menu_add (popover, "Move Up", entry_move, about_new (self, section, id, up));
   if (down != NOWHERE)
-    menu_add (popover, "Move Down", entry_move, about_new (self, popover, section, id, down));
+    menu_add (popover, "Move Down", entry_move, about_new (self, section, id, down));
 }
 
 static void
@@ -540,14 +501,14 @@ menu_of_spot (BanyanSidebar *self, GtkWidget *popover, BanyanSideRow *row)
         }
       last = other->id;
     }
-  menu_add (popover, spot->file != NULL ? "Open" : "Connect", entry_open, about_new (self, popover, spot->section, spot->id, NULL));
-  menu_add_line (popover);
+  menu_add (popover, spot->file != NULL ? "Open" : "Connect", entry_open, about_new (self, spot->section, spot->id, NULL));
+  banyan_menu_add_line (popover);
   menu_add_moves (self, popover, spot->section, spot->id, up, down);
   menu_add (popover, spot->section == BANYAN_SECTION_PLACES ? "Remove from Places" : "Hide", entry_hide,
-            about_new (self, popover, spot->section, spot->id, NULL));
+            about_new (self, spot->section, spot->id, NULL));
   if (spot->section == BANYAN_SECTION_FAVORITES)
     menu_add (popover, "Remove from Favorites", entry_remove_favorite,
-              about_new (self, popover, spot->section, spot->id, NULL));
+              about_new (self, spot->section, spot->id, NULL));
 }
 
 static void
@@ -563,9 +524,9 @@ menu_of_section (BanyanSidebar *self, GtkWidget *popover, BanyanSection section)
     {
       const BanyanSpot *spot = spots->pdata[i];
 
-      menu_add_check (popover, spot->name, spot->shown, about_new (self, popover, section, spot->id, NULL));
+      menu_add_check (popover, spot->name, spot->shown, about_new (self, section, spot->id, NULL));
     }
-  menu_add_line (popover);
+  banyan_menu_add_line (popover);
   for (guint i = 0; i < sections->len; i++)
     if (g_array_index (sections, BanyanSection, i) == section)
       {
@@ -577,7 +538,7 @@ menu_of_section (BanyanSidebar *self, GtkWidget *popover, BanyanSection section)
           g_snprintf (down, sizeof down, "%d", (int) g_array_index (sections, BanyanSection, i + 2));
       }
   menu_add_moves (self, popover, section, NULL, may_up ? up : NOWHERE, !may_down ? NOWHERE : *down != '\0' ? down : NULL);
-  menu_add (popover, hide, entry_hide, about_new (self, popover, section, NULL, NULL));
+  menu_add (popover, hide, entry_hide, about_new (self, section, NULL, NULL));
 }
 
 static void
@@ -585,16 +546,16 @@ menu_of_sections (BanyanSidebar *self, GtkWidget *popover)
 {
   for (guint i = 0; i < BANYAN_N_SECTIONS; i++)
     menu_add_check (popover, banyan_section_name (i), banyan_places_section_shown (self->places, i),
-                    about_new (self, popover, i, NULL, NULL));
-  menu_add_line (popover);
-  menu_add (popover, "Hide Sidebar", entry_hide_sidebar, about_new (self, popover, 0, NULL, NULL));
+                    about_new (self, i, NULL, NULL));
+  banyan_menu_add_line (popover);
+  menu_add (popover, "Hide Sidebar", entry_hide_sidebar, about_new (self, 0, NULL, NULL));
 }
 
 /* ROW: a BanyanSideRow; NULL: beside them. X, Y: in the sidebar. */
 static void
 sidebar_open_menu (BanyanSidebar *self, BanyanSideRow *row, double x, double y)
 {
-  GtkWidget *popover = menu_new ();
+  GtkWidget *popover = banyan_menu_new ();
 
   if (row != NULL && banyan_side_row_get_spot (row) != NULL)
     menu_of_spot (self, popover, row);
@@ -603,13 +564,8 @@ sidebar_open_menu (BanyanSidebar *self, BanyanSideRow *row, double x, double y)
   else
     menu_of_sections (self, popover);
   self->popover = popover;
-  gtk_widget_set_parent (popover, GTK_WIDGET (self));
-  gtk_popover_set_has_arrow (GTK_POPOVER (popover), FALSE);
-  gtk_popover_set_position (GTK_POPOVER (popover), GTK_POS_BOTTOM);
-  gtk_widget_set_halign (popover, GTK_ALIGN_START);
-  gtk_popover_set_pointing_to (GTK_POPOVER (popover), &(GdkRectangle) { (int) x, (int) y, 1, 1 });
-  g_signal_connect (popover, "closed", G_CALLBACK (popover_closed), self);
-  gtk_popover_popup (GTK_POPOVER (popover));
+  g_signal_connect_object (popover, "closed", G_CALLBACK (menu_closed), self, G_CONNECT_SWAPPED);
+  banyan_menu_open (popover, GTK_WIDGET (self), x, y);
   g_debug ("sidebar menu of '%s'", row == NULL ? "all" : banyan_side_row_get_spot (row) != NULL
                                        ? banyan_side_row_get_spot (row)->name : banyan_section_id (banyan_side_row_get_section (row)));
 }
@@ -835,8 +791,6 @@ banyan_sidebar_dispose (GObject *object)
   /* The open menu, and one that is closed and not gone yet. */
   while ((child = gtk_widget_get_last_child (GTK_WIDGET (self))) != NULL)
     {
-      if (child != self->scrolled)
-        g_signal_handlers_disconnect_by_data (child, self);
       gtk_widget_unparent (child);
       if (child == self->scrolled)
         break;
