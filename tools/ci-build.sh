@@ -29,7 +29,8 @@ trap 'exit 130' INT TERM HUP
 git archive --format=tar HEAD | tar -xf - -C "$work" || die "cannot take the files of HEAD"
 [ -z "$(git status --porcelain --untracked-files=no)" ] ||
 	echo "ci-build: the working tree has changes HEAD does not; HEAD is built" >&2
-docker run --rm -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
+# Every session of the tests keeps the pictures of its screen in /dev/shm: docker gives 64 MB, too few for them all.
+docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -euc '
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
