@@ -6,20 +6,34 @@
  */
 #include "banyan-menu.h"
 
+/* So much of the screen a menu takes at most; a longer one is scrolled. */
+#define SCREEN_SHARE 0.66
+
 GtkWidget *
 banyan_menu_new (void)
 {
-  GtkWidget *menu = gtk_popover_new ();
+  GtkWidget *menu = gtk_popover_new (), *scrolled = gtk_scrolled_window_new ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 
   gtk_widget_add_css_class (menu, "menu-of-row");
-  gtk_popover_set_child (GTK_POPOVER (menu), gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scrolled), TRUE);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), box);
+  gtk_popover_set_child (GTK_POPOVER (menu), scrolled);
+  g_object_set_data (G_OBJECT (menu), "box", box);
   return menu;
+}
+
+static GtkBox *
+menu_box (GtkWidget *menu)
+{
+  return GTK_BOX (g_object_get_data (G_OBJECT (menu), "box"));
 }
 
 void
 banyan_menu_add (GtkWidget *menu, GtkWidget *entry)
 {
-  gtk_box_append (GTK_BOX (gtk_popover_get_child (GTK_POPOVER (menu))), entry);
+  gtk_box_append (menu_box (menu), entry);
 }
 
 /* A click on it closes the menu; what else it does, the caller connects or gives it as an action. */
@@ -39,7 +53,7 @@ banyan_menu_add_button (GtkWidget *menu, const char *text)
 void
 banyan_menu_add_line (GtkWidget *menu)
 {
-  if (gtk_widget_get_first_child (gtk_popover_get_child (GTK_POPOVER (menu))) != NULL)
+  if (gtk_widget_get_first_child (GTK_WIDGET (menu_box (menu))) != NULL)
     banyan_menu_add (menu, gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
 }
 
@@ -69,10 +83,25 @@ menu_destroyed (GtkWidget *menu)
     g_source_remove (id);
 }
 
+static void
+menu_fit_screen (GtkWidget *menu, GtkWidget *over)
+{
+  GdkSurface *surface = gtk_native_get_surface (gtk_widget_get_native (over));
+  GdkMonitor *monitor = surface != NULL ? gdk_display_get_monitor_at_surface (gtk_widget_get_display (over), surface) : NULL;
+  GdkRectangle screen;
+
+  if (monitor == NULL)
+    return;
+  gdk_monitor_get_geometry (monitor, &screen);
+  gtk_scrolled_window_set_max_content_height (GTK_SCROLLED_WINDOW (gtk_popover_get_child (GTK_POPOVER (menu))),
+                                              (int) (screen.height * SCREEN_SHARE));
+}
+
 /* X, Y: in OVER, the corner of the menu. */
 void
 banyan_menu_open (GtkWidget *menu, GtkWidget *over, double x, double y)
 {
+  menu_fit_screen (menu, over);
   gtk_widget_set_parent (menu, over);
   gtk_popover_set_has_arrow (GTK_POPOVER (menu), FALSE);
   gtk_popover_set_position (GTK_POPOVER (menu), GTK_POS_BOTTOM);

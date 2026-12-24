@@ -254,13 +254,13 @@ test_places (Fixture *f, gconstpointer data)
   g_settings_set_strv (f->settings, "sidebar-places", (const char *const[]) { "home", "later", "documents", "home", "music", NULL });
   assert_spots (BANYAN_SECTION_PLACES, "Home Documents Music (Desktop) (Downloads) (Pictures) (Public)");
   g_settings_set_strv (f->settings, "sidebar-places", (const char *const[]) { "home", "documents", "music", NULL });
-  banyan_places_add (f->places, BANYAN_SECTION_PLACES, dir, NULL);
-  banyan_places_add (f->places, BANYAN_SECTION_PLACES, dir, NULL);
+  banyan_places_add (f->places, BANYAN_SECTION_PLACES, dir);
+  banyan_places_add (f->places, BANYAN_SECTION_PLACES, dir);
   assert_key ("sidebar-places", list);
   assert_spots (BANYAN_SECTION_PLACES, "Home Documents Music own (Desktop) (Downloads) (Pictures) (Public)");
   /* A folder that has a name of its own goes by it. */
   banyan_places_show (f->places, BANYAN_SECTION_PLACES, "music", FALSE);
-  banyan_places_add (f->places, BANYAN_SECTION_PLACES, standard, "documents");
+  banyan_places_put (f->places, BANYAN_SECTION_PLACES, standard, "documents");
   assert_spots (BANYAN_SECTION_PLACES, "Home Music Documents own (Desktop) (Downloads) (Pictures) (Public)");
 
   g_assert_no_errno (g_rmdir (own));

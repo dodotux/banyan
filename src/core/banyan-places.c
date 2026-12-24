@@ -277,15 +277,19 @@ make_devices (BanyanPlaces *self, GPtrArray *spots, const char *const *hidden)
 {
   g_auto (GStrv) order = g_settings_get_strv (self->settings, "sidebar-devices");
   GPtrArray *disks = banyan_disks_get (self->disks);
+  guint n_order = g_strv_length (order);
 
-  /* Those the user has put in order, then the others as the system has them. */
-  for (guint k = 0; k <= g_strv_length (order); k++)
+  /* Those the user has put in order, each where it is named first, then the others as the system has them. */
+  for (guint k = 0; k <= n_order; k++)
     for (guint i = 0; i < disks->len; i++)
       {
         const BanyanDisk *disk = disks->pdata[i];
         BanyanSpot *spot;
+        guint at = 0;
 
-        if (order[k] != NULL ? !g_str_equal (order[k], disk->id) : g_strv_contains ((const char *const *) order, disk->id))
+        while (at < n_order && !g_str_equal (order[at], disk->id))
+          at++;
+        if (at != k)
           continue;
         spot = g_new0 (BanyanSpot, 1);
         spot->section = BANYAN_SECTION_DEVICES;
@@ -634,24 +638,16 @@ banyan_places_move (BanyanPlaces *self, BanyanSection section, const char *id, c
     }
 }
 
-/* The folder DIR is in SECTION from now on, Places or Favorites, before BEFORE; NULL: the last. */
-void
-banyan_places_add (BanyanPlaces *self, BanyanSection section, GFile *dir, const char *before)
+/* What a folder that is put in SECTION goes by there. One that was hidden there is asked for again. */
+static char *
+id_for (BanyanPlaces *self, BanyanSection section, GFile *dir)
 {
-  g_auto (GStrv) names = g_settings_get_strv (self->settings, "sidebar-places");
-  g_autofree char *id = g_file_get_uri (dir);
-
-  g_return_if_fail (BANYAN_IS_PLACES (self) && section != BANYAN_SECTION_DEVICES);
+  char *id = g_file_get_uri (dir);
 
   if (section == BANYAN_SECTION_FAVORITES)
     {
-      /* One that was hidden is asked for again. */
       key_set (self, "sidebar-hidden", id, FALSE);
-      if (before != NULL)
-        banyan_places_move (self, section, id, before);
-      else
-        banyan_bookmarks_add (self->bookmarks, dir);
-      return;
+      return id;
     }
   /* One of those that have a name goes by it. */
   for (guint i = 0; i < G_N_ELEMENTS (standard); i++)
@@ -661,12 +657,37 @@ banyan_places_add (BanyanPlaces *self, BanyanSection section, GFile *dir, const 
       if (file != NULL && g_file_equal (file, dir))
         {
           g_free (id);
-          id = g_strdup (standard[i].id);
+          return g_strdup (standard[i].id);
         }
     }
-  if (before == NULL && g_strv_contains ((const char *const *) names, id))
-    return;
-  key_take (self, "sidebar-places", banyan_names_put ((const char *const *) names, id, before));
+  return id;
+}
+
+/* The folder DIR is in SECTION from now on, Places or Favorites: where it is already, or the last. */
+void
+banyan_places_add (BanyanPlaces *self, BanyanSection section, GFile *dir)
+{
+  g_autofree char *id = NULL;
+
+  g_return_if_fail (BANYAN_IS_PLACES (self) && section != BANYAN_SECTION_DEVICES);
+
+  id = id_for (self, section, dir);
+  if (section == BANYAN_SECTION_FAVORITES)
+    banyan_bookmarks_add (self->bookmarks, dir);
+  else
+    key_set (self, "sidebar-places", id, TRUE);
+}
+
+/* The same, and there it stands before BEFORE; NULL: it is the last. */
+void
+banyan_places_put (BanyanPlaces *self, BanyanSection section, GFile *dir, const char *before)
+{
+  g_autofree char *id = NULL;
+
+  g_return_if_fail (BANYAN_IS_PLACES (self) && section != BANYAN_SECTION_DEVICES);
+
+  id = id_for (self, section, dir);
+  banyan_places_move (self, section, id, before);
 }
 
 /* The bookmark ID is none any more, for other programs too. */

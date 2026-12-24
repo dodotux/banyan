@@ -62,7 +62,8 @@ void banyan_places_fold (BanyanPlaces *self, BanyanSection section, gboolean fol
 void banyan_places_show (BanyanPlaces *self, BanyanSection section, const char *id, gboolean show);
 void banyan_places_move_section (BanyanPlaces *self, BanyanSection section, int before);
 void banyan_places_move (BanyanPlaces *self, BanyanSection section, const char *id, const char *before);
-void banyan_places_add (BanyanPlaces *self, BanyanSection section, GFile *dir, const char *before);
+void banyan_places_add (BanyanPlaces *self, BanyanSection section, GFile *dir);
+void banyan_places_put (BanyanPlaces *self, BanyanSection section, GFile *dir, const char *before);
 void banyan_places_remove_favorite (BanyanPlaces *self, const char *id);
 void banyan_places_finish (BanyanPlaces *self);
 

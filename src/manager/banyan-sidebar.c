@@ -31,7 +31,8 @@ struct _BanyanSidebar
   char *said;     /* the last line for the tests */
 
   GFile *root, *dir; /* where the user is; NULL: nowhere yet */
-  char *visited;     /* the id of the row that was clicked last */
+  char *visited;     /* the id of the row that was clicked last, and its section: one folder may be in two */
+  BanyanSection visited_section;
 
   int mark;            /* where something dragged would go, in the box; -1: nowhere */
   GtkWidget *drop_row; /* borrowed: the row that would take it as a whole; NULL: none */
@@ -98,7 +99,8 @@ row_here (BanyanSidebar *self)
           || !(g_file_equal (self->dir, spot->root) || g_file_has_prefix (self->dir, spot->root)))
         continue;
       if (than == NULL || g_file_has_prefix (spot->root, than->root)
-          || (g_file_equal (spot->root, than->root) && g_strcmp0 (spot->id, self->visited) == 0))
+          || (g_file_equal (spot->root, than->root) && spot->section == self->visited_section
+              && g_strcmp0 (spot->id, self->visited) == 0))
         best = row;
     }
   return best;
@@ -155,6 +157,7 @@ row_visit (BanyanSidebar *self, BanyanSideRow *row)
     return;
   g_free (self->visited);
   self->visited = g_strdup (spot->id);
+  self->visited_section = spot->section;
   /* One that was not there may be by now, and the other way round. */
   banyan_places_refresh (self->places);
   if (spot->file != NULL)
@@ -231,7 +234,7 @@ row_for (BanyanSidebar *self, const Line *line)
   GtkWidget *row;
 
   if (line->heading)
-    row = banyan_side_row_new_heading (line->section, first_row (self) == NULL);
+    row = banyan_side_row_new_heading (line->section);
   else if (line->spot == NULL)
     return banyan_side_row_new_hint (line->section, "Drop a folder here");
   else
@@ -265,64 +268,63 @@ sidebar_say (BanyanSidebar *self, GArray *lines)
   g_debug ("sidebar%s", self->said);
 }
 
-/* Rows that stay what they are are kept, with the focus and what is open over them. */
+/* Puts the row of LINE after AFTER (NULL: first): the one that shows it already, wherever that is, or a new one. */
+static BanyanSideRow *
+row_put (BanyanSidebar *self, const Line *line, BanyanSideRow *after)
+{
+  BanyanSideRow *row = after != NULL ? next_row (after) : first_row (self), *next = row;
+
+  while (row != NULL && !line_fits (line, row))
+    row = next_row (row);
+  if (row == NULL)
+    {
+      row = (BanyanSideRow *) row_for (self, line);
+      gtk_box_insert_child_after (GTK_BOX (self->box), GTK_WIDGET (row), (GtkWidget *) after);
+    }
+  else if (row != next)
+    gtk_box_reorder_child_after (GTK_BOX (self->box), GTK_WIDGET (row), (GtkWidget *) after);
+  return row;
+}
+
+/* Rows of what is still there are kept, with the focus and what is open over them, and the list stays where it
+ * is scrolled to. */
 static void
 sidebar_update (BanyanSidebar *self)
 {
   g_autoptr (GArray) lines = sidebar_lines (self);
-  BanyanSideRow *row = first_row (self);
-  GtkWidget *focus = (GtkWidget *) row_with_focus (self);
-  guint i = 0, at = 0;
-  g_autofree char *focused = NULL;
+  BanyanSideRow *row = NULL, *focus = row_with_focus (self);
   int height = g_settings_get_int (self->view_settings, "row-height");
+  guint at = 0;
 
-  for (; i < lines->len && row != NULL && line_fits (&g_array_index (lines, Line, i), row); i++)
-    row = next_row (row);
-  if (i < lines->len || row != NULL)
-    {
-      GtkWidget *child;
-
-      if (focus != NULL)
-        {
-          const BanyanSpot *spot = banyan_side_row_get_spot (BANYAN_SIDE_ROW (focus));
-
-          focused = g_strdup (spot != NULL ? spot->id : banyan_section_id (banyan_side_row_get_section (BANYAN_SIDE_ROW (focus))));
-          for (GtkWidget *w = gtk_widget_get_prev_sibling (focus); w != NULL; w = gtk_widget_get_prev_sibling (w))
-            at++;
-        }
-      sidebar_unmark (self);
-      while ((child = gtk_widget_get_first_child (self->box)) != NULL)
-        gtk_box_remove (GTK_BOX (self->box), child);
-      for (i = 0; i < lines->len; i++)
-        gtk_box_append (GTK_BOX (self->box), row_for (self, &g_array_index (lines, Line, i)));
-    }
-  row = first_row (self);
-  for (i = 0; i < lines->len; i++, row = next_row (row))
+  for (BanyanSideRow *r = first_row (self); focus != NULL && r != focus; r = next_row (r))
+    at++;
+  sidebar_unmark (self);
+  for (guint i = 0; i < lines->len; i++)
     {
       const Line *line = &g_array_index (lines, Line, i);
 
+      row = row_put (self, line, row);
       banyan_side_row_set_height (row, height);
       if (line->heading)
-        banyan_side_row_set_folded (row, line->folded);
+        banyan_side_row_set_heading (row, i == 0, line->folded);
       if (line->spot != NULL)
         banyan_side_row_set_spot (row, line->spot);
-      if (focused != NULL && g_str_equal (focused, line->spot != NULL ? line->spot->id : banyan_section_id (line->section)))
-        {
-          gtk_widget_grab_focus (GTK_WIDGET (row));
-          g_clear_pointer (&focused, g_free);
-        }
     }
-  /* The row that had the focus is gone: the one in its place gets it, or the last. */
-  if (focused != NULL)
-    {
-      BanyanSideRow *instead = NULL;
+  /* What is left at the end shows nothing any more. When it has the focus, the row in its place gets that, or
+   * the last one, before GTK looks for another. */
+  for (BanyanSideRow *left = row != NULL ? next_row (row) : first_row (self); left != NULL && focus != NULL; left = next_row (left))
+    if (left == focus)
+      {
+        BanyanSideRow *instead = NULL, *r = first_row (self);
 
-      for (row = first_row (self), i = 0; row != NULL && i <= at; row = next_row (row), i++)
-        if (gtk_widget_get_focusable (GTK_WIDGET (row)))
-          instead = row;
-      if (instead != NULL)
-        gtk_widget_grab_focus (GTK_WIDGET (instead));
-    }
+        for (guint i = 0; i < lines->len && i <= at; i++, r = next_row (r))
+          if (gtk_widget_get_focusable (GTK_WIDGET (r)))
+            instead = r;
+        if (instead != NULL)
+          gtk_widget_grab_focus (GTK_WIDGET (instead));
+      }
+  for (BanyanSideRow *left; (left = row != NULL ? next_row (row) : first_row (self)) != NULL;)
+    gtk_box_remove (GTK_BOX (self->box), GTK_WIDGET (left));
   sidebar_say (self, lines);
   sidebar_mark (self);
 }
@@ -679,8 +681,10 @@ drag_dropped (GtkDropTarget *target, const GValue *value, double x, double y, Ba
     banyan_places_move_section (self->places, drag->section, drop.before_section);
   else if (drop.moves)
     banyan_places_move (self->places, drop.section, drag->id, drop.before);
+  else if (drop.into >= 0)
+    banyan_places_add (self->places, drop.section, drag->file);
   else
-    banyan_places_add (self->places, drop.section, drag->file, drop.before);
+    banyan_places_put (self->places, drop.section, drag->file, drop.before);
   return TRUE;
 }
 

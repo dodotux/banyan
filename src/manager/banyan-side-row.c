@@ -207,16 +207,14 @@ row_new (BanyanSection section, GtkAccessibleRole role, const char *css_class)
 }
 
 GtkWidget *
-banyan_side_row_new_heading (BanyanSection section, gboolean first)
+banyan_side_row_new_heading (BanyanSection section)
 {
   BanyanSideRow *self = row_new (section, GTK_ACCESSIBLE_ROLE_BUTTON, "heading");
 
   self->heading = TRUE;
-  self->first = first;
   self->text = g_strdup (banyan_section_name (section));
   gtk_widget_set_focusable (GTK_WIDGET (self), TRUE);
   gtk_accessible_update_property (GTK_ACCESSIBLE (self), GTK_ACCESSIBLE_PROPERTY_LABEL, self->text, -1);
-  banyan_side_row_set_folded (self, FALSE);
   return GTK_WIDGET (self);
 }
 
@@ -270,9 +268,11 @@ banyan_side_row_set_spot (BanyanSideRow *self, const BanyanSpot *spot)
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
+/* FIRST: nothing stands above it. */
 void
-banyan_side_row_set_folded (BanyanSideRow *self, gboolean folded)
+banyan_side_row_set_heading (BanyanSideRow *self, gboolean first, gboolean folded)
 {
+  self->first = first;
   self->folded = folded;
   gtk_accessible_update_state (GTK_ACCESSIBLE (self), GTK_ACCESSIBLE_STATE_EXPANDED, !folded, -1);
   gtk_widget_queue_draw (GTK_WIDGET (self));

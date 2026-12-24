@@ -129,7 +129,7 @@ window_add_to (BanyanWindow *self, BanyanSection section, GVariant *uri)
 {
   g_autoptr (GFile) folder = g_file_new_for_uri (g_variant_get_string (uri, NULL));
 
-  banyan_places_add (self->places, section, folder, NULL);
+  banyan_places_add (self->places, section, folder);
 }
 
 static void
@@ -151,7 +151,7 @@ window_favorite (BanyanWindow *self)
   g_autoptr (GFile) folder = self->pane != NULL ? banyan_pane_dup_folder (BANYAN_PANE (self->pane)) : NULL;
 
   if (folder != NULL)
-    banyan_places_add (self->places, BANYAN_SECTION_FAVORITES, folder, NULL);
+    banyan_places_add (self->places, BANYAN_SECTION_FAVORITES, folder);
 }
 
 /* As the settings say; the sidebar is made when it is first shown. */
