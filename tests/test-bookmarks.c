@@ -3,8 +3,9 @@
 /*
  * Writing the bookmarks of GTK, a file of the user that other programs share: what is asked for is done to the
  * one line it is about, and whatever goes wrong, the file is the old one or the new one. Another program that
- * writes in between is made by this program's own rename(), which GLib then calls in place of libc's, and a
- * disk that is full by its own write().
+ * writes in between is made by this program's own read() and fsync(), which GLib then calls in place of
+ * libc's, a disk that is full and a program that is killed by its own write(), and an owner that cannot be
+ * kept by its own fchown().
  *
  * Each check is proven by a needle of its own (docs/shell.md, rule 33).
  */
@@ -12,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -21,40 +23,51 @@
 
 #include "banyan-bookmarks.h"
 
-/* Written over the bookmarks the first so many times they are about to be replaced; NULL: nobody does. */
+/* Written over the bookmarks the first so many times that moment comes; NULL: nobody does. */
 static const char *others_text;
+static enum { WHILE_WRITTEN, ONCE_READ } others_when;
 static int others_times;
 static char *others_path;
-static gboolean disk_full;
+static gboolean disk_full, killed, owner_lost;
 static int n_written; /* files put in place */
 
 static void
-other_program (void)
+other_program (int when)
 {
-  if (others_text == NULL || others_times <= 0)
+  if (others_text == NULL || others_times <= 0 || when != (int) others_when)
     return;
   others_times--;
-  /* The clock of the file system goes in steps: the change must be seen in the time of the file. */
-  g_usleep (20000);
   {
     int fd = (int) syscall (SYS_openat, AT_FDCWD, others_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    ssize_t size = (ssize_t) strlen (others_text);
+    /* Something else every time. */
+    g_autofree char *text = g_strdup_printf ("%s# %d\n", others_text, others_times);
+    ssize_t size = (ssize_t) strlen (text);
 
-    g_assert_cmpint (syscall (SYS_write, fd, others_text, size), ==, size);
+    g_assert_cmpint (syscall (SYS_write, fd, text, size), ==, size);
     close (fd);
   }
+}
+
+/* What FD is open on, for the files of this test; NULL: something else. */
+static char *
+ours (int fd)
+{
+  g_autofree char *link = g_strdup_printf ("/proc/self/fd/%d", fd);
+  char *path = g_file_read_link (link, NULL);
+
+  if (path != NULL && strstr (path, "banyan-bookmarks.") == NULL)
+    g_clear_pointer (&path, g_free);
+  return path;
 }
 
 ssize_t
 write (int fd, const void *data, size_t size)
 {
-  char link[64], path[4096];
-  ssize_t length;
+  g_autofree char *path = disk_full || killed ? ours (fd) : NULL;
 
-  g_snprintf (link, sizeof link, "/proc/self/fd/%d", fd);
-  length = readlink (link, path, sizeof path - 1);
-  path[MAX (length, 0)] = '\0';
-  if (disk_full && strstr (path, "banyan-bookmarks.") != NULL)
+  if (path != NULL && killed)
+    kill (getpid (), SIGKILL);
+  if (path != NULL)
     {
       errno = ENOSPC;
       return -1;
@@ -62,23 +75,37 @@ write (int fd, const void *data, size_t size)
   return syscall (SYS_write, fd, data, size);
 }
 
-/* GLib asks for the time of the file once it is open to be replaced: just before that the other one comes. */
-int
-open (const char *path, int flags, ...)
+/* The end of the file has been read. */
+ssize_t
+read (int fd, void *data, size_t size)
 {
-  int mode = 0;
+  ssize_t length = syscall (SYS_read, fd, data, size);
+  g_autofree char *path = length == 0 && others_text != NULL ? ours (fd) : NULL;
 
-  if ((flags & O_CREAT) != 0)
+  if (path != NULL && g_str_equal (path, others_path))
+    other_program (ONCE_READ);
+  return length;
+}
+
+int
+fsync (int fd)
+{
+  g_autofree char *path = ours (fd);
+
+  if (path != NULL)
+    other_program (WHILE_WRITTEN);
+  return (int) syscall (SYS_fsync, fd);
+}
+
+int
+fchown (int fd, uid_t owner, gid_t group)
+{
+  if (owner_lost)
     {
-      va_list list;
-
-      va_start (list, flags);
-      mode = va_arg (list, int);
-      va_end (list);
+      errno = EPERM;
+      return -1;
     }
-  if (others_path != NULL && strcmp (path, others_path) == 0 && (flags & (O_WRONLY | O_RDWR)) != 0 && (flags & O_TRUNC) == 0)
-    other_program ();
-  return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
+  return (int) syscall (SYS_fchown, fd, owner, group);
 }
 
 int
@@ -87,6 +114,8 @@ rename (const char *from, const char *to)
   n_written++;
   return (int) syscall (SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0);
 }
+
+#define TWO "file:///a A\nfile:///b\n"
 
 typedef struct
 {
@@ -148,7 +177,8 @@ teardown (Fixture *f, gconstpointer data)
 
   others_text = NULL;
   others_path = NULL;
-  disk_full = FALSE;
+  disk_full = owner_lost = FALSE;
+  others_when = WHILE_WRITTEN;
   g_object_unref (f->bookmarks);
   settle (20);
   g_assert_true (g_spawn_command_line_sync (clean, NULL, NULL, NULL, NULL));
@@ -283,7 +313,19 @@ test_queue (Fixture *f, gconstpointer data)
   assert_file ("file:///c\nfile:///d\nfile:///b\n");
 }
 
-/* Another program writes after the file was read and before it is replaced: both changes are there. */
+static guint
+n_files (Fixture *f)
+{
+  g_autofree char *config = g_path_get_dirname (f->path);
+  g_autoptr (GDir) dir = g_dir_open (config, 0, NULL);
+  guint n = 0;
+
+  while (g_dir_read_name (dir) != NULL)
+    n++;
+  return n;
+}
+
+/* Another program writes while this one does, up to the last moment: both changes are there. */
 static void
 test_both (Fixture *f, gconstpointer data)
 {
@@ -291,7 +333,20 @@ test_both (Fixture *f, gconstpointer data)
   others_text = "file:///a A\nfile:///theirs\n";
   others_times = 2;
   ask (f, PUT, "file:///ours", "file:///a");
-  assert_file ("file:///ours\nfile:///a A\nfile:///theirs\n");
+  assert_file ("file:///ours\nfile:///a A\nfile:///theirs\n# 0\n");
+  g_assert_cmpint (others_times, ==, 0);
+}
+
+/* Or as soon as this one has read the file, before anything is asked about it. */
+static void
+test_both_read (Fixture *f, gconstpointer data)
+{
+  others_path = f->path;
+  others_when = ONCE_READ;
+  others_text = "file:///a A\nfile:///theirs\n";
+  others_times = 1;
+  ask (f, PUT, "file:///ours", NULL);
+  assert_file ("file:///a A\nfile:///theirs\n# 0\nfile:///ours\n");
   g_assert_cmpint (others_times, ==, 0);
 }
 
@@ -299,12 +354,18 @@ test_both (Fixture *f, gconstpointer data)
 static void
 test_never (Fixture *f, gconstpointer data)
 {
+  g_autofree char *last = NULL;
+
   others_path = f->path;
   others_text = "file:///theirs\n";
   others_times = 1000;
   ask (f, PUT, "file:///ours", NULL);
-  assert_file ("file:///theirs\n");
+  banyan_bookmarks_finish (f->bookmarks);
+  last = g_strdup_printf ("file:///theirs\n# %d\n", others_times);
+  assert_file (last);
+  g_assert_cmpint (others_times, >, 900);
   g_assert_true (g_str_has_prefix (f->failed->str, "Cannot change the favorites: "));
+  g_assert_cmpuint (n_files (f), ==, 1);
 }
 
 /* A link to where the user keeps the settings stays one, the file keeps who may read it. */
@@ -329,18 +390,6 @@ test_link (Fixture *f, gconstpointer data)
   g_assert_no_errno (g_lstat (kept, &info));
   g_assert_true (S_ISREG (info.st_mode));
   g_assert_cmpint (info.st_mode & 0777, ==, 0640);
-}
-
-static guint
-n_files (Fixture *f)
-{
-  g_autofree char *config = g_path_get_dirname (f->path);
-  g_autoptr (GDir) dir = g_dir_open (config, 0, NULL);
-  guint n = 0;
-
-  while (g_dir_read_name (dir) != NULL)
-    n++;
-  return n;
 }
 
 /* No room on the disk: the user is told and the old file is whole, or there is none; nor is anything left
@@ -408,7 +457,136 @@ test_closed (Fixture *f, gconstpointer data)
   assert_file (data);
 }
 
-#define TWO "file:///a A\nfile:///b\n"
+/* What cannot be replaced is not written over: the user is told, the file is what it was, nothing lies beside it. */
+#define assert_refused(why) \
+  G_STMT_START { \
+    ask (f, PUT, "file:///c", NULL); \
+    banyan_bookmarks_finish (f->bookmarks); \
+    g_assert_true (g_str_has_prefix (f->failed->str, "Cannot change the favorites: ")); \
+    g_assert_nonnull (strstr (f->failed->str, why)); \
+    g_assert_cmpint (n_written, ==, 0); \
+    g_assert_cmpuint (n_files (f), ==, 1); \
+  } G_STMT_END
+
+/* A second name would go on with the old list. */
+static void
+test_second_name (Fixture *f, gconstpointer data)
+{
+  g_autofree char *other = g_build_filename (f->dir, "other", NULL);
+
+  g_assert_no_errno (link (f->path, other));
+  assert_refused ("a second name (a hard link)");
+  assert_file (data);
+  /* What is so already is no reason to complain. */
+  g_string_truncate (f->failed, 0);
+  ask (f, PUT, "file:///a", NULL);
+  banyan_bookmarks_finish (f->bookmarks);
+  g_assert_cmpstr (f->failed->str, ==, "");
+}
+
+static void
+test_closed_folder (Fixture *f, gconstpointer data)
+{
+  g_autofree char *config = g_path_get_dirname (f->path);
+
+  if (geteuid () == 0)
+    {
+      g_test_skip ("root may write anywhere");
+      return;
+    }
+  g_assert_no_errno (g_chmod (config, 0500));
+  assert_refused ("Permission denied");
+  assert_file (data);
+}
+
+/* The folder would let it be replaced; the user has closed the file. */
+static void
+test_read_only (Fixture *f, gconstpointer data)
+{
+  if (geteuid () == 0)
+    {
+      g_test_skip ("root may write anywhere");
+      return;
+    }
+  g_assert_no_errno (g_chmod (f->path, 0400));
+  assert_refused ("Permission denied");
+  assert_file (data);
+}
+
+static void
+test_owner (Fixture *f, gconstpointer data)
+{
+  owner_lost = TRUE;
+  assert_refused ("Operation not permitted");
+  assert_file (data);
+}
+
+/* Reading one would wait for ever. */
+static void
+test_no_file (Fixture *f, gconstpointer data)
+{
+  GStatBuf info;
+
+  g_assert_no_errno (g_unlink (f->path));
+  g_assert_no_errno (mkfifo (f->path, 0600));
+  assert_refused ("not a regular file");
+  g_assert_no_errno (g_lstat (f->path, &info));
+  g_assert_true (S_ISFIFO (info.st_mode));
+}
+
+/* The program is killed while it writes. */
+static void
+test_killed_there (void)
+{
+  g_autoptr (BanyanBookmarks) bookmarks = banyan_bookmarks_new (g_getenv ("BANYAN_TEST_FILE"));
+  g_autoptr (GFile) file = g_file_new_for_uri ("file:///c");
+
+  killed = TRUE;
+  banyan_bookmarks_add (bookmarks, file);
+  banyan_bookmarks_finish (bookmarks);
+}
+
+static void
+test_killed (Fixture *f, gconstpointer data)
+{
+  g_setenv ("BANYAN_TEST_FILE", f->path, TRUE);
+  g_test_trap_subprocess ("/bookmarks/killed-there/subprocess", 0, 0);
+  g_test_trap_assert_failed ();
+  assert_file (data);
+}
+
+static gboolean
+come_to (Fixture *f, guint n)
+{
+  for (int i = 0; i < 50 && banyan_bookmarks_get (f->bookmarks)->len != n; i++)
+    settle (100);
+  return banyan_bookmarks_get (f->bookmarks)->len == n;
+}
+
+/* Another program writes the file that a link leads to, and by way of another link; then the way is another. */
+static void
+test_watch (Fixture *f, gconstpointer data)
+{
+  g_autofree char *kept = g_build_filename (f->dir, "kept", NULL);
+  g_autofree char *other = g_build_filename (f->dir, "other", NULL);
+  g_autofree char *middle = g_build_filename (f->dir, "middle", NULL);
+
+  g_assert_true (g_file_set_contents (other, "file:///x\n", -1, NULL));
+  g_assert_no_errno (g_rename (f->path, kept));
+  g_assert_no_errno (symlink ("kept", middle));
+  g_assert_no_errno (symlink ("../middle", f->path));
+  banyan_bookmarks_refresh (f->bookmarks);
+  settle (300);
+  g_assert_true (come_to (f, 2));
+  g_assert_true (g_file_set_contents (kept, TWO "file:///c\n", -1, NULL));
+  g_assert_true (come_to (f, 3));
+  g_assert_no_errno (g_unlink (middle));
+  g_assert_no_errno (symlink ("other", middle));
+  g_assert_true (come_to (f, 1));
+  g_assert_true (g_file_set_contents (other, TWO "file:///c\nfile:///d\n", -1, NULL));
+  g_assert_true (come_to (f, 4));
+}
+
 #define ADD(name_, func_, text_) g_test_add ("/bookmarks/" name_, Fixture, text_, setup, func_, teardown)
 
 int
@@ -422,6 +600,7 @@ main (int argc, char **argv)
   ADD ("untouched", test_untouched, TWO);
   ADD ("queue", test_queue, TWO);
   ADD ("both", test_both, TWO);
+  ADD ("both-read", test_both_read, TWO);
   ADD ("never", test_never, TWO);
   ADD ("link", test_link, TWO);
   ADD ("full", test_full, TWO);
@@ -429,5 +608,13 @@ main (int argc, char **argv)
   ADD ("full-link", test_full_link, TWO);
   ADD ("new-link", test_new_link, TWO);
   ADD ("closed", test_closed, TWO);
+  ADD ("closed-folder", test_closed_folder, TWO);
+  ADD ("read-only", test_read_only, TWO);
+  ADD ("second-name", test_second_name, TWO);
+  ADD ("owner", test_owner, TWO);
+  ADD ("no-file", test_no_file, TWO);
+  ADD ("killed", test_killed, TWO);
+  g_test_add_func ("/bookmarks/killed-there/subprocess", test_killed_there);
+  ADD ("watch", test_watch, TWO);
   return g_test_run ();
 }

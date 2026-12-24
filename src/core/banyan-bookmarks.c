@@ -8,7 +8,8 @@
  * It is written only when the user asks for something, one thing after the other. Each is done to the file as
  * it is at that moment, not as it was last read, and to the one line it is about: every other byte stays,
  * whether it is understood or not. The file is replaced as a whole or not at all; when another program has
- * written it in between, the same is done to what that one has made of it.
+ * written it in between, the same is done to what that one has made of it. When it cannot be replaced (it has
+ * a second name, its folder is closed) it is not written over instead: that could lose what it holds.
  *
  * Signals: "changed", what banyan_bookmarks_get() gives is another list; "failed", with a text for the user:
  * something could not be written, and the file is what it was.
@@ -16,7 +17,12 @@
 #include "banyan-bookmarks.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <glib/gstdio.h>
 
 /* How often another program may come in between before it is given up. */
 #define TRIES 5
@@ -30,7 +36,8 @@ struct _BanyanBookmarks
   char *path;
   GPtrArray *list; /* BanyanBookmark */
   GBytes *text;    /* what LIST was made of */
-  GFileMonitor *monitor;
+  char **watched;       /* the file, and each one a link leads to on the way to what is read */
+  GPtrArray *monitors;  /* GFileMonitor, of those; NULL: of none yet */
   gboolean wanted; /* the list; without that the file is only written */
   gboolean reading;
   gboolean again; /* it has changed since that began */
@@ -48,9 +55,9 @@ typedef struct
 /* From the thread that reads. */
 typedef struct
 {
-  char *text;
-  gsize length;
-  GFileMonitor *monitor; /* NULL: not asked for, or the folder of the file is not there */
+  GBytes *text;
+  char **watched;      /* what is watched; from the thread, what is to be */
+  GPtrArray *monitors; /* NULL: those there are will do */
 } Reading;
 
 enum
@@ -183,14 +190,71 @@ banyan_bookmarks_edit (const char *text, gsize length, BanyanBookmarkEdit how, G
   return g_string_free_to_bytes (g_steal_pointer (&result));
 }
 
+/* The files a link at PATH leads to, by way of others too: PATH, what it leads to, and so on to the one that is
+ * no link, whether that is there or not. */
+static GPtrArray *
+follow_links (const char *path)
+{
+  GPtrArray *way = g_ptr_array_new_with_free_func (g_free);
+
+  g_ptr_array_add (way, g_strdup (path));
+  while (way->len < 40)
+    {
+      const char *at = way->pdata[way->len - 1];
+      g_autofree char *target = g_file_read_link (at, NULL);
+      g_autofree char *dir = g_path_get_dirname (at);
+
+      if (target == NULL)
+        break;
+      g_ptr_array_add (way, g_path_is_absolute (target) ? g_steal_pointer (&target) : g_build_filename (dir, target, NULL));
+    }
+  return way;
+}
+
 static void
 reading_free (gpointer data)
 {
   Reading *reading = data;
 
-  g_free (reading->text);
-  g_clear_object (&reading->monitor);
+  g_clear_pointer (&reading->text, g_bytes_unref);
+  g_strfreev (reading->watched);
+  g_clear_pointer (&reading->monitors, g_ptr_array_unref);
   g_free (reading);
+}
+
+static void
+stop_watching (BanyanBookmarks *self)
+{
+  for (guint i = 0; self->monitors != NULL && i < self->monitors->len; i++)
+    {
+      g_signal_handlers_disconnect_by_data (self->monitors->pdata[i], self);
+      g_file_monitor_cancel (self->monitors->pdata[i]);
+    }
+  g_clear_pointer (&self->monitors, g_ptr_array_unref);
+  g_clear_pointer (&self->watched, g_strfreev);
+}
+
+/* What the file holds, to be freed; NULL: there is none, or it cannot be read, which is an ERROR then. */
+static GBytes *
+read_file (const char *path, GError **error)
+{
+  g_autoptr (GFile) file = g_file_new_for_path (path);
+  g_autoptr (GError) failure = NULL;
+  char *text;
+  gsize length;
+  GStatBuf info;
+
+  /* Anything else than a file might never come to its end, and is not to be replaced by one. */
+  if (g_lstat (path, &info) == 0 && !S_ISREG (info.st_mode))
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_REGULAR_FILE, "it is not a regular file");
+      return NULL;
+    }
+  if (g_file_load_contents (file, NULL, &text, &length, NULL, &failure))
+    return g_bytes_new_take (text, length);
+  if (!g_error_matches (failure, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+    g_propagate_error (error, g_steal_pointer (&failure));
+  return NULL;
 }
 
 static void
@@ -204,21 +268,22 @@ reading_done (GObject *source, GAsyncResult *result, gpointer data)
 {
   BanyanBookmarks *self = BANYAN_BOOKMARKS (source);
   Reading *reading = g_task_get_task_data (G_TASK (result));
-  g_autoptr (GBytes) text = NULL;
 
   self->reading = FALSE;
-  if (reading->monitor != NULL)
+  if (reading->monitors != NULL)
     {
-      self->monitor = g_steal_pointer (&reading->monitor);
-      g_signal_connect_swapped (self->monitor, "changed", G_CALLBACK (file_changed), self);
+      stop_watching (self);
+      self->monitors = g_steal_pointer (&reading->monitors);
+      self->watched = g_steal_pointer (&reading->watched);
+      for (guint i = 0; i < self->monitors->len; i++)
+        g_signal_connect_swapped (self->monitors->pdata[i], "changed", G_CALLBACK (file_changed), self);
       /* It may have changed before anybody listened. */
       self->again = TRUE;
     }
-  text = g_bytes_new_take (g_steal_pointer (&reading->text), reading->length);
-  if (self->text == NULL || !g_bytes_equal (text, self->text))
+  if (self->text == NULL || !g_bytes_equal (reading->text, self->text))
     {
       g_clear_pointer (&self->text, g_bytes_unref);
-      self->text = g_steal_pointer (&text);
+      self->text = g_steal_pointer (&reading->text);
       g_ptr_array_unref (self->list);
       self->list = banyan_bookmarks_parse (g_bytes_get_data (self->text, NULL), g_bytes_get_size (self->text));
       g_signal_emit (self, signals[CHANGED], 0);
@@ -227,23 +292,48 @@ reading_done (GObject *source, GAsyncResult *result, gpointer data)
     banyan_bookmarks_refresh (self);
 }
 
+/* Another program writes the file a link leads to, not the link: each on the WAY there is watched. */
+static void
+watch_way (Reading *reading, GPtrArray *way)
+{
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
+  g_auto (GStrv) names = NULL;
+
+  for (guint i = 0; i < way->len; i++)
+    {
+      g_autofree char *dir = g_path_get_dirname (way->pdata[i]);
+
+      /* GLib would look every few seconds whether a folder that is not there has come. */
+      if (g_file_test (dir, G_FILE_TEST_IS_DIR))
+        g_strv_builder_add (builder, way->pdata[i]);
+    }
+  names = g_strv_builder_end (builder);
+  if (g_strv_equal ((const char *const *) names, (const char *const *) reading->watched))
+    return;
+  g_strfreev (reading->watched);
+  reading->watched = g_steal_pointer (&names);
+  reading->monitors = g_ptr_array_new_with_free_func (g_object_unref);
+  for (char **name = reading->watched; *name != NULL; name++)
+    {
+      g_autoptr (GFile) file = g_file_new_for_path (*name);
+      GFileMonitor *monitor = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
+
+      if (monitor != NULL)
+        g_ptr_array_add (reading->monitors, monitor);
+    }
+}
+
 static void
 reading_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
 {
   Reading *reading = data;
-  const char *path = g_object_get_data (G_OBJECT (task), "path");
-  g_autofree char *dir = g_path_get_dirname (path);
+  g_autoptr (GPtrArray) way = follow_links (g_object_get_data (G_OBJECT (task), "path"));
 
-  /* GLib would look every few seconds whether a folder that is not there has come. */
-  if (g_object_get_data (G_OBJECT (task), "watch") != NULL && g_file_test (dir, G_FILE_TEST_IS_DIR))
-    {
-      g_autoptr (GFile) file = g_file_new_for_path (path);
-
-      reading->monitor = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
-    }
+  watch_way (reading, way);
   /* One that cannot be read is no bookmarks at all. */
-  if (!g_file_get_contents (path, &reading->text, &reading->length, NULL))
-    reading->text = g_strdup ("");
+  reading->text = read_file (way->pdata[way->len - 1], NULL);
+  if (reading->text == NULL)
+    reading->text = g_bytes_new (NULL, 0);
   g_task_return_boolean (task, TRUE);
 }
 
@@ -252,6 +342,7 @@ void
 banyan_bookmarks_refresh (BanyanBookmarks *self)
 {
   g_autoptr (GTask) task = NULL;
+  Reading *reading;
 
   g_return_if_fail (BANYAN_IS_BOOKMARKS (self));
 
@@ -261,10 +352,10 @@ banyan_bookmarks_refresh (BanyanBookmarks *self)
     return;
   self->reading = TRUE;
   task = g_task_new (self, NULL, reading_done, NULL);
-  g_task_set_task_data (task, g_new0 (Reading, 1), reading_free);
+  reading = g_new0 (Reading, 1);
+  reading->watched = self->watched != NULL ? g_strdupv (self->watched) : g_new0 (char *, 1);
+  g_task_set_task_data (task, reading, reading_free);
   g_object_set_data_full (G_OBJECT (task), "path", g_strdup (self->path), g_free);
-  if (self->monitor == NULL)
-    g_object_set_data (G_OBJECT (task), "watch", self);
   g_task_run_in_thread (task, reading_thread);
 }
 
@@ -279,111 +370,141 @@ edit_free (gpointer data)
   g_free (edit);
 }
 
-/* The file a link at PATH leads to, by way of others too, whether that is there or not: the link stays. */
-static char *
-behind_links (const char *path)
-{
-  char *at = g_strdup (path);
-
-  for (int i = 0; i < 40; i++)
-    {
-      g_autofree char *target = g_file_read_link (at, NULL);
-      g_autofree char *dir = NULL;
-      char *next;
-
-      if (target == NULL)
-        break;
-      dir = g_path_get_dirname (at);
-      next = g_path_is_absolute (target) ? g_steal_pointer (&target) : g_build_filename (dir, target, NULL);
-      g_free (at);
-      at = next;
-    }
-  return at;
-}
-
-/* Puts TEXT in place of what FILE holds, or refuses when that is not what ETAG stands for any more
- * (G_IO_ERROR_WRONG_ETAG); ETAG NULL: there is no such file, or it is G_IO_ERROR_EXISTS.
- *
- * Not by g_file_replace_contents(): when the disk is full that closes what it has written so far, and closing
- * is what puts it in the place of the old file. A stream that is closed cancelled leaves that alone. */
+/* Why the last call failed, and that it did. */
 static gboolean
-write_file (GFile *file, GBytes *text, const char *etag, GError **error)
+failed_with (GError **error, int number)
 {
-  g_autoptr (GFileOutputStream) stream = NULL;
-  g_autoptr (GCancellable) cancelled = g_cancellable_new ();
-  gsize size;
-  const char *data = g_bytes_get_data (text, &size);
-
-  if (etag != NULL)
-    stream = g_file_replace (file, etag, FALSE, G_FILE_CREATE_NONE, NULL, error);
-  else
-    stream = g_file_create (file, G_FILE_CREATE_NONE, NULL, error);
-  if (stream == NULL)
-    return FALSE;
-  if (g_output_stream_write_all (G_OUTPUT_STREAM (stream), data, size, NULL, NULL, error))
-    {
-      if (g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error))
-        return TRUE;
-    }
-  else
-    {
-      g_cancellable_cancel (cancelled);
-      g_output_stream_close (G_OUTPUT_STREAM (stream), cancelled, NULL);
-    }
-  /* A new file has no old one to go back to, and half a list would pass for the whole. */
-  if (etag == NULL)
-    g_file_delete (file, NULL, NULL);
+  g_set_error_literal (error, G_IO_ERROR, g_io_error_from_errno (number), g_strerror (number));
   return FALSE;
 }
 
-/* TRUE: done, or nothing to do. */
+/* The file may be replaced: it holds OLD (NULL: there is none) and has no second name, which would go on with
+ * what it held. Of another program that has written meanwhile it says G_IO_ERROR_WRONG_ETAG. */
 static gboolean
-edit_once (const Edit *edit, GFile *file, GError **error)
+is_still (const char *path, GBytes *old, GError **error)
 {
-  g_autofree char *text = NULL;
-  g_autofree char *etag = NULL;
-  g_autoptr (GBytes) result = NULL;
   g_autoptr (GError) failure = NULL;
-  gsize length = 0;
-  gboolean there = g_file_load_contents (file, NULL, &text, &length, &etag, &failure);
+  g_autoptr (GBytes) now = read_file (path, &failure);
+  GStatBuf info;
 
-  /* One that is there and cannot be read must not be taken for an empty one. */
-  if (!there && !g_error_matches (failure, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+  if (failure != NULL)
     {
       g_propagate_error (error, g_steal_pointer (&failure));
       return FALSE;
     }
-  result = banyan_bookmarks_edit (there ? text : "", length, edit->how, edit->file, edit->before);
-  if (result == NULL)
-    return TRUE;
-  return write_file (file, result, there ? etag : NULL, error);
+  if ((now == NULL) != (old == NULL) || (now != NULL && !g_bytes_equal (now, old)))
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG, "another program is writing them");
+      return FALSE;
+    }
+  if (now != NULL && g_lstat (path, &info) == 0 && info.st_nlink > 1)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "the file has a second name (a hard link)");
+      return FALSE;
+    }
+  return TRUE;
+}
+
+static gboolean
+write_all (int fd, GBytes *text)
+{
+  gsize left;
+  const char *at = g_bytes_get_data (text, &left);
+
+  while (left > 0)
+    {
+      ssize_t n = write (fd, at, left);
+
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0)
+        return FALSE;
+      at += n;
+      left -= (gsize) n;
+    }
+  return TRUE;
+}
+
+/* Puts TEXT in the place of the file, which holds OLD (NULL: there is none). It is written beside it and is
+ * whole on the disk before it takes its place, for the same owner and with the same permissions.
+ *
+ * Not by g_file_replace(): that writes over the file when it has a second name or its folder is closed, and
+ * looks whether another program has written it long before it takes its place. Here that is looked at last;
+ * without a lock that all programs know, what is written in the very moment between the two is still lost. */
+static gboolean
+replace_file (const char *path, GBytes *old, GBytes *text, GError **error)
+{
+  g_autofree char *dir = g_path_get_dirname (path);
+  g_autofree char *beside = g_build_filename (dir, ".bookmarks.XXXXXX", NULL);
+  GStatBuf info = { 0 };
+  gboolean done;
+  int fd;
+
+  /* One the user has closed stays as it is, though its folder would let it be replaced. */
+  if (old != NULL && (g_access (path, W_OK) != 0 || g_stat (path, &info) != 0))
+    return failed_with (error, errno);
+  fd = g_mkstemp_full (beside, O_WRONLY | O_CLOEXEC, old != NULL ? 0600 : 0666);
+  if (fd < 0)
+    return failed_with (error, errno);
+  done = (old == NULL || (fchown (fd, info.st_uid, info.st_gid) == 0 && fchmod (fd, info.st_mode & 07777) == 0))
+         && write_all (fd, text) && fsync (fd) == 0;
+  if (!done)
+    failed_with (error, errno);
+  if (close (fd) != 0 && done)
+    done = failed_with (error, errno);
+  done = done && is_still (path, old, error);
+  if (done && rename (beside, path) != 0)
+    done = failed_with (error, errno);
+  if (!done)
+    unlink (beside);
+  return done;
+}
+
+/* TRUE: done, or nothing to do. */
+static gboolean
+edit_once (const Edit *edit, const char *path, GError **error)
+{
+  g_autoptr (GError) failure = NULL;
+  g_autoptr (GBytes) old = read_file (path, &failure);
+  g_autoptr (GBytes) result = NULL;
+  gsize length = 0;
+  const char *text = old != NULL ? g_bytes_get_data (old, &length) : NULL;
+
+  /* One that is there and cannot be read must not be taken for an empty one. */
+  if (failure != NULL)
+    {
+      g_propagate_error (error, g_steal_pointer (&failure));
+      return FALSE;
+    }
+  result = banyan_bookmarks_edit (text != NULL ? text : "", length, edit->how, edit->file, edit->before);
+  return result == NULL || replace_file (path, old, result, error);
 }
 
 static void
 edit_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
 {
   const Edit *edit = data;
-  g_autofree char *path = behind_links (edit->path);
+  /* What a link leads to is replaced: the link stays. */
+  g_autoptr (GPtrArray) way = follow_links (edit->path);
+  const char *path = way->pdata[way->len - 1];
   g_autofree char *dir = g_path_get_dirname (path);
-  g_autoptr (GFile) file = g_file_new_for_path (path);
   g_autoptr (GError) error = NULL;
 
   if (edit->how != BANYAN_BOOKMARK_REMOVE && g_mkdir_with_parents (dir, 0700) != 0)
     {
-      int number = errno;
-
-      g_task_return_new_error (task, G_IO_ERROR, g_io_error_from_errno (number), "%s", g_strerror (number));
+      failed_with (&error, errno);
+      g_task_return_error (task, g_steal_pointer (&error));
       return;
     }
   for (int i = 0; i < TRIES; i++)
     {
       g_clear_error (&error);
-      if (edit_once (edit, file, &error))
+      if (edit_once (edit, path, &error))
         {
           g_task_return_boolean (task, TRUE);
           return;
         }
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG) && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS))
+      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG))
         break;
     }
   g_task_return_error (task, g_steal_pointer (&error));
@@ -498,12 +619,7 @@ banyan_bookmarks_dispose (GObject *object)
 {
   BanyanBookmarks *self = BANYAN_BOOKMARKS (object);
 
-  if (self->monitor != NULL)
-    {
-      g_signal_handlers_disconnect_by_data (self->monitor, self);
-      g_file_monitor_cancel (self->monitor);
-    }
-  g_clear_object (&self->monitor);
+  stop_watching (self);
   G_OBJECT_CLASS (banyan_bookmarks_parent_class)->dispose (object);
 }
 

@@ -231,7 +231,9 @@ trash** and **rename**. A file the trash cannot take is not deleted: the move is
 Of the user's settings outside its own it writes one file, the GTK bookmarks, when a favorite is added, moved or
 removed, and never by itself. Only the line of that folder changes, in the file as it is at that moment: what
 another program has written meanwhile stays, and so do lines Banyan does not understand. The file is replaced as a
-whole or not at all, a link to it stays a link, and when it cannot be written the window says so.
+whole or not at all, with the same owner and permissions, and a link to it stays a link. When it cannot be replaced
+(its folder or the file itself is closed to the user, the disk is full, or the file has a second name, a hard
+link, which would go on with the old list) it stays as it is and the window says why.
 
 ## What the first step does not do
 
