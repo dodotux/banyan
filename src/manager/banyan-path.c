@@ -114,7 +114,8 @@ more_popup (GtkMenuButton *button, gpointer data)
   BanyanPath *self = data;
   GtkWidget *popover = gtk_popover_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 
-  for (int i = self->n_behind - 1; i >= 0; i--)
+  /* The path may be shorter than when it was last laid out. */
+  for (int i = MIN (self->n_behind, (int) self->crumbs->len) - 1; i >= 0; i--)
     {
       GtkWidget *crumb = crumb_new (self, crumb_file (self->crumbs->pdata[i]));
 
@@ -207,8 +208,12 @@ static void
 entry_changed (BanyanPath *self)
 {
   path_forget (self);
+  if (!gtk_widget_has_css_class (self->entry, "error"))
+    return;
   gtk_widget_remove_css_class (self->entry, "error");
   gtk_widget_set_tooltip_text (self->entry, NULL);
+  gtk_accessible_reset_state (GTK_ACCESSIBLE (self->entry), GTK_ACCESSIBLE_STATE_INVALID);
+  g_debug ("path no longer refused");
 }
 
 static void
@@ -233,16 +238,18 @@ typed_known (GObject *source, GAsyncResult *result, gpointer data)
   g_signal_emit (self, signals[GO], 0, file);
 }
 
-/* What TEXT names: "~", a full path, an address, or else something in the open folder. */
+/* What TEXT names: "~", a full path, an address, or else something in the open folder; before there is one,
+ * in the home folder. */
 static GFile *
 file_of_text (BanyanPath *self, const char *text)
 {
+  g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
   g_autofree char *name = NULL;
 
   if (text[0] == '/' || text[0] == '~' || strstr (text, "://") != NULL)
     return g_file_parse_name (text);
   name = g_filename_from_utf8 (text, -1, NULL, NULL, NULL);
-  return g_file_resolve_relative_path (self->dir, name != NULL ? name : text);
+  return g_file_resolve_relative_path (self->dir != NULL ? self->dir : home, name != NULL ? name : text);
 }
 
 /* The disk is asked in its own time: it may be one that does not answer. */
@@ -252,9 +259,11 @@ entry_activated (BanyanPath *self)
   g_autofree char *text = g_strdup (gtk_editable_get_text (GTK_EDITABLE (self->entry)));
   g_autoptr (GFile) file = NULL;
 
-  /* What was copied from a terminal comes with the end of its line. */
-  g_strdelimit (text, "\r\n", ' ');
-  g_strstrip (text);
+  /* What was copied from a terminal comes with the end of its line and with spaces before it. A space at the
+   * end may belong to the name. */
+  g_strchug (text);
+  while (text[0] != '\0' && strchr ("\r\n", text[strlen (text) - 1]) != NULL)
+    text[strlen (text) - 1] = '\0';
   if (text[0] == '\0')
     {
       path_give_up (self);
@@ -345,12 +354,12 @@ banyan_path_edit (BanyanPath *self)
 
   g_return_if_fail (BANYAN_IS_PATH (self));
 
-  if (self->dir == NULL || gtk_widget_get_root (GTK_WIDGET (self)) == NULL)
+  if (gtk_widget_get_root (GTK_WIDGET (self)) == NULL)
     return;
   g_clear_handle_id (&self->alone_id, g_source_remove);
   if (self->entry == NULL)
     path_make_entry (self);
-  text = g_file_get_parse_name (self->dir);
+  text = self->dir != NULL ? g_file_get_parse_name (self->dir) : g_strdup ("");
   gtk_editable_set_text (GTK_EDITABLE (self->entry), text);
   entry_changed (self);
   gtk_widget_set_visible (self->entry, TRUE);

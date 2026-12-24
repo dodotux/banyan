@@ -107,6 +107,16 @@ expect "a deleted folder closes" "/Home/t/z'" "active 'z'"
 finish_window() { sleep 0.2; wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null; }
 finish_window
 
+mkdir -p "$w/home/t/z/b/c/d"
+start "$w/plain-user" "$w/home/t/z/b/c/d"
+expect "a deep folder" "folder 'd' ready"
+super 1; sleep 0.5; key Left Left Left Left; sleep 0.3; key Right Right Right Right; sleep 0.5
+from_here; : >"$w/home/t/new"; chmod 000 "$w/home/t"
+expect "a folder on the way that may not be read any more: those after it close, and it is brought in sight" \
+	"folder 't' failed" "active 't'" "row to "
+chmod 755 "$w/home/t"
+finish_window
+
 start "$bin" "$w/home/gone"
 expect "a folder that is not there says so" "folder 'gone' failed" "says 'This folder is no longer here'"
 finish_window

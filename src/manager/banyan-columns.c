@@ -49,7 +49,8 @@ struct _BanyanColumns
   int rest_at;
   gboolean by_key;
   gint64 selected_time;
-  gboolean by_disk; /* what is being done now follows from the disk */
+  gboolean by_disk;  /* what is being done now follows from the disk */
+  gboolean arriving; /* or from a folder that is read at last */
 
   GString *typed; /* the beginning of a name */
   gint64 typed_time;
@@ -103,7 +104,11 @@ index_of (BanyanColumns *self, BanyanColumn *column)
 static BanyanChange
 columns_how (BanyanColumns *self)
 {
-  return self->by_disk ? BANYAN_CHANGE_DISK : self->by_key ? BANYAN_CHANGE_WALK : BANYAN_CHANGE_GO;
+  if (self->by_disk)
+    return BANYAN_CHANGE_DISK;
+  if (self->arriving)
+    return BANYAN_CHANGE_ARRIVED;
+  return self->by_key ? BANYAN_CHANGE_WALK : BANYAN_CHANGE_GO;
 }
 
 static void
@@ -209,6 +214,7 @@ columns_reveal (BanyanColumns *self)
     }
   /* The row may have grown since the last layout. */
   gtk_adjustment_set_upper (self->position, MAX (columns_width (self, room, widths), room));
+  g_debug ("row to %d", to);
   self->slide_from = now;
   self->slide_to = to;
   self->slide_start = gdk_frame_clock_get_frame_time (gtk_widget_get_frame_clock (widget));
@@ -573,7 +579,9 @@ column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
 
       /* A name on the way to an open folder was found at last: what is not as it was then, the disk did. */
       self->by_disk = by_disk || (!by_user && link_at (self, i + 1) != NULL);
+      self->arriving = !by_user;
       columns_go (self, i);
+      self->arriving = FALSE;
       self->by_disk = by_disk;
       return;
     }
@@ -717,6 +725,9 @@ columns_follow (BanyanColumns *self, int i)
       columns_reveal (self);
       return TRUE;
     }
+  /* The wait is over, and what was selected meanwhile has not been told yet. */
+  if (rested >= 0)
+    banyan_view_changed (BANYAN_VIEW (self), BANYAN_CHANGE_WALK);
   return FALSE;
 }
 
@@ -796,12 +807,12 @@ columns_type (BanyanColumns *self, guint keyval)
   self->typed_time = now;
   for (const char *p = self->typed->str; *p != '\0'; p = g_utf8_next_char (p))
     same = same && g_unichar_tolower (g_utf8_get_char (p)) == g_unichar_tolower (letter);
-  if (!banyan_column_select_prefix (column, self->typed->str, g_utf8_strlen (self->typed->str, -1) == 1) && same)
+  if (!banyan_column_select_prefix (column, self->typed->str) && same)
     {
       char one[7] = "";
 
       g_unichar_to_utf8 (letter, one);
-      banyan_column_select_prefix (column, one, TRUE);
+      banyan_column_select_prefix (column, one);
     }
   return TRUE;
 }

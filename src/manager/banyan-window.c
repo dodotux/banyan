@@ -28,6 +28,20 @@ struct _BanyanWindow
 G_DEFINE_FINAL_TYPE (BanyanWindow, banyan_window, GTK_TYPE_APPLICATION_WINDOW)
 
 static void
+window_update_steps (BanyanWindow *self)
+{
+  gboolean back = banyan_pane_can_step (BANYAN_PANE (self->pane), -1);
+  gboolean forward = banyan_pane_can_step (BANYAN_PANE (self->pane), 1);
+
+  if (back == g_action_get_enabled (G_ACTION (self->back)) && forward == g_action_get_enabled (G_ACTION (self->forward)))
+    return;
+  g_simple_action_set_enabled (self->back, back);
+  g_simple_action_set_enabled (self->forward, forward);
+  g_debug ("steps: %s, %s", g_action_get_enabled (G_ACTION (self->back)) ? "back" : "no back",
+           g_action_get_enabled (G_ACTION (self->forward)) ? "forward" : "no forward");
+}
+
+static void
 window_pane_changed (BanyanWindow *self)
 {
   GFile *dir;
@@ -39,8 +53,7 @@ window_pane_changed (BanyanWindow *self)
   title = banyan_dir_title (dir);
   /* For the list of windows: the window itself shows the path. */
   gtk_window_set_title (GTK_WINDOW (self), title);
-  g_simple_action_set_enabled (self->back, banyan_pane_can_step (BANYAN_PANE (self->pane), -1));
-  g_simple_action_set_enabled (self->forward, banyan_pane_can_step (BANYAN_PANE (self->pane), 1));
+  window_update_steps (self);
   banyan_path_set (BANYAN_PATH (self->path), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
   banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
 }
@@ -214,6 +227,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
   self->pane = banyan_pane_new (settings);
   self->status = banyan_status_new ();
   self->path = banyan_path_new ();
+  window_update_steps (self);
   g_signal_connect_object (self->path, "go", G_CALLBACK (window_go), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->path, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);

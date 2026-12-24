@@ -37,6 +37,8 @@ G_DEFINE_FINAL_TYPE (BanyanPane, banyan_pane, GTK_TYPE_WIDGET)
 static void
 pane_say (BanyanPane *self, const char *text)
 {
+  if (text == NULL && gtk_widget_get_visible (self->message))
+    g_debug ("message gone");
   g_clear_object (&self->hidden);
   gtk_label_set_label (GTK_LABEL (self->message_text), text != NULL ? text : "");
   gtk_widget_set_visible (self->message_button, FALSE);
@@ -167,8 +169,15 @@ pane_leaving (BanyanPane *self)
 {
   g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
 
-  if (place != NULL)
-    banyan_history_remember (self->history, place);
+  double far = 0;
+
+  if (place == NULL)
+    return;
+  banyan_history_remember (self->history, place);
+  for (guint i = 0; i < place->n_offsets; i++)
+    far = MAX (far, place->offsets[i]);
+  /* Tests read this line (G_MESSAGES_DEBUG=banyan); it is no interface. */
+  g_debug ("left, scrolled to %d", (int) far);
 }
 
 static void
@@ -210,7 +219,7 @@ pane_changed (BanyanPane *self, int how)
 
   banyan_history_visit (self->history, place, (BanyanChange) how);
   /* The user went on: what was still being looked at is not wanted any more, nor what was said. */
-  if (how != BANYAN_CHANGE_DISK)
+  if (how == BANYAN_CHANGE_GO || how == BANYAN_CHANGE_WALK)
     {
       pane_forget_location (self);
       pane_say (self, NULL);
@@ -240,8 +249,9 @@ pane_activate (BanyanPane *self, GFile *file)
   g_autoptr (GtkFileLauncher) launcher = gtk_file_launcher_new (file);
 
   pane_say (self, NULL);
-  gtk_file_launcher_launch (launcher, GTK_WINDOW (gtk_widget_get_root (GTK_WIDGET (self))), NULL, file_launched,
-                            g_object_ref (self));
+  /* Without the window as its parent: GTK asks the compositor for a handle of that, and crashes when the
+   * window is closed before the answer. */
+  gtk_file_launcher_launch (launcher, NULL, NULL, file_launched, g_object_ref (self));
 }
 
 static gboolean
@@ -312,6 +322,8 @@ banyan_pane_new (GSettings *settings)
   gtk_widget_add_css_class (self->message, "message");
   self->message_text = gtk_label_new (NULL);
   gtk_label_set_wrap (GTK_LABEL (self->message_text), TRUE);
+  /* A name may be one long word. */
+  gtk_label_set_wrap_mode (GTK_LABEL (self->message_text), PANGO_WRAP_WORD_CHAR);
   gtk_label_set_xalign (GTK_LABEL (self->message_text), 0);
   gtk_widget_set_hexpand (self->message_text, TRUE);
   self->message_button = gtk_button_new_with_label ("Show Hidden Files");

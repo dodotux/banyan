@@ -30,6 +30,10 @@ foreach name : ['window', 'browse', 'columns', 'follow', 'bar', 'history', 'tool
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 endforeach
 
+test('slow', sh, args: [files('slow.sh'), banyan, shared_module('slow-disk', 'slow-disk.c', override_options: ['b_sanitize=none'])],
+  timeout: 180, env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
+    'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
 test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style.c', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
 test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame.c', '../src/manager/banyan-frame.c',

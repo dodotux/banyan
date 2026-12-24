@@ -84,7 +84,9 @@ join (BanyanHistory *self)
 void
 banyan_history_visit (BanyanHistory *self, const BanyanPlace *place, BanyanChange how)
 {
-  g_autoptr (GFile) active = how == BANYAN_CHANGE_WALK ? banyan_place_dup_active (place) : NULL;
+  /* The first file of a folder that was entered is selected when the folder is read: part of that walk. */
+  gboolean walk = how == BANYAN_CHANGE_WALK || how == BANYAN_CHANGE_ARRIVED;
+  g_autoptr (GFile) active = walk ? banyan_place_dup_active (place) : NULL;
   gboolean same_walk = active != NULL && self->walked != NULL && g_file_equal (active, self->walked);
 
   if (how == BANYAN_CHANGE_DISK && self->at >= 0)
@@ -115,7 +117,7 @@ banyan_history_visit (BanyanHistory *self, const BanyanPlace *place, BanyanChang
   g_ptr_array_set_size (self->steps, self->at + 1);
   g_ptr_array_add (self->steps, banyan_place_copy (place));
   self->at++;
-  self->walk_step = how == BANYAN_CHANGE_WALK;
+  self->walk_step = walk;
   if (self->steps->len > STEPS_MAX)
     {
       g_ptr_array_remove_index (self->steps, 0);

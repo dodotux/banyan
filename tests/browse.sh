@@ -123,6 +123,11 @@ expect "a space belongs to a name that was begun" "selected 'mint 2'"
 sleep 1.1
 from_here; type m; sleep 0.2; type m; sleep 0.2; type m
 expect "the same letter goes from name to name and round" "selected 'Mango'" "selected 'mint'" "selected 'mint 2'"
+sleep 1.1
+from_here; type min; sleep 0.3
+last=$(tail -n "+$((mark + 1))" "$w/out" | sed -n "s/.*selected '\(.*\)'$/\1/p" | tail -n 1)
+if [ "$last" = mint ]; then echo "PASS a name that is typed leads to the first one, wherever the user was" >>"$w/results"
+else fail "a name that is typed leads to the first one, wherever the user was: $last"; fi
 from_here; type a
 refuse "letters that begin no name lead nowhere" "selected 'apple'"
 from_here; key Up; type a

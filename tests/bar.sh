@@ -35,6 +35,8 @@ mkdir -p "$home/a/b/c" "$home/a/long name" "$home/.config/labwc"
 : >"$home/.rc"
 : >"$home/a/b/file"
 : >"$home/z"
+mkdir "$home/a/end "
+ln -s nowhere "$home/lost"
 # Super+1: the window in the corner of the screen, where the pointer finds its parts. Super+2: a small one.
 cat >"$home/.config/labwc/rc.xml" <<'XML'
 <labwc_config>
@@ -68,6 +70,10 @@ expect "Escape gives it up, and the keys go to the files" "path as crumbs" "sele
 from_here; ctrl l; type "$h/a/none"; key Return
 expect "a path that is not there is refused" "path refused: "
 refuse "and stays to be put right" "path as crumbs"
+from_here; type x
+expect "until it is changed" "path no longer refused"
+from_here; type y; sleep 0.2
+refuse "once is enough" "path no longer refused"
 from_here; ctrl a; type "~/a/long name"; key Return
 expect "a path from the home folder" "path as crumbs" "path 'Home/a/long name'" "active 'long name'"
 from_here; ctrl l; type "../b/c"; key Return
@@ -92,9 +98,29 @@ from_here; key Tab Return
 expect "the button beside it does the same" "selected '.rc'"
 expect_file "in the settings too" "$h/.config/glib-2.0/settings/keyfile" "show-hidden=true"
 
-from_here; ctrl l; type "~/a/b/c"; key Return
-expect "back in the depth" "path 'Home/a/b/c'"
-from_here; point 25 17; click
+from_here; ctrl l; type "~/lost"; key Return
+expect "a link whose target is missing is there" "selected 'lost'"
+from_here; ctrl l; type "~/a/end "; key Return
+expect "a name that ends with a space" "path 'Home/a/end '"
+from_here; ctrl l; sleep 0.2; key Return; sleep 0.3
+expect "is found again by the path it is given" "path as crumbs"
+refuse "and not refused" "path refused"
+long=$(printf '%0200d' 0); : >"$h/.$long"
+gsettings set org.dodotux.banyan show-hidden false; sleep 0.3
+from_here; ctrl l; type "~/.$long"; key Return
+expect "one long word for a name" "message '“.0000"
+sleep 0.4
+refuse "does not make the window wider" "room 1"
+from_here; key Down
+expect "the message goes when the user goes on" "message gone"
+finish_window() { sleep 0.2; wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null; }
+finish_window
+
+start "$bin" "$h/a/b/c"
+expect "another window" "path 'Home/a/b/c'" "folder 'c' ready"
+super 1; sleep 0.3
+# The first folder of the path, right of the two buttons.
+from_here; point 88 17; click
 expect "a click on a folder of the path goes there" "path 'Home'" "active 'Home'"
 from_here; point 600 17; click
 expect "a click on its empty part turns it into text" "path as text '$h'"

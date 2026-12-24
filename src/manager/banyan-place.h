@@ -22,9 +22,10 @@ typedef struct
 /* What made a view show something else. */
 typedef enum
 {
-  BANYAN_CHANGE_GO,   /* the user went there */
-  BANYAN_CHANGE_WALK, /* the user went through the files of a folder with the keys */
-  BANYAN_CHANGE_DISK, /* the disk */
+  BANYAN_CHANGE_GO,      /* the user went there */
+  BANYAN_CHANGE_WALK,    /* the user went through the files of a folder with the keys */
+  BANYAN_CHANGE_ARRIVED, /* what the user went to before is read by now: a file waited for is selected */
+  BANYAN_CHANGE_DISK,    /* the disk */
 } BanyanChange;
 
 BanyanPlace *banyan_place_new (GFile *root, GFile *dir, const char *selected);
