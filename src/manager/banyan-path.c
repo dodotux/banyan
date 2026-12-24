@@ -6,7 +6,7 @@
  * a line of text to copy or to type another path into.
  *
  * Signals: "go", with a folder that was clicked or a file whose path was typed, which is there; "closed",
- * when the text was given up and the keys have to go somewhere.
+ * when the text or that list was given up and the keys have to go somewhere. Property: "edited", there is text.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
@@ -49,6 +49,14 @@ enum
 };
 
 static guint signals[N_SIGNALS];
+
+enum
+{
+  PROP_EDITED = 1,
+  N_PROPS
+};
+
+static GParamSpec *props[N_PROPS];
 
 G_DEFINE_FINAL_TYPE (BanyanPath, banyan_path, GTK_TYPE_WIDGET)
 
@@ -93,6 +101,12 @@ crumb_new (BanyanPath *self, GFile *file)
   return crumb;
 }
 
+static void
+more_closed (BanyanPath *self)
+{
+  g_signal_emit (self, signals[CLOSED], 0);
+}
+
 /* The folders behind "…", the nearest first. */
 static void
 more_popup (GtkMenuButton *button, gpointer data)
@@ -109,6 +123,7 @@ more_popup (GtkMenuButton *button, gpointer data)
       gtk_box_append (GTK_BOX (box), crumb);
     }
   gtk_popover_set_child (GTK_POPOVER (popover), box);
+  g_signal_connect_object (popover, "closed", G_CALLBACK (more_closed), self, G_CONNECT_SWAPPED);
   gtk_menu_button_set_popover (button, popover);
 }
 
@@ -176,6 +191,7 @@ path_close (BanyanPath *self)
   gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (self->beside), GTK_PHASE_NONE);
   gtk_widget_set_visible (self->entry, FALSE);
   g_debug ("path as crumbs");
+  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_EDITED]);
   gtk_widget_queue_resize (GTK_WIDGET (self));
 }
 
@@ -329,7 +345,7 @@ banyan_path_edit (BanyanPath *self)
 
   g_return_if_fail (BANYAN_IS_PATH (self));
 
-  if (self->dir == NULL)
+  if (self->dir == NULL || gtk_widget_get_root (GTK_WIDGET (self)) == NULL)
     return;
   g_clear_handle_id (&self->alone_id, g_source_remove);
   if (self->entry == NULL)
@@ -338,16 +354,19 @@ banyan_path_edit (BanyanPath *self)
   gtk_editable_set_text (GTK_EDITABLE (self->entry), text);
   entry_changed (self);
   gtk_widget_set_visible (self->entry, TRUE);
+  if (!self->edited)
+    {
+      self->edited = TRUE;
+      if (self->beside == NULL)
+        path_listen_beside (self);
+      gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (self->beside), GTK_PHASE_CAPTURE);
+      g_debug ("path as text '%s'", text);
+      gtk_widget_queue_resize (GTK_WIDGET (self));
+      /* A toolbar without the path shows it now, or it could not take the focus. */
+      g_object_notify_by_pspec (G_OBJECT (self), props[PROP_EDITED]);
+    }
   gtk_widget_grab_focus (self->entry);
   gtk_editable_select_region (GTK_EDITABLE (self->entry), 0, -1);
-  if (self->edited)
-    return;
-  self->edited = TRUE;
-  if (self->beside == NULL)
-    path_listen_beside (self);
-  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (self->beside), GTK_PHASE_CAPTURE);
-  g_debug ("path as text '%s'", text);
-  gtk_widget_queue_resize (GTK_WIDGET (self));
 }
 
 gboolean
@@ -503,6 +522,15 @@ banyan_path_unroot (GtkWidget *widget)
 }
 
 static void
+banyan_path_get_property (GObject *object, guint prop_id, GValue *value, GParamSpec *pspec)
+{
+  if (prop_id == PROP_EDITED)
+    g_value_set_boolean (value, BANYAN_PATH (object)->edited);
+  else
+    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+}
+
+static void
 banyan_path_dispose (GObject *object)
 {
   BanyanPath *self = BANYAN_PATH (object);
@@ -531,11 +559,15 @@ banyan_path_class_init (BanyanPathClass *klass)
 
   G_OBJECT_CLASS (klass)->dispose = banyan_path_dispose;
   G_OBJECT_CLASS (klass)->finalize = banyan_path_finalize;
+  G_OBJECT_CLASS (klass)->get_property = banyan_path_get_property;
   widget_class->measure = banyan_path_measure;
   widget_class->size_allocate = banyan_path_size_allocate;
   widget_class->snapshot = banyan_path_snapshot;
   widget_class->unroot = banyan_path_unroot;
   gtk_widget_class_set_css_name (widget_class, "path");
+
+  props[PROP_EDITED] = g_param_spec_boolean ("edited", NULL, NULL, FALSE, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+  g_object_class_install_properties (G_OBJECT_CLASS (klass), N_PROPS, props);
 
   signals[GO] = g_signal_new ("go", BANYAN_TYPE_PATH, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                               G_TYPE_NONE, 1, G_TYPE_FILE);

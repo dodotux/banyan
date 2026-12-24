@@ -6,6 +6,7 @@
  * once its last window is closed.
  */
 #include "banyan-application.h"
+#include "banyan-items.h"
 #include "banyan-style.h"
 #include "banyan-window.h"
 
@@ -46,19 +47,12 @@ banyan_application_open (GApplication *application, GFile **files, int n_files, 
 static void
 banyan_application_startup (GApplication *application)
 {
-  static const char *const show_hidden[] = { "<Control>h", NULL };
-  static const char *const location[] = { "<Control>l", NULL };
-  static const char *const back[] = { "<Alt>Left", NULL };
-  static const char *const forward[] = { "<Alt>Right", NULL };
   BanyanApplication *self = BANYAN_APPLICATION (application);
 
   G_APPLICATION_CLASS (banyan_application_parent_class)->startup (application);
   banyan_style_add (gdk_display_get_default ());
   self->settings = g_settings_new ("org.dodotux.banyan");
-  gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.show-hidden", show_hidden);
-  gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.location", location);
-  gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.back", back);
-  gtk_application_set_accels_for_action (GTK_APPLICATION (self), "win.forward", forward);
+  banyan_items_add_accels (GTK_APPLICATION (self));
 }
 
 static void

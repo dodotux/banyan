@@ -16,3 +16,4 @@ Banyan 0.1.0 (not released)
   button that shows it.
 - Back and forward, with Alt+Left, Alt+Right and the side buttons of a mouse: a folder is found as it was
   left.
+- The toolbar is built from the settings, toolbar-items and toolbar-style; the view options in it.

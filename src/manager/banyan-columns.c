@@ -1102,7 +1102,7 @@ banyan_columns_new (GSettings *settings)
   BanyanColumns *self = g_object_new (BANYAN_TYPE_COLUMNS, NULL);
 
   self->settings = g_object_ref (settings);
-  self->view_settings = g_settings_new_with_path ("org.dodotux.banyan.view", "/org/dodotux/banyan/views/columns/");
+  self->view_settings = banyan_view_settings_new ("columns");
   g_signal_connect_object (self->view_settings, "changed::striped-rows", G_CALLBACK (columns_stripes_changed), self,
                            G_CONNECT_SWAPPED);
   columns_stripes_changed (self);

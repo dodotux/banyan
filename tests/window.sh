@@ -5,7 +5,8 @@
 # The window of Banyan on a real compositor (tests/session.sh).
 # banyan with no argument maps a window within 30 s; Alt+F4 (labwc's own key for Close, typed with wtype)
 # closes it, and the process, which keeps nothing once its last window is gone, exits 0 within 10 s.
-# No GTK or GLib critical is printed on the way, and a build with the sanitizers reports nothing (its
+# All of that with the standard theme of GTK, light and then dark, and no other installed.
+# No GTK or GLib critical or warning is printed on the way, and a build with the sanitizers reports nothing (its
 # options come from meson test). Run by meson test on the build tree and by tools/ci-build.sh on the
 # installed program.
 #
@@ -28,7 +29,16 @@ trap 'exit 130' INT TERM HUP
 # Each outcome is a file in $work, read below once labwc is gone.
 cat >"$work/session.sh" <<'SESSION'
 set -u
-G_MESSAGES_DEBUG=banyan "$bin" >"$w/out" 2>&1 &
+# The light theme first; below the dark one, step by step.
+G_MESSAGES_DEBUG=banyan "$bin" >"$w/light" 2>&1 &
+pid=$!
+n=0
+until grep -q 'window mapped' "$w/light" || [ "$n" -gt 300 ]; do n=$((n + 1)); sleep 0.1; done
+sleep 0.5
+wtype -M alt -k F4 -m alt
+wait "$pid" && lrc=0 || lrc=$?
+echo "$lrc" >"$w/light-rc"
+GTK_THEME=Default:dark G_MESSAGES_DEBUG=banyan "$bin" >"$w/out" 2>&1 &
 pid=$!
 n=0
 until grep -q 'window mapped' "$w/out"; do
@@ -69,6 +79,11 @@ else bad "the window is mapped: no 'window mapped' within 30 s"; show out labwc.
 rc=$(cat "$work/rc" 2>/dev/null || echo none)
 if [ "$rc" = 0 ]; then ok "Alt+F4 closes the window and banyan exits 0"
 else bad "Alt+F4 closes the window and banyan exits 0: $rc"; show wtype out; fi
+if [ "$(cat "$work/light-rc" 2>/dev/null)" = 0 ] && grep -q 'window mapped' "$work/light"; then ok "so it does with the light theme"
+else bad "so it does with the light theme"; show light; fi
+cat "$work/light" >>"$work/out"
+if grep -e '-WARNING' "$work/out" >"$work/warnings"; then bad "no warning, of a colour or an icon that is missing or of anything else"; show warnings
+else ok "no warning, of a colour or an icon that is missing or of anything else"; fi
 report_criticals "$work/out"
 echo "== $failures failed"
 [ "$failures" = 0 ]

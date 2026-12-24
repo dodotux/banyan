@@ -20,6 +20,8 @@ struct _BanyanWindow
   GtkWidget *path;
   GSimpleAction *back;
   GSimpleAction *forward;
+  guint focus_id;
+  gboolean focus_files;
   GtkWidget *status;
 };
 
@@ -52,6 +54,27 @@ banyan_window_show_location (BanyanWindow *self, GFile *location)
   banyan_pane_show_location (BANYAN_PANE (self->pane), location);
 }
 
+static gboolean
+window_focus_pane (gpointer data)
+{
+  BanyanWindow *self = data;
+
+  self->focus_id = 0;
+  if ((self->focus_files && !banyan_path_is_edited (BANYAN_PATH (self->path)))
+      || gtk_window_get_focus (GTK_WINDOW (self)) == NULL)
+    gtk_widget_grab_focus (self->pane);
+  self->focus_files = FALSE;
+  return G_SOURCE_REMOVE;
+}
+
+/* What had the focus is gone, a button of a toolbar that was built anew: the keys go to the files. */
+static void
+window_focus_moved (BanyanWindow *self)
+{
+  if (self->pane != NULL && self->focus_id == 0 && gtk_window_get_focus (GTK_WINDOW (self)) == NULL)
+    self->focus_id = g_idle_add (window_focus_pane, self);
+}
+
 static void
 window_go (BanyanWindow *self, GFile *location)
 {
@@ -59,10 +82,17 @@ window_go (BanyanWindow *self, GFile *location)
   banyan_pane_show_location (BANYAN_PANE (self->pane), location);
 }
 
+/* The text of the path or a list was closed. GTK gives the focus to the button of a list after it has said
+ * so: the files get it a turn later. */
 static void
-window_path_closed (BanyanWindow *self)
+window_focus_files (BanyanWindow *self)
 {
+  if (self->pane == NULL)
+    return;
   gtk_widget_grab_focus (self->pane);
+  self->focus_files = TRUE;
+  if (self->focus_id == 0)
+    self->focus_id = g_idle_add (window_focus_pane, self);
 }
 
 static void
@@ -125,6 +155,7 @@ banyan_window_dispose (GObject *object)
 
   /* They go with the content of the window, and what is said on the way is not for them. */
   self->pane = self->path = self->status = NULL;
+  g_clear_handle_id (&self->focus_id, g_source_remove);
   g_clear_object (&self->back);
   g_clear_object (&self->forward);
   G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
@@ -168,9 +199,10 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
 {
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
+  g_autoptr (GSettings) view_settings = banyan_view_settings_new ("columns");
   g_autoptr (GSimpleAction) location = window_add_action (self, "location", G_CALLBACK (window_edit_path));
   GtkGesture *click = gtk_gesture_click_new ();
-  GtkWidget *frame;
+  GtkWidget *toolbar, *frame;
 
   self->back = window_add_action (self, "back", G_CALLBACK (window_back));
   self->forward = window_add_action (self, "forward", G_CALLBACK (window_forward));
@@ -183,10 +215,13 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
   self->status = banyan_status_new ();
   self->path = banyan_path_new ();
   g_signal_connect_object (self->path, "go", G_CALLBACK (window_go), self, G_CONNECT_SWAPPED);
-  g_signal_connect_object (self->path, "closed", G_CALLBACK (window_path_closed), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->path, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);
   g_signal_connect (self, "notify::is-active", G_CALLBACK (window_is_active), NULL);
-  frame = banyan_frame_new (banyan_toolbar_new (self->path), self->pane, self->status);
+  g_signal_connect (self, "notify::focus-widget", G_CALLBACK (window_focus_moved), NULL);
+  toolbar = banyan_toolbar_new (self->path, settings, view_settings);
+  g_signal_connect_object (toolbar, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
+  frame = banyan_frame_new (toolbar, self->pane, self->status);
   g_signal_connect_object (frame, "slide", G_CALLBACK (banyan_pane_slide), self->pane, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), frame);
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);

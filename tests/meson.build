@@ -4,8 +4,8 @@
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
 # how wide the columns are, room on who gives way in a narrow window, history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
-# wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style, and
-# frame, the parts of the window and the panels on their way.
+# wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
+# items, what can stand in the toolbar, and frame, the parts of the window and the panels on their way.
 test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan-widths.c',
     include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
@@ -24,7 +24,7 @@ sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
 # Leaks of libraries that are not ours (each with its reason in lsan.supp); read only by a build with
 # the sanitizers.
-foreach name : ['window', 'browse', 'columns', 'follow', 'bar', 'history']
+foreach name : ['window', 'browse', 'columns', 'follow', 'bar', 'history', 'toolbar']
   test(name, sh, args: [files(name + '.sh'), banyan], timeout: 180,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])
@@ -35,6 +35,9 @@ test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style
 test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame.c', '../src/manager/banyan-frame.c',
       '../src/manager/banyan-room.c', include_directories: '../src/manager', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
+test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items.c',
+      include_directories: '../src/manager', dependencies: gtk)], timeout: 60,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
 # Memory, idle CPU and the time the window stands still, against the recorded numbers. Run by
 # tools/ci-build.sh on the plain build only, one program at a time: another one beside it, or a

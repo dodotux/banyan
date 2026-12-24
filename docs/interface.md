@@ -106,11 +106,16 @@ line for every key from the first day.
   | `folders-first` | `b`, `true` | folders before files |
   | `preview-pane` | `b` | the preview pane is shown |
   | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
-  | `toolbar-items` | `as` | the toolbar's items, in order |
-  | `toolbar-style` | enum `icons`, `text`, `both` | how a toolbar item is shown |
+  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'view-options']` | the toolbar's items, in order (below) |
+  | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
   | `sidebar-hidden` | `as` | the places hidden from the sidebar |
 
-  The first four are there now, with the defaults given; the others come with their code.
+  Those with a default given are there now; the others come with their code.
+- **The toolbar's items**: `back` and `forward`; `path`; `show-hidden`, a button that stays down while hidden
+  files are shown; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
+  Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons
+  of the window are no items: they are always there. A window that is open follows both keys at once, and
+  without `path` Ctrl+L still brings its text.
 - **The order of a folder.** Names compare as people read them (`file2` before `file10`); sizes go from
   the smallest and times from the oldest; `type` is the MIME type the name suggests, the file is not
   opened for it. Files equal in what they are sorted by go by name, always ascending. A folder has no
@@ -146,6 +151,8 @@ line for every key from the first day.
 - **A hidden file that is asked for**, on the command line or in the path, while hidden files are not shown:
   its folder opens, a line under the columns says that the file is hidden, and a button there shows hidden
   files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
+- **The view options**, a button of the toolbar: what folders are sorted by, the height of a row, stripes,
+  headings, hidden files. They show and write the settings below and nothing else.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
@@ -197,10 +204,9 @@ trash** and **rename**. A file the trash cannot take is not deleted: the move is
 
 ## What the first step does not do
 
-Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash;
-creating folders and files; undo; search; a properties window; renaming many files at once; the list,
-icon and gallery views and the window of view options; the window that arranges the toolbar by drag and
-drop and the preferences window (the toolbar and the sidebar are built from the keys above and change
-through `gsettings`); tabs and two panes; extensions; the desktop; a file chooser portal backend;
-unmounting and ejecting (mounting by a click works); network places beyond what GIO gives, with no
-promise and no tests; editing bookmarks.
+Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash; creating
+folders and files; undo; search; a properties window; renaming many files at once; the list, icon and
+gallery views; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
+and the sidebar are built from the keys above and change through `gsettings`); tabs and two panes;
+extensions; the desktop; a file chooser portal backend; unmounting and ejecting (mounting by a click works);
+network places beyond what GIO gives, with no promise and no tests; editing bookmarks.

@@ -39,6 +39,7 @@ void banyan_view_leaving (BanyanView *self);
 void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
 
+GSettings *banyan_view_settings_new (const char *view);
 char *banyan_dir_title (GFile *dir);
 
 G_END_DECLS

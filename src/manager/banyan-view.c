@@ -120,6 +120,15 @@ banyan_view_activate (BanyanView *self, GFile *file)
   g_signal_emit (self, signals[ACTIVATE], 0, file);
 }
 
+/* The settings of the view of that name (docs/interface.md, "Settings and state"). */
+GSettings *
+banyan_view_settings_new (const char *view)
+{
+  g_autofree char *path = g_strdup_printf ("/org/dodotux/banyan/views/%s/", view);
+
+  return g_settings_new_with_path ("org.dodotux.banyan.view", path);
+}
+
 /* What a folder is called on the screen. */
 char *
 banyan_dir_title (GFile *dir)

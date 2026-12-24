@@ -9,6 +9,6 @@ G_BEGIN_DECLS
 #define BANYAN_TYPE_TOOLBAR (banyan_toolbar_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanToolbar, banyan_toolbar, BANYAN, TOOLBAR, GtkWidget)
 
-GtkWidget *banyan_toolbar_new (GtkWidget *path);
+GtkWidget *banyan_toolbar_new (GtkWidget *path, GSettings *settings, GSettings *view_settings);
 
 G_END_DECLS
