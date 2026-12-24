@@ -49,6 +49,7 @@ struct _BanyanColumns
   int rest_at;
   gboolean by_key;
   gint64 selected_time;
+  gboolean by_disk; /* what is being done now follows from the disk */
 
   GString *typed; /* the beginning of a name */
   gint64 typed_time;
@@ -99,8 +100,14 @@ index_of (BanyanColumns *self, BanyanColumn *column)
   return -1;
 }
 
+static BanyanChange
+columns_how (BanyanColumns *self)
+{
+  return self->by_disk ? BANYAN_CHANGE_DISK : self->by_key ? BANYAN_CHANGE_WALK : BANYAN_CHANGE_GO;
+}
+
 static void
-columns_changed (BanyanColumns *self)
+columns_changed (BanyanColumns *self, BanyanChange how)
 {
   g_autoptr (GString) way = g_string_new (NULL);
 
@@ -111,7 +118,7 @@ columns_changed (BanyanColumns *self)
       g_string_append_printf (way, "%s%s", i > 0 ? "/" : "", title);
     }
   g_debug ("columns '%s'", way->str);
-  banyan_view_changed (BANYAN_VIEW (self));
+  banyan_view_changed (BANYAN_VIEW (self), how);
 }
 
 /* Where the columns stand */
@@ -462,7 +469,7 @@ is_child (BanyanColumn *column, BanyanFile *file, GFile *dir)
   return g_file_equal (child, dir);
 }
 
-/* A folder in COLUMN got another name. When it is the one open after it, that goes on under the new name,
+/* Something in COLUMN got another name. When it is the one open after it, that goes on under the new name,
  * and so do those deeper; at once, before any of them finds nothing under the old one. */
 static void
 column_renamed (BanyanColumns *self, const char *old_name, const char *new_name, BanyanColumn *column)
@@ -471,7 +478,10 @@ column_renamed (BanyanColumns *self, const char *old_name, const char *new_name,
   g_autoptr (GFile) from = g_file_get_child (banyan_column_get_dir (column), old_name);
   g_autoptr (GFile) to = g_file_get_child (banyan_column_get_dir (column), new_name);
 
-  if (i < 0 || link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_column_get_dir (column_at (self, i + 1))))
+  if (i < 0)
+    return;
+  banyan_view_moved (BANYAN_VIEW (self), from, to);
+  if (link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_column_get_dir (column_at (self, i + 1))))
     return;
   banyan_column_await_instead (column, old_name, new_name);
   for (int k = i + 1; k < (int) self->chain->len; k++)
@@ -481,13 +491,13 @@ column_renamed (BanyanColumns *self, const char *old_name, const char *new_name,
 
       banyan_column_move (column_at (self, k), dir);
     }
-  columns_changed (self);
+  columns_changed (self, BANYAN_CHANGE_DISK);
 }
 
 /* The disk said something of a column: the folder open after it may be gone, or a file by now, and what is
  * selected may have become a folder. */
 static void
-column_updated (BanyanColumns *self, BanyanColumn *column)
+columns_look_again (BanyanColumns *self, BanyanColumn *column)
 {
   int i = index_of (self, column);
   Link *next = link_at (self, i + 1);
@@ -500,8 +510,9 @@ column_updated (BanyanColumns *self, BanyanColumn *column)
       /* One that is not there any more: the column before it knows whether it was moved or deleted. */
       if (next != NULL && (i == 0 || !banyan_column_is_gone (column)))
         {
+          banyan_view_leaving (BANYAN_VIEW (self));
           columns_cut (self, i + 1);
-          columns_changed (self);
+          columns_changed (self, BANYAN_CHANGE_DISK);
         }
       return;
     }
@@ -521,6 +532,14 @@ column_updated (BanyanColumns *self, BanyanColumn *column)
     }
   if (i < BANYAN_COLUMNS_MAX - 1)
     columns_follow (self, i);
+}
+
+static void
+column_updated (BanyanColumns *self, BanyanColumn *column)
+{
+  self->by_disk = TRUE;
+  columns_look_again (self, column);
+  self->by_disk = FALSE;
 }
 
 static gboolean
@@ -590,7 +609,7 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
   if (i < 0 || i == self->active)
     return;
   columns_set_active (self, i);
-  banyan_view_changed (BANYAN_VIEW (self));
+  banyan_view_changed (BANYAN_VIEW (self), columns_how (self));
   columns_reveal (self);
 }
 
@@ -663,11 +682,11 @@ columns_fit (BanyanColumns *self, int i, BanyanFile *file)
 static gboolean
 columns_follow (BanyanColumns *self, int i)
 {
-  int first;
+  int first, rested = self->rest_id != 0 ? self->rest_at : -1;
 
   /* An earlier column that waits for the key to rest goes first: this one may not stay. */
-  if (self->rest_id != 0)
-    i = MIN (i, self->rest_at);
+  if (rested >= 0)
+    i = MIN (i, rested);
   columns_forget_rest (self);
   for (first = i; i < (int) self->chain->len; i++)
     {
@@ -679,6 +698,7 @@ columns_follow (BanyanColumns *self, int i)
       /* The way back past the first column closes the row at its end: only the user opens that again. */
       if (columns_fit (self, i, file) || (i == BANYAN_COLUMNS_MAX - 1 && i > first))
         continue;
+      banyan_view_leaving (BANYAN_VIEW (self));
       columns_cut (self, i + 1);
       if (file != NULL)
         {
@@ -687,7 +707,7 @@ columns_follow (BanyanColumns *self, int i)
           columns_append (self, dir);
           link_at (self, (int) self->chain->len - 1)->file = g_object_ref (file);
         }
-      columns_changed (self);
+      columns_changed (self, i == rested ? BANYAN_CHANGE_WALK : columns_how (self));
       columns_reveal (self);
       return TRUE;
     }
@@ -701,7 +721,7 @@ columns_go (BanyanColumns *self, int i)
   if (columns_follow (self, i))
     return;
   /* The folders are the same, what is selected is not. */
-  banyan_view_changed (BANYAN_VIEW (self));
+  banyan_view_changed (BANYAN_VIEW (self), columns_how (self));
   columns_reveal (self);
 }
 
@@ -715,7 +735,7 @@ columns_enter (BanyanColumns *self)
   if (link_at (self, self->active + 1) == NULL)
     return;
   columns_focus (self, self->active + 1, TRUE);
-  banyan_view_changed (BANYAN_VIEW (self));
+  banyan_view_changed (BANYAN_VIEW (self), BANYAN_CHANGE_WALK);
   columns_reveal (self);
 }
 
@@ -741,12 +761,12 @@ columns_leave (BanyanColumns *self)
       self->active = 1;
       banyan_column_select (column_at (self, 0), name);
       columns_focus (self, 0, FALSE);
-      columns_changed (self);
+      columns_changed (self, BANYAN_CHANGE_WALK);
     }
   else
     {
       columns_focus (self, self->active - 1, FALSE);
-      banyan_view_changed (BANYAN_VIEW (self));
+      banyan_view_changed (BANYAN_VIEW (self), BANYAN_CHANGE_WALK);
     }
   columns_reveal (self);
 }
@@ -851,17 +871,22 @@ first_folder (GFile *dir)
 
 /* The columns that are open stay as far as they lead there. */
 static void
-banyan_columns_open (BanyanView *view, GFile *dir, const char *select)
+banyan_columns_open (BanyanView *view, const BanyanPlace *place)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
   BanyanColumn *column = column_at (self, 0);
+  GFile *dir = place->dir;
   g_autoptr (GPtrArray) way = g_ptr_array_new_with_free_func (g_object_unref);
   g_autoptr (GFile) first = NULL;
   guint keep = 0;
 
+  if (column != NULL)
+    banyan_view_leaving (view);
   columns_forget_rest (self);
   self->opening = TRUE;
-  if (column != NULL && (g_file_equal (dir, banyan_column_get_dir (column))
+  if (place->root != NULL && (g_file_equal (dir, place->root) || g_file_has_prefix (dir, place->root)))
+    first = g_object_ref (place->root);
+  else if (column != NULL && (g_file_equal (dir, banyan_column_get_dir (column))
                          || g_file_has_prefix (dir, banyan_column_get_dir (column))))
     first = g_object_ref (banyan_column_get_dir (column));
   else
@@ -881,10 +906,13 @@ banyan_columns_open (BanyanView *view, GFile *dir, const char *select)
   columns_cut (self, (int) keep);
   for (guint i = 0; i < way->len; i++)
     {
-      g_autofree char *name = i + 1 < way->len ? g_file_get_basename (way->pdata[i + 1]) : g_strdup (select);
+      g_autofree char *name = i + 1 < way->len ? g_file_get_basename (way->pdata[i + 1])
+                                                 : g_strdup (place->selected);
 
       column = i < keep ? column_at (self, (int) i) : columns_append (self, way->pdata[i]);
       banyan_column_select (column, name);
+      if (i < place->n_offsets)
+        banyan_column_set_offset (column, place->offsets[i]);
     }
   self->opening = FALSE;
   for (guint i = 0; i + 1 < self->chain->len; i++)
@@ -896,12 +924,30 @@ banyan_columns_open (BanyanView *view, GFile *dir, const char *select)
         g_set_object (&next->file, file);
     }
   self->by_key = FALSE;
-  columns_focus (self, (int) self->chain->len - 1, FALSE);
-  columns_changed (self);
+  columns_focus (self, MAX (0, (int) self->chain->len - 1 - (int) place->above), FALSE);
+  columns_changed (self, BANYAN_CHANGE_GO);
   columns_reveal (self);
   /* A folder selected in the last column opens, as one selected by hand does. */
-  if (select != NULL)
+  if (place->selected != NULL)
     columns_follow (self, (int) self->chain->len - 1);
+}
+
+static BanyanPlace *
+banyan_columns_get_place (BanyanView *view)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+  BanyanColumn *last = column_at (self, (int) self->chain->len - 1);
+  g_autofree char *selected = NULL;
+  BanyanPlace *place;
+
+  if (last == NULL)
+    return NULL;
+  selected = banyan_column_dup_selected_name (last);
+  place = banyan_place_new (banyan_column_get_dir (column_at (self, 0)), banyan_column_get_dir (last), selected);
+  place->above = self->chain->len - 1 - (guint) self->active;
+  for (guint i = 0; i < self->chain->len; i++)
+    place->offsets[place->n_offsets++] = banyan_column_get_offset (column_at (self, (int) i));
+  return place;
 }
 
 static GFile *
@@ -934,7 +980,7 @@ banyan_columns_take_focus (BanyanView *view)
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
   if (self->chain->len > 0)
-    columns_focus (self, self->active, FALSE);
+    banyan_column_take_focus_back (column_at (self, self->active));
 }
 
 static void
@@ -951,6 +997,7 @@ static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
   iface->open = banyan_columns_open;
+  iface->get_place = banyan_columns_get_place;
   iface->get_root = banyan_columns_get_root;
   iface->get_dir = banyan_columns_get_dir;
   iface->get_selection = banyan_columns_get_selection;

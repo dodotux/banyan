@@ -51,9 +51,11 @@ hear (GLogLevelFlags level, const GLogField *fields, gsize n_fields, gpointer da
 static gboolean
 open_folder (gpointer data)
 {
+  g_autoptr (BanyanPlace) place = banyan_place_new (NULL, g_object_get_data (data, "dir"), NULL);
+
   opened = last = g_get_monotonic_time ();
   g_timeout_add_full (G_PRIORITY_HIGH, 1, beat, NULL, NULL);
-  banyan_view_open (BANYAN_VIEW (data), g_object_get_data (data, "dir"), NULL);
+  banyan_view_open (BANYAN_VIEW (data), place);
   return G_SOURCE_REMOVE;
 }
 

@@ -4,6 +4,8 @@
 
 #include <gtk/gtk.h>
 
+#include "banyan-place.h"
+
 G_BEGIN_DECLS
 
 /* A way to look at folders: the columns now, a list and icons later. */
@@ -14,7 +16,8 @@ struct _BanyanViewInterface
 {
   GTypeInterface parent_iface;
 
-  void (*open) (BanyanView *self, GFile *dir, const char *select);
+  void (*open) (BanyanView *self, const BanyanPlace *place);
+  BanyanPlace *(*get_place) (BanyanView *self);
   GFile *(*get_root) (BanyanView *self);
   GFile *(*get_dir) (BanyanView *self);
   GtkSelectionModel *(*get_selection) (BanyanView *self);
@@ -22,7 +25,8 @@ struct _BanyanViewInterface
   void (*slide) (BanyanView *self, int from, int to, double done);
 };
 
-void banyan_view_open (BanyanView *self, GFile *dir, const char *select);
+void banyan_view_open (BanyanView *self, const BanyanPlace *place);
+BanyanPlace *banyan_view_get_place (BanyanView *self);
 GFile *banyan_view_get_root (BanyanView *self);
 GFile *banyan_view_get_dir (BanyanView *self);
 GtkSelectionModel *banyan_view_get_selection (BanyanView *self);
@@ -30,7 +34,9 @@ void banyan_view_take_focus (BanyanView *self);
 void banyan_view_slide (BanyanView *self, int from, int to, double done);
 
 /* For the views. */
-void banyan_view_changed (BanyanView *self);
+void banyan_view_changed (BanyanView *self, BanyanChange how);
+void banyan_view_leaving (BanyanView *self);
+void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
 
 char *banyan_dir_title (GFile *dir);

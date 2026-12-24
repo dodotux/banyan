@@ -47,6 +47,10 @@ struct _BanyanColumn
   guint load_id;
   guint reading_id;
   int row_height;
+
+  double offset;    /* to scroll to once the files are there; less than 0: nowhere */
+  guint offset_id;
+  int offset_frames;
 };
 
 enum
@@ -166,6 +170,66 @@ column_reading_long (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* How far it is scrolled */
+
+static GtkAdjustment *
+column_scroll (BanyanColumn *self)
+{
+  return gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (gtk_widget_get_parent (self->view)));
+}
+
+/* The user goes on from where the list is. */
+static void
+column_forget_offset (BanyanColumn *self)
+{
+  if (self->offset_id != 0)
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->offset_id);
+  self->offset_id = 0;
+  self->offset = -1;
+}
+
+static gboolean
+column_scroll_back (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanColumn *self = BANYAN_COLUMN (widget);
+
+  /* How long the list is it knows only after it was laid out with the files, at the end of a frame. */
+  if (++self->offset_frames < 2)
+    {
+      gtk_widget_queue_allocate (widget);
+      return G_SOURCE_CONTINUE;
+    }
+  gtk_adjustment_set_value (column_scroll (self), self->offset);
+  g_debug ("scrolled back to %d", (int) gtk_adjustment_get_value (column_scroll (self)));
+  self->offset_id = 0;
+  self->offset = -1;
+  return G_SOURCE_REMOVE;
+}
+
+static void
+column_start_scrolling_back (BanyanColumn *self)
+{
+  if (self->offset < 0 || self->offset_id != 0 || !banyan_column_is_ready (self))
+    return;
+  self->offset_frames = 0;
+  self->offset_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), column_scroll_back, NULL, NULL);
+}
+
+double
+banyan_column_get_offset (BanyanColumn *self)
+{
+  return self->offset >= 0 ? self->offset : gtk_adjustment_get_value (column_scroll (self));
+}
+
+/* Scrolls to OFFSET, at once or when the files are there, unless the user scrolls or selects before that. */
+void
+banyan_column_set_offset (BanyanColumn *self, double offset)
+{
+  column_forget_offset (self);
+  self->offset = offset;
+  column_start_scrolling_back (self);
+}
+
 /* What is selected */
 
 static void
@@ -211,6 +275,7 @@ column_selection_changed (BanyanColumn *self)
     {
       g_clear_pointer (&self->select, g_free);
       self->select_first = FALSE;
+      column_forget_offset (self);
     }
   if (file != NULL)
     g_debug ("selected '%s'", banyan_file_get_name (file));
@@ -251,6 +316,7 @@ column_state_changed (BanyanColumn *self)
   /* A name that was not in the folder is not waited for any longer. */
   g_clear_pointer (&self->select, g_free);
   self->select_first = FALSE;
+  column_start_scrolling_back (self);
   column_update_page (self);
   if (column_has_focus (self))
     banyan_column_take_focus (self, FALSE);
@@ -273,6 +339,7 @@ static gboolean
 column_scrolled (BanyanColumn *self, double dx, double dy)
 {
   self->touched = TRUE;
+  column_forget_offset (self);
   return GDK_EVENT_PROPAGATE;
 }
 
@@ -411,6 +478,7 @@ banyan_column_init (BanyanColumn *self)
   GtkWidget *scrolled = gtk_scrolled_window_new ();
   GtkEventController *controller;
 
+  self->offset = -1;
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
                                   GTK_ORIENTATION_VERTICAL);
   self->heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -551,6 +619,15 @@ banyan_column_get_selected (BanyanColumn *self)
   return g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
 }
 
+/* The name of that file, or of the one that is waited for. */
+char *
+banyan_column_dup_selected_name (BanyanColumn *self)
+{
+  g_autoptr (BanyanFile) file = banyan_column_get_selected (self);
+
+  return g_strdup (self->select != NULL || file == NULL ? self->select : banyan_file_get_name (file));
+}
+
 /* Selects NAME, at once or when it is listed, and until then nothing; NULL: nothing. */
 void
 banyan_column_select (BanyanColumn *self, const char *name)
@@ -628,4 +705,20 @@ banyan_column_take_focus (BanyanColumn *self, gboolean select_first)
     gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), gtk_bitset_get_minimum (selected), GTK_LIST_SCROLL_FOCUS, NULL);
   else if (select_first && banyan_column_is_ready (self))
     column_place_at (self, 0);
+}
+
+/* The focus comes back from another part of the window, and the list stays where the user has scrolled it:
+ * GTK would show the file with the focus. */
+void
+banyan_column_take_focus_back (BanyanColumn *self)
+{
+  GtkAdjustment *scroll = column_scroll (self);
+  double offset = gtk_adjustment_get_value (scroll);
+
+  banyan_column_take_focus (self, FALSE);
+  if (self->offset >= 0)
+    return;
+  /* The list takes a value as the place to stay at only when it is another one. */
+  gtk_adjustment_set_value (scroll, offset > 0 ? offset - 1 : 1);
+  gtk_adjustment_set_value (scroll, offset);
 }

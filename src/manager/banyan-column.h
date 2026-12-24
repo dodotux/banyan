@@ -24,9 +24,13 @@ void banyan_column_await_instead (BanyanColumn *self, const char *old_name, cons
 
 GtkSelectionModel *banyan_column_get_selection (BanyanColumn *self);
 BanyanFile *banyan_column_get_selected (BanyanColumn *self);
+char *banyan_column_dup_selected_name (BanyanColumn *self);
 void banyan_column_select (BanyanColumn *self, const char *name);
 gboolean banyan_column_select_one (BanyanColumn *self, gboolean first);
 gboolean banyan_column_select_prefix (BanyanColumn *self, const char *prefix, gboolean next);
+double banyan_column_get_offset (BanyanColumn *self);
+void banyan_column_set_offset (BanyanColumn *self, double offset);
 void banyan_column_take_focus (BanyanColumn *self, gboolean select_first);
+void banyan_column_take_focus_back (BanyanColumn *self);
 
 G_END_DECLS

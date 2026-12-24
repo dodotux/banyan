@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * One place the user is in: a folder, the view that shows it and what is selected there. All of that
- * belongs to the pane and nothing of it to the window, so that a second pane can stand beside the first
- * one day. Signal: "changed", another folder, another selection or other files the keys go to.
+ * One place the user is in: a folder, the view that shows it, what is selected there and where the user has
+ * been before. All of that belongs to the pane and nothing of it to the window, so that a second pane can
+ * stand beside the first one day. Signal: "changed", another folder, another selection or other files the keys go to.
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
 #include "banyan-file.h"
+#include "banyan-history.h"
 
 struct _BanyanPane
 {
@@ -18,6 +19,7 @@ struct _BanyanPane
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
   GtkWidget *message_button; /* shows hidden files */
+  BanyanHistory *history;
   GFile *hidden;             /* a file that was asked for and is not shown; NULL: none */
   GCancellable *cancellable; /* of the location being looked at */
 };
@@ -63,6 +65,14 @@ pane_forget_location (BanyanPane *self)
 }
 
 static void
+pane_open (BanyanPane *self, GFile *dir, const char *select)
+{
+  g_autoptr (BanyanPlace) place = banyan_place_new (NULL, dir, select);
+
+  banyan_view_open (BANYAN_VIEW (self->view), place);
+}
+
+static void
 location_known (GObject *source, GAsyncResult *result, gpointer data)
 {
   GFile *location = G_FILE (source);
@@ -80,12 +90,12 @@ location_known (GObject *source, GAsyncResult *result, gpointer data)
     {
       g_autofree char *name = g_file_get_basename (location);
 
-      banyan_view_open (BANYAN_VIEW (self->view), parent, name);
+      pane_open (self, parent, name);
       if (banyan_name_is_hidden (name) && !g_settings_get_boolean (self->settings, "show-hidden"))
         pane_say_hidden (self, location, name);
     }
   else
-    banyan_view_open (BANYAN_VIEW (self->view), location, NULL);
+    pane_open (self, location, NULL);
 }
 
 static void
@@ -153,11 +163,58 @@ banyan_pane_slide (BanyanPane *self, int from, int to, double done)
 }
 
 static void
-pane_changed (BanyanPane *self)
+pane_leaving (BanyanPane *self)
 {
+  g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
+
+  if (place != NULL)
+    banyan_history_remember (self->history, place);
+}
+
+static void
+pane_moved (BanyanPane *self, GFile *from, GFile *to)
+{
+  banyan_history_move (self->history, from, to);
+}
+
+gboolean
+banyan_pane_can_step (BanyanPane *self, int by)
+{
+  g_return_val_if_fail (BANYAN_IS_PANE (self), FALSE);
+
+  return banyan_history_can_step (self->history, by);
+}
+
+/* So many folders forward in the history; less than 0: back. */
+void
+banyan_pane_step (BanyanPane *self, int by)
+{
+  const BanyanPlace *there;
+  g_autoptr (BanyanPlace) place = NULL;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  if (!banyan_history_can_step (self->history, by))
+    return;
+  pane_leaving (self);
+  there = banyan_history_step (self->history, by);
+  /* The history changes while the view goes there. */
+  place = banyan_place_copy (there);
+  banyan_view_open (BANYAN_VIEW (self->view), place);
+}
+
+static void
+pane_changed (BanyanPane *self, int how)
+{
+  g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
+
+  banyan_history_visit (self->history, place, (BanyanChange) how);
   /* The user went on: what was still being looked at is not wanted any more, nor what was said. */
-  pane_forget_location (self);
-  pane_say (self, NULL);
+  if (how != BANYAN_CHANGE_DISK)
+    {
+      pane_forget_location (self);
+      pane_say (self, NULL);
+    }
   g_signal_emit (self, signals[CHANGED], 0);
 }
 
@@ -208,11 +265,19 @@ banyan_pane_dispose (GObject *object)
 }
 
 static void
+banyan_pane_finalize (GObject *object)
+{
+  banyan_history_free (BANYAN_PANE (object)->history);
+  G_OBJECT_CLASS (banyan_pane_parent_class)->finalize (object);
+}
+
+static void
 banyan_pane_class_init (BanyanPaneClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
 
   G_OBJECT_CLASS (klass)->dispose = banyan_pane_dispose;
+  G_OBJECT_CLASS (klass)->finalize = banyan_pane_finalize;
   widget_class->grab_focus = banyan_pane_grab_focus;
   gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
   gtk_widget_class_set_css_name (widget_class, "pane");
@@ -224,6 +289,7 @@ banyan_pane_class_init (BanyanPaneClass *klass)
 static void
 banyan_pane_init (BanyanPane *self)
 {
+  self->history = banyan_history_new ();
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
                                   GTK_ORIENTATION_VERTICAL);
 }
@@ -238,6 +304,8 @@ banyan_pane_new (GSettings *settings)
   gtk_widget_set_vexpand (self->view, TRUE);
   gtk_widget_set_hexpand (self->view, TRUE);
   g_signal_connect_swapped (self->view, "changed", G_CALLBACK (pane_changed), self);
+  g_signal_connect_swapped (self->view, "leaving", G_CALLBACK (pane_leaving), self);
+  g_signal_connect_swapped (self->view, "moved", G_CALLBACK (pane_moved), self);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (pane_activate), self);
   gtk_widget_set_parent (self->view, GTK_WIDGET (self));
   self->message = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);

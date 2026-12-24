@@ -2,7 +2,7 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
-# how wide the columns are, room on who gives way in a narrow window; they need no display. The scripts are
+# how wide the columns are, room on who gives way in a narrow window, history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style, and
 # frame, the parts of the window and the panels on their way.
@@ -11,6 +11,9 @@ test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan
   protocol: 'tap', args: ['--tap'])
 test('room', executable('test-room', 'test-room.c', '../src/manager/banyan-room.c',
     include_directories: '../src/manager', dependencies: gio),
+  protocol: 'tap', args: ['--tap'])
+test('history', executable('test-history', 'test-history.c', '../src/manager/banyan-history.c',
+    '../src/manager/banyan-place.c', include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
 foreach name : ['sort', 'folder']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
@@ -21,7 +24,7 @@ sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
 # Leaks of libraries that are not ours (each with its reason in lsan.supp); read only by a build with
 # the sanitizers.
-foreach name : ['window', 'browse', 'columns', 'follow', 'bar']
+foreach name : ['window', 'browse', 'columns', 'follow', 'bar', 'history']
   test(name, sh, args: [files(name + '.sh'), banyan], timeout: 180,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])
@@ -38,5 +41,5 @@ test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame
 # sanitizer, would change the numbers. Not a test() here for that reason.
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
 budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-column.c',
-  '../src/manager/banyan-columns.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
+  '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
   include_directories: '../src/manager', dependencies: ui)

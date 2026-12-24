@@ -18,6 +18,8 @@ struct _BanyanWindow
 
   GtkWidget *pane;
   GtkWidget *path;
+  GSimpleAction *back;
+  GSimpleAction *forward;
   GtkWidget *status;
 };
 
@@ -35,6 +37,8 @@ window_pane_changed (BanyanWindow *self)
   title = banyan_dir_title (dir);
   /* For the list of windows: the window itself shows the path. */
   gtk_window_set_title (GTK_WINDOW (self), title);
+  g_simple_action_set_enabled (self->back, banyan_pane_can_step (BANYAN_PANE (self->pane), -1));
+  g_simple_action_set_enabled (self->forward, banyan_pane_can_step (BANYAN_PANE (self->pane), 1));
   banyan_path_set (BANYAN_PATH (self->path), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
   banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
 }
@@ -59,6 +63,37 @@ static void
 window_path_closed (BanyanWindow *self)
 {
   gtk_widget_grab_focus (self->pane);
+}
+
+static void
+window_step (BanyanWindow *self, int by)
+{
+  if (self->pane != NULL)
+    banyan_pane_step (BANYAN_PANE (self->pane), by);
+}
+
+static void
+window_back (BanyanWindow *self)
+{
+  window_step (self, -1);
+}
+
+static void
+window_forward (BanyanWindow *self)
+{
+  window_step (self, 1);
+}
+
+/* The two buttons at the side of a mouse. */
+static void
+side_button_pressed (GtkGestureClick *gesture, int n_press, double x, double y, BanyanWindow *self)
+{
+  guint button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (gesture));
+
+  if (button == 8 || button == 9)
+    window_step (self, button == 8 ? -1 : 1);
+  gtk_gesture_set_state (GTK_GESTURE (gesture),
+                         button == 8 || button == 9 ? GTK_EVENT_SEQUENCE_CLAIMED : GTK_EVENT_SEQUENCE_DENIED);
 }
 
 static void
@@ -90,6 +125,8 @@ banyan_window_dispose (GObject *object)
 
   /* They go with the content of the window, and what is said on the way is not for them. */
   self->pane = self->path = self->status = NULL;
+  g_clear_object (&self->back);
+  g_clear_object (&self->forward);
   G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
 }
 
@@ -116,13 +153,31 @@ banyan_window_init (BanyanWindow *self)
   gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
 }
 
+static GSimpleAction *
+window_add_action (BanyanWindow *self, const char *name, GCallback callback)
+{
+  GSimpleAction *action = g_simple_action_new (name, NULL);
+
+  g_signal_connect_object (action, "activate", callback, self, G_CONNECT_SWAPPED);
+  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (action));
+  return action;
+}
+
 BanyanWindow *
 banyan_window_new (GtkApplication *application, GSettings *settings)
 {
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
-  g_autoptr (GSimpleAction) location = g_simple_action_new ("location", NULL);
+  g_autoptr (GSimpleAction) location = window_add_action (self, "location", G_CALLBACK (window_edit_path));
+  GtkGesture *click = gtk_gesture_click_new ();
   GtkWidget *frame;
+
+  self->back = window_add_action (self, "back", G_CALLBACK (window_back));
+  self->forward = window_add_action (self, "forward", G_CALLBACK (window_forward));
+  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), 0);
+  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (click), GTK_PHASE_CAPTURE);
+  g_signal_connect (click, "pressed", G_CALLBACK (side_button_pressed), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (click));
 
   self->pane = banyan_pane_new (settings);
   self->status = banyan_status_new ();
@@ -135,7 +190,5 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
   g_signal_connect_object (frame, "slide", G_CALLBACK (banyan_pane_slide), self->pane, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), frame);
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
-  g_signal_connect_object (location, "activate", G_CALLBACK (window_edit_path), self, G_CONNECT_SWAPPED);
-  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (location));
   return self;
 }

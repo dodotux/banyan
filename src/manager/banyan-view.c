@@ -1,15 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * What a pane needs of a view, whichever it is. Signals: "changed", another folder is shown, something
- * else is selected or the keys go to other files; "activate", with a file that is not a folder: it is to
- * be opened by its application.
+ * What a pane needs of a view, whichever it is. Signals: "changed", with a BanyanChange that says what did
+ * it: another folder is shown, something else is selected or the keys go to other files; "leaving", the open
+ * folder is about to be another one; "moved", a file was the first and is the second now; "activate", with
+ * a file that is not a folder: it is to be opened by its application.
  */
 #include "banyan-view.h"
 
 enum
 {
   CHANGED,
+  LEAVING,
+  MOVED,
   ACTIVATE,
   N_SIGNALS
 };
@@ -22,18 +25,30 @@ static void
 banyan_view_default_init (BanyanViewInterface *iface)
 {
   signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                   G_TYPE_NONE, 1, G_TYPE_INT);
+  signals[LEAVING] = g_signal_new ("leaving", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                    G_TYPE_NONE, 0);
+  signals[MOVED] = g_signal_new ("moved", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                 G_TYPE_NONE, 2, G_TYPE_FILE, G_TYPE_FILE);
   signals[ACTIVATE] = g_signal_new ("activate", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 1, G_TYPE_FILE);
 }
 
-/* Shows DIR; SELECT (NULL: none) is the name of a file in it to select. */
 void
-banyan_view_open (BanyanView *self, GFile *dir, const char *select)
+banyan_view_open (BanyanView *self, const BanyanPlace *place)
 {
   g_return_if_fail (BANYAN_IS_VIEW (self));
 
-  BANYAN_VIEW_GET_IFACE (self)->open (self, dir, select);
+  BANYAN_VIEW_GET_IFACE (self)->open (self, place);
+}
+
+/* Where the user is now, for banyan_view_open() later; NULL before the first folder. */
+BanyanPlace *
+banyan_view_get_place (BanyanView *self)
+{
+  g_return_val_if_fail (BANYAN_IS_VIEW (self), NULL);
+
+  return BANYAN_VIEW_GET_IFACE (self)->get_place (self);
 }
 
 /* The folder where the way to the open one begins; NULL before the first. */
@@ -82,9 +97,21 @@ banyan_view_slide (BanyanView *self, int from, int to, double done)
 }
 
 void
-banyan_view_changed (BanyanView *self)
+banyan_view_changed (BanyanView *self, BanyanChange how)
 {
-  g_signal_emit (self, signals[CHANGED], 0);
+  g_signal_emit (self, signals[CHANGED], 0, (int) how);
+}
+
+void
+banyan_view_leaving (BanyanView *self)
+{
+  g_signal_emit (self, signals[LEAVING], 0);
+}
+
+void
+banyan_view_moved (BanyanView *self, GFile *from, GFile *to)
+{
+  g_signal_emit (self, signals[MOVED], 0, from, to);
 }
 
 void

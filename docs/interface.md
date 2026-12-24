@@ -161,6 +161,7 @@ Only this table is promised in the first step.
 | Up, Down | the file before, the next one |
 | Right | into the selected folder |
 | Left, Backspace | to the column before; from the first column, to the folder it is in |
+| Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application |
 | F2 | rename |
 | Delete | move to the trash |
@@ -178,6 +179,10 @@ Only this table is promised in the first step.
 - **The letters of a name**, typed with less than a second between them, select in the active column the first
   file that begins with them, in any case; one letter again and again goes from one such file to the next. A
   space belongs to the name once it is begun.
+- **Back and forward** go from folder to folder; files are no steps. A folder is found again as it was left: the
+  same file selected, the lists scrolled as far. Folders passed with the arrows in one column are one step, the
+  last of them. A folder that got another name while it was in sight is found under it; one that is deleted
+  while it is open is no step any more. The last 100 are kept, until the window is closed.
 - **Their width** follows the window, not the depth: as many as 260 pixels fit, at least three while each
   has 200. An edge can be dragged, from 200 to 800 pixels: the columns left of it stay as they are, those
   right of it share what is left; a double click on the edge undoes that. Such widths last until the

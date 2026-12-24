@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+#pragma once
+
+#include <gio/gio.h>
+
+#include "banyan-widths.h"
+
+G_BEGIN_DECLS
+
+/* Where the user is in a view, enough to come back there. */
+typedef struct
+{
+  GFile *root;    /* where the way begins; NULL: the view decides */
+  GFile *dir;     /* the folder that is open */
+  char *selected; /* the one file selected there; NULL: none, or several */
+  guint above;    /* the keys go to the files of the folder so many levels above DIR */
+  double offsets[BANYAN_COLUMNS_MAX]; /* how far each column is scrolled, that of ROOT first */
+  guint n_offsets;
+} BanyanPlace;
+
+/* What made a view show something else. */
+typedef enum
+{
+  BANYAN_CHANGE_GO,   /* the user went there */
+  BANYAN_CHANGE_WALK, /* the user went through the files of a folder with the keys */
+  BANYAN_CHANGE_DISK, /* the disk */
+} BanyanChange;
+
+BanyanPlace *banyan_place_new (GFile *root, GFile *dir, const char *selected);
+BanyanPlace *banyan_place_copy (const BanyanPlace *self);
+void banyan_place_free (BanyanPlace *self);
+GFile *banyan_place_dup_active (const BanyanPlace *self);
+void banyan_place_move (BanyanPlace *self, GFile *from, GFile *to);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (BanyanPlace, banyan_place_free)
+
+G_END_DECLS
