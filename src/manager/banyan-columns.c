@@ -513,6 +513,7 @@ columns_look_again (BanyanColumns *self, BanyanColumn *column)
           banyan_view_leaving (BANYAN_VIEW (self));
           columns_cut (self, i + 1);
           columns_changed (self, BANYAN_CHANGE_DISK);
+          columns_reveal (self);
         }
       return;
     }
