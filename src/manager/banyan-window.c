@@ -258,7 +258,12 @@ static void
 banyan_window_dispose (GObject *object)
 {
   BanyanWindow *self = BANYAN_WINDOW (object);
+  static const char *const of_settings[] = { "show-hidden", "sidebar" };
 
+  /* The window of GTK's tooltips, one for all windows, may have been over this one last: it keeps the actions,
+   * and they would go on telling this window, by then gone, how the settings change. */
+  for (guint i = 0; i < G_N_ELEMENTS (of_settings); i++)
+    g_action_map_remove_action (G_ACTION_MAP (self), of_settings[i]);
   /* They go with the content of the window, and what is said on the way is not for them. */
   self->pane = self->path = self->status = self->frame = self->sidebar = NULL;
   g_clear_object (&self->places);

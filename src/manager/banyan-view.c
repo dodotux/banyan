@@ -159,5 +159,16 @@ banyan_dir_title (GFile *dir)
     return g_strdup ("System");
   if (g_strcmp0 (path, g_get_home_dir ()) == 0)
     return g_strdup ("Home");
+  if (path == NULL && g_file_has_uri_scheme (dir, "trash") && g_strcmp0 (name, "/") == 0)
+    return g_strdup ("Trash");
+  /* The top of a place on the net goes by its machine. */
+  if (path == NULL && g_strcmp0 (name, "/") == 0)
+    {
+      g_autofree char *uri = g_file_get_uri (dir);
+      g_autoptr (GUri) parts = g_uri_parse (uri, G_URI_FLAGS_NON_DNS, NULL);
+
+      if (parts != NULL && g_uri_get_host (parts) != NULL && *g_uri_get_host (parts) != '\0')
+        return g_strdup (g_uri_get_host (parts));
+    }
   return name != NULL ? g_filename_display_name (name) : g_file_get_uri (dir);
 }

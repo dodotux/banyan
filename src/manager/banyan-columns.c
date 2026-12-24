@@ -1114,12 +1114,6 @@ banyan_columns_slide (BanyanView *view, int from, int to, double done)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
-  /* What the columns were given on the way was nearly what they have now: a pixel here and there. */
-  if (self->room_done < 1 && done >= 1)
-    {
-      self->reveal = TRUE;
-      gtk_widget_queue_allocate (GTK_WIDGET (self));
-    }
   self->room_from = from;
   self->room_to = to;
   self->room_done = done;
