@@ -30,7 +30,7 @@ void
 banyan_widths_fill (const BanyanWidths *self, int room, guint n, int *widths)
 {
   guint seen = banyan_widths_seen (room);
-  int left = room, sharing = 0, share = IDEAL, spare = 0;
+  int left = room, sharing = 0, share = IDEAL, spare = 0, extra[BANYAN_COLUMNS_MAX] = { 0 };
 
   /* The place counts, open or not: the width of the others must not change with the depth. */
   for (guint i = 0; i < seen; i++)
@@ -43,16 +43,29 @@ banyan_widths_fill (const BanyanWidths *self, int room, guint n, int *widths)
       share = MAX (BANYAN_COLUMN_MIN, left / sharing);
       spare = MAX (0, left - share * sharing);
     }
+  /* The pixels lost in the division: the last column seen ends where the window does. And so it is after
+   * the row was scrolled, for the same pixels are given again further on. */
+  for (guint i = 0; i < seen && spare > 0; i++)
+    if (self->own[i] == 0)
+      {
+        extra[i] = 1;
+        spare--;
+      }
   for (guint i = 0; i < n; i++)
-    {
-      widths[i] = self->own[i] > 0 ? self->own[i] : share;
-      /* The pixels lost in the division: the last column seen ends where the window does. */
-      if (self->own[i] == 0 && i < seen && spare > 0)
-        {
-          widths[i]++;
-          spare--;
-        }
-    }
+    widths[i] = self->own[i] > 0 ? self->own[i] : share + extra[i % seen];
+}
+
+/* The same while the room goes FROM one width TO another and so much of that is DONE: every column goes
+ * straight to the width it will have. */
+void
+banyan_widths_between (const BanyanWidths *self, int from, int to, double done, guint n, int *widths)
+{
+  int start[BANYAN_COLUMNS_MAX];
+
+  banyan_widths_fill (self, from, n, start);
+  banyan_widths_fill (self, to, n, widths);
+  for (guint i = 0; i < n; i++)
+    widths[i] = start[i] + (int) ((widths[i] - start[i]) * done);
 }
 
 /* COLUMN is given WIDTH by its edge; WIDTHS are those of the columns when that began. */

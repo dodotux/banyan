@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The window of Banyan. It holds one pane, and nothing about a folder itself; the path, the toolbar and
- * the panels at the sides come next.
+ * The window of Banyan: the toolbar, one pane and the status line in a frame. It holds nothing about a
+ * folder itself; what stands around the pane shows what the pane says.
  */
 #include "banyan-window.h"
+#include "banyan-frame.h"
 #include "banyan-pane.h"
+#include "banyan-status.h"
+#include "banyan-toolbar.h"
 #include "banyan-view.h"
 
 struct _BanyanWindow
@@ -13,17 +16,24 @@ struct _BanyanWindow
   GtkApplicationWindow parent_instance;
 
   GtkWidget *pane;
+  GtkWidget *status;
 };
 
 G_DEFINE_FINAL_TYPE (BanyanWindow, banyan_window, GTK_TYPE_APPLICATION_WINDOW)
 
 static void
-window_update_title (BanyanWindow *self)
+window_pane_changed (BanyanWindow *self)
 {
-  GFile *dir = banyan_pane_get_dir (BANYAN_PANE (self->pane));
-  g_autofree char *title = dir != NULL ? banyan_dir_title (dir) : g_strdup ("Banyan");
+  GFile *dir;
+  g_autofree char *title = NULL;
 
+  if (self->status == NULL)
+    return;
+  dir = banyan_pane_get_dir (BANYAN_PANE (self->pane));
+  title = banyan_dir_title (dir);
+  /* For the list of windows: the window itself shows the path. */
   gtk_window_set_title (GTK_WINDOW (self), title);
+  banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
 }
 
 /* A folder is shown; of a file, the folder it is in, with the file selected. */
@@ -36,6 +46,13 @@ banyan_window_show_location (BanyanWindow *self, GFile *location)
 }
 
 static void
+window_is_active (BanyanWindow *self)
+{
+  if (self->status != NULL && gtk_window_is_active (GTK_WINDOW (self)))
+    banyan_status_refresh (BANYAN_STATUS (self->status));
+}
+
+static void
 banyan_window_map (GtkWidget *widget)
 {
   GTK_WIDGET_CLASS (banyan_window_parent_class)->map (widget);
@@ -44,17 +61,36 @@ banyan_window_map (GtkWidget *widget)
 }
 
 static void
+banyan_window_dispose (GObject *object)
+{
+  BanyanWindow *self = BANYAN_WINDOW (object);
+
+  /* They go with the content of the window, and what is said on the way is not for them. */
+  self->pane = self->status = NULL;
+  G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
+}
+
+static void
 banyan_window_class_init (BanyanWindowClass *klass)
 {
+  G_OBJECT_CLASS (klass)->dispose = banyan_window_dispose;
   GTK_WIDGET_CLASS (klass)->map = banyan_window_map;
 }
 
 static void
 banyan_window_init (BanyanWindow *self)
 {
+  GtkWidget *none = gtk_header_bar_new ();
+
   gtk_window_set_title (GTK_WINDOW (self), "Banyan");
   gtk_window_set_default_size (GTK_WINDOW (self), 960, 600);
-  gtk_widget_set_size_request (GTK_WIDGET (self), 480, 320);
+  /* A title bar that is not seen: the window has a frame of its own and none from the compositor, and the
+   * toolbar can stand right of the sidebar, where a title bar cannot. */
+  gtk_widget_set_visible (none, FALSE);
+  gtk_window_set_titlebar (GTK_WINDOW (self), none);
+  gtk_widget_add_css_class (GTK_WIDGET (self), "banyan");
+  /* The corners are round. */
+  gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
 }
 
 BanyanWindow *
@@ -62,10 +98,15 @@ banyan_window_new (GtkApplication *application, GSettings *settings)
 {
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
+  GtkWidget *frame;
 
   self->pane = banyan_pane_new (settings);
-  g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_update_title), self, G_CONNECT_SWAPPED);
-  gtk_window_set_child (GTK_WINDOW (self), self->pane);
+  self->status = banyan_status_new ();
+  g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);
+  g_signal_connect (self, "notify::is-active", G_CALLBACK (window_is_active), NULL);
+  frame = banyan_frame_new (banyan_toolbar_new (), self->pane, self->status);
+  g_signal_connect_object (frame, "slide", G_CALLBACK (banyan_pane_slide), self->pane, G_CONNECT_SWAPPED);
+  gtk_window_set_child (GTK_WINDOW (self), frame);
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
   return self;
 }

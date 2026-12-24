@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * What a pane needs of a view, whichever it is. Signals: "changed", another folder is shown or something
- * else is selected; "activate", with a file that is not a folder: it is to be opened by its application.
+ * What a pane needs of a view, whichever it is. Signals: "changed", another folder is shown, something
+ * else is selected or the keys go to other files; "activate", with a file that is not a folder: it is to
+ * be opened by its application.
  */
 #include "banyan-view.h"
 
@@ -59,6 +60,16 @@ banyan_view_take_focus (BanyanView *self)
   g_return_if_fail (BANYAN_IS_VIEW (self));
 
   BANYAN_VIEW_GET_IFACE (self)->take_focus (self);
+}
+
+/* A panel beside the view is on its way: the view had the width FROM and will have TO, and so much of that
+ * is DONE, 1 for all of it. */
+void
+banyan_view_slide (BanyanView *self, int from, int to, double done)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->slide (self, from, to, done);
 }
 
 void

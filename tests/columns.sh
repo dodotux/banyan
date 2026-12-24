@@ -134,9 +134,10 @@ else fail "an arrow held down: $passed folders passed, $opened read"; fi
 expect "the last of them is open" "columns 'Home/many/$last'"
 
 from_here; super 1
-expect "a narrow window shows two columns" "room 500: 250 250"
+# Its frame takes a pixel on each side.
+expect "a narrow window shows two columns" "room 498: 249 249"
 from_here; super 2
-expect "a wide one shows four" "room 1200: 300 300 300 300"
+expect "a wide one shows four" "room 1198: 300 300 299 299"
 finish_window
 
 start "$bin" "$w/home/deep/1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18"

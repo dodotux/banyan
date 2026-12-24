@@ -3,7 +3,7 @@
 /*
  * One place the user is in: a folder, the view that shows it and what is selected there. All of that
  * belongs to the pane and nothing of it to the window, so that a second pane can stand beside the first
- * one day. Signal: "changed", another folder or another selection.
+ * one day. Signal: "changed", another folder, another selection or other files the keys go to.
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
@@ -84,6 +84,22 @@ banyan_pane_get_dir (BanyanPane *self)
   g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
 
   return banyan_view_get_dir (BANYAN_VIEW (self->view));
+}
+
+/* The files of the active column. */
+GtkSelectionModel *
+banyan_pane_get_selection (BanyanPane *self)
+{
+  g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
+
+  return banyan_view_get_selection (BANYAN_VIEW (self->view));
+}
+
+/* A panel beside the pane is on its way: banyan_view_slide(). */
+void
+banyan_pane_slide (BanyanPane *self, int from, int to, double done)
+{
+  banyan_view_slide (BANYAN_VIEW (self->view), from, to, done);
 }
 
 static void

@@ -20,6 +20,7 @@ typedef struct
 
 guint banyan_widths_seen (int room);
 void banyan_widths_fill (const BanyanWidths *self, int room, guint n, int *widths);
+void banyan_widths_between (const BanyanWidths *self, int from, int to, double done, guint n, int *widths);
 void banyan_widths_drag (BanyanWidths *self, guint column, const int *widths, int width);
 void banyan_widths_release (BanyanWidths *self, guint column);
 void banyan_widths_shift (BanyanWidths *self, int by);

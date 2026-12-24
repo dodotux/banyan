@@ -26,6 +26,13 @@ static const char colors[] =
 /* A row is as high as its cell. Its stripes go by its number: the list uses the same rows again and again,
  * so :nth-child() would change as it scrolls. */
 static const char rules[] =
+  "window.banyan { background: @window_bg_color; color: @window_fg_color; }"
+  "bar { background: @headerbar_bg_color; color: @headerbar_fg_color; }"
+  "bar > windowhandle > box { padding: 0 4px 0 8px; border-spacing: 4px; }"
+  "bar .items { border-spacing: 4px; }"
+  "status { background: @window_bg_color; border-top: 1px solid @chamarel_line; color: @chamarel_muted; }"
+  "status > box { padding: 0 10px; border-spacing: 10px; }"
+  "window.banyan:backdrop bar, window.banyan:backdrop status { background: @headerbar_backdrop_color; }"
   "columns { background: @view_bg_color; color: @view_fg_color; }"
   "column { border-right: 1px solid @chamarel_line; }"
   "column.stale { opacity: .45; }"

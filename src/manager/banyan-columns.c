@@ -57,6 +57,8 @@ struct _BanyanColumns
   gboolean allocating;
   gboolean reveal; /* at the next layout, at once */
   int last_width;
+  int room_from, room_to; /* while a panel beside the view is on its way */
+  double room_done;       /* 1: none is */
   guint slide_id;
   gint64 slide_start;
   double slide_from, slide_to;
@@ -114,7 +116,10 @@ columns_width (BanyanColumns *self, int room, int *widths)
 {
   int total = 0;
 
-  banyan_widths_fill (&self->widths, room, self->chain->len, widths);
+  if (self->room_done < 1)
+    banyan_widths_between (&self->widths, self->room_from, self->room_to, self->room_done, self->chain->len, widths);
+  else
+    banyan_widths_fill (&self->widths, room, self->chain->len, widths);
   for (guint i = 0; i < self->chain->len; i++)
     total += widths[i];
   return total;
@@ -218,7 +223,7 @@ banyan_columns_size_allocate (GtkWidget *widget, int width, int height, int base
       columns_stop_slide (self);
       value = reveal_position (self, width, value);
     }
-  if (width != self->last_width)
+  if (width != self->last_width && self->room_done >= 1)
     {
       int seen[BANYAN_COLUMNS_MAX];
       g_autoptr (GString) text = g_string_new (NULL);
@@ -580,6 +585,7 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
   if (i < 0 || i == self->active)
     return;
   columns_set_active (self, i);
+  banyan_view_changed (BANYAN_VIEW (self));
   columns_reveal (self);
 }
 
@@ -704,6 +710,7 @@ columns_enter (BanyanColumns *self)
   if (link_at (self, self->active + 1) == NULL)
     return;
   columns_focus (self, self->active + 1, TRUE);
+  banyan_view_changed (BANYAN_VIEW (self));
   columns_reveal (self);
 }
 
@@ -732,7 +739,10 @@ columns_leave (BanyanColumns *self)
       columns_changed (self);
     }
   else
-    columns_focus (self, self->active - 1, FALSE);
+    {
+      columns_focus (self, self->active - 1, FALSE);
+      banyan_view_changed (BANYAN_VIEW (self));
+    }
   columns_reveal (self);
 }
 
@@ -875,12 +885,23 @@ banyan_columns_take_focus (BanyanView *view)
 }
 
 static void
+banyan_columns_slide (BanyanView *view, int from, int to, double done)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  self->room_from = from;
+  self->room_to = to;
+  self->room_done = done;
+}
+
+static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
   iface->open = banyan_columns_open;
   iface->get_dir = banyan_columns_get_dir;
   iface->get_selection = banyan_columns_get_selection;
   iface->take_focus = banyan_columns_take_focus;
+  iface->slide = banyan_columns_slide;
 }
 
 /* The widget */
@@ -938,6 +959,7 @@ banyan_columns_init (BanyanColumns *self)
   self->chain = g_array_new (FALSE, TRUE, sizeof (Link));
   g_array_set_clear_func (self->chain, link_clear);
   self->drag_column = -1;
+  self->room_done = 1;
   gtk_widget_set_overflow (widget, GTK_OVERFLOW_HIDDEN);
   self->position = g_object_ref_sink (gtk_adjustment_new (0, 0, 0, 0, 0, 0));
   g_signal_connect_object (self->position, "value-changed", G_CALLBACK (columns_scrolled_to), self, G_CONNECT_SWAPPED);

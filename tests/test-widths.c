@@ -3,6 +3,8 @@
 /* The widths of the columns: no window needed. */
 #include "banyan-widths.h"
 
+#include <string.h>
+
 static char *
 widths (const BanyanWidths *own, int room, guint n)
 {
@@ -38,6 +40,31 @@ test_window (void)
   g_assert_cmpuint (banyan_widths_seen (100000), ==, BANYAN_COLUMNS_MAX);
   /* No pixel is lost. */
   ASSERT_WIDTHS (&none, 962, 3, "321 321 320");
+  /* Nor anywhere along the row: any three side by side fill the window. */
+  ASSERT_WIDTHS (&none, 958, 7, "320 319 319 320 319 319 320");
+}
+
+/* While a panel comes the columns go straight to their widths: four of them until then share for three. */
+static void
+test_between (void)
+{
+  BanyanWidths none = { 0 };
+  int now[4], before[4];
+
+  banyan_widths_between (&none, 1100, 840, 0, 4, now);
+  g_assert_cmpint (now[0], ==, 275);
+  banyan_widths_between (&none, 1100, 840, 1, 4, now);
+  g_assert_cmpint (now[0], ==, 280);
+  g_assert_cmpint (now[3], ==, 280);
+  for (int i = 0; i <= 100; i++)
+    {
+      memcpy (before, now, sizeof now);
+      banyan_widths_between (&none, 960, 700, i / 100.0, 4, now);
+      if (i > 0)
+        g_assert_cmpint (before[0] - now[0], <=, 2);
+      g_assert_cmpint (now[0], <=, 320);
+      g_assert_cmpint (now[0], >=, 233);
+    }
 }
 
 /* A column is as wide in any company. */
@@ -114,6 +141,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/widths/window", test_window);
+  g_test_add_func ("/widths/between", test_between);
   g_test_add_func ("/widths/depth", test_depth);
   g_test_add_func ("/widths/drag", test_drag);
   g_test_add_func ("/widths/shift", test_shift);

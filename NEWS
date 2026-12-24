@@ -9,3 +9,5 @@ Banyan 0.1.0 (not released)
 - Miller columns: a folder opens beside the one it is in, with the way to it in sight; widths that follow
   the window and can be dragged; folders that are empty, closed or gone say so. The settings of the view,
   org.dodotux.banyan.view.
+- A window of its own making: a toolbar in place of the title bar, and a line with the number of files, of
+  those selected, and the free space. In the colours of any theme.

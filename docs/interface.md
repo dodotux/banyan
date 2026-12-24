@@ -134,6 +134,16 @@ line for every key from the first day.
   only in the first step), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
   read only).
 
+## The window
+
+- **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
+  a double click there maximizes it; the buttons of the window stand where the setting of GTK
+  (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+- **The status line** tells of the active column how many files it shows and how many are selected, and the
+  free space of the disk the open folder is on, asked for when another folder is opened and when the user
+  comes back to the window.
+- Any theme will do. The colours a theme does not name are made from those every GTK theme has.
+
 ## Keys
 
 Only this table is promised in the first step.

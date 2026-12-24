@@ -12,5 +12,7 @@ G_DECLARE_FINAL_TYPE (BanyanPane, banyan_pane, BANYAN, PANE, GtkWidget)
 GtkWidget *banyan_pane_new (GSettings *settings);
 void banyan_pane_show_location (BanyanPane *self, GFile *location);
 GFile *banyan_pane_get_dir (BanyanPane *self);
+GtkSelectionModel *banyan_pane_get_selection (BanyanPane *self);
+void banyan_pane_slide (BanyanPane *self, int from, int to, double done);
 
 G_END_DECLS
