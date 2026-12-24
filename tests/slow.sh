@@ -42,7 +42,8 @@ for l in a-link z-link; do ln -s end "$home/links/$l"; done
 # Another text than theirs: what leads to the same place is asked about once.
 ln -s ./end "$home/links/m.hunglink"
 # A list longer than the window, with a link that is known to be a folder only after a while.
-mkdir -p "$home/long" "$home/way"
+mkdir -p "$home/long" "$home/way" "$home/broken"
+ln -s later "$home/broken/lnk.slowstat"
 ln -s ../links/end "$home/long/f30x.slowstat"; ln -s ../links/end "$home/way/lnk.slowstat"
 for i in $(seq 10 60); do : >"$home/long/f$i"; done
 
@@ -112,6 +113,15 @@ from_here; wtype -s 50 -M alt -k Left -m alt -s 30
 expect "and is a step of the user" "path 'Home/way'"
 refuse "that leads back" "path 'Home/quick'"
 sleep 0.3; refuse "and stays there" "path 'Home/way/lnk.slowstat'"
+go "~/broken"; expect "a link that leads nowhere" "folder 'broken' ready"
+go "~/quick"; expect "a step after it" "path 'Home/quick'"
+sleep 0.3; from_here; wtype -s 50 -M alt -k Left -m alt -s 30
+expect "and back" "steps: back, forward" "folder 'broken' ready"
+# Broken is what cannot be looked at in three ways, a second each.
+sleep 0.3; type "lnk"; expect "the link" "selected 'lnk.slowstat'"
+sleep 4; from_here; mkdir "$h/broken/later"
+expect "what it leads to is made by another program" "columns 'Home/broken/lnk.slowstat'"
+refuse "that is no step of the user" "no forward"
 go "~/quick"
 expect "a folder to keep" "path 'Home/quick'"
 ctrl d

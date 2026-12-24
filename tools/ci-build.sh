@@ -49,7 +49,8 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	for t in $tests; do
 		with=
 		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;
-		keep | rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;; esac
+		keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
+		rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
 		(sh "/src/tests/$t.sh" /usr/bin/banyan $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done
 	wait

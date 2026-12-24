@@ -111,9 +111,9 @@ index_of (BanyanColumns *self, BanyanColumn *column)
 static BanyanChange
 columns_how (BanyanColumns *self, BanyanFile *file)
 {
-  /* That its disk takes its time does not make it the disk's doing. */
+  /* That its disk takes its time does not make it the disk's doing; nor is it what the user asks for now. */
   if (file != NULL && file == self->link)
-    return self->link_how;
+    return self->link_how == BANYAN_CHANGE_WALK ? BANYAN_CHANGE_ARRIVED : BANYAN_CHANGE_CAME;
   if (self->by_disk)
     return BANYAN_CHANGE_DISK;
   if (self->arriving)
@@ -579,6 +579,9 @@ column_updated (BanyanColumns *self, BanyanColumn *column)
   self->by_disk = TRUE;
   columns_look_again (self, column);
   self->by_disk = FALSE;
+  /* A link that is known by now has been opened, or is no folder; what becomes of it later the disk does. */
+  if (self->link != NULL && banyan_file_get_kind (self->link) != BANYAN_KIND_LINK)
+    g_clear_object (&self->link);
   /* What is selected may have another name by now, though nothing else has changed. While a key rests, what
    * is selected may be a folder on the way to be opened. */
   if (index_of (self, column) >= 0 && !self->opening && self->rest_id == 0)

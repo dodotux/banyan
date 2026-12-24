@@ -6,18 +6,20 @@
 # session of its own (tests/session.sh), with a mouse that can hold its button (tests/pointer.c). Of a folder
 # that is in two sections the clicked row is marked; a click counts once, and not at all when it is let go
 # beside the row; what a folder is asked to be twice it is where it was, and where it is dragged it goes; the
-# focus and the place in the list stay when something in it changes; what fails is said in one window.
+# focus and the place in the list stay when something in it changes; what fails is said in one window; and a disk
+# that is asked for is waited for though a link that was selected before that opens meanwhile.
 #
-# Usage: tests/rows.sh BANYAN FAKE_DISKS POINTER   BANYAN: the program to test; FAKE_DISKS, POINTER: built from
-#        tests/fake-disks.c and tests/pointer.c
+# Usage: tests/rows.sh BANYAN FAKE_DISKS POINTER SLOW_DISK   BANYAN: the program to test; the others: built from
+#        tests/fake-disks.c, tests/pointer.c and tests/slow-disk.c
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 3 ] && [ -x "$1" ] && [ -f "$2" ] && [ -x "$3" ] || { echo "rows.sh: usage: tests/rows.sh BANYAN FAKE_DISKS POINTER" >&2; exit 2; }
+[ "$#" = 4 ] && [ -x "$1" ] && [ -f "$2" ] && [ -x "$3" ] && [ -f "$4" ] || { echo "rows.sh: usage: tests/rows.sh BANYAN FAKE_DISKS POINTER SLOW_DISK" >&2; exit 2; }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 fake=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 hand=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
-export fake hand
+slow=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+export fake hand slow
 me=rows.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -61,7 +63,7 @@ back_tab() { wtype -s 50 -M shift -k ISO_Left_Tab -m shift -s 30; sleep 0.1; }
 said_times() { tail -n "+$((mark + 1))" "$w/out" | grep -cF -- "$1"; }
 once() { sleep 0.5; [ "$(said_times "$2")" = 1 ] || fail "$1: $(said_times "$2") times"; echo "PASS $1" >>"$w/results"; }
 
-start env LD_PRELOAD="$fake" ASAN_OPTIONS=verify_asan_link_order=0 "$bin"
+start env LD_PRELOAD="$slow:$fake" ASAN_OPTIONS=verify_asan_link_order=0 "$bin"
 expect "the sidebar" "sidebar [places] Home [favorites] one two [devices] System% No!" "folder 'home' ready: 3 files"
 super 1; sleep 0.4
 # The rows of the first column: 33 + 28 + 4, each 24 high.
@@ -77,6 +79,16 @@ expect "or that of the other" "here is 'two' [favorites]"
 point 60 "$(row No)"; from_here; click; click
 expect "a disk that is refused" "message 'Cannot connect"
 once "is asked once by two clicks" "message 'Connecting"
+mkdir "$h/way"; ln -s ../one "$h/way/lnk.slowstat"; printf 'b No u3 refused /x\nd Mute u4 silent /y\n' >"$FAKE_DISKS"
+expect "a disk that never answers" "[devices] System% No! Mute!"
+go "~/way"; expect "a link that takes its time" "folder 'way' ready"
+sleep 0.3; from_here; type "lnk"; expect "is selected" "selected 'lnk.slowstat'"
+visit Mute; expect "and then a disk is asked for" "message 'Connecting"
+from_here; expect "the link opens" "path 'Home/way/lnk.slowstat'"
+sleep 0.3; refuse "and the disk is still waited for" "message gone"
+visit one; expect "until something else is" "message gone"
+rm -r "$h/way"; printf 'b No u3 refused /x\n' >"$FAKE_DISKS"
+expect "as before" "[devices] System% No!"; sleep 0.3
 point 60 "$(row one)"; from_here
 hand to 60 $(($(row one) + 11)) wait 60 down wait 60 to 60 $(($(row one) + 16)) wait 60 up wait 100; sleep 0.4
 refuse "a click that is let go beside its row is none" "columns '"
@@ -125,7 +137,7 @@ expect "one more" "f39 f40 Usr [devices]"
 sleep 0.3; point 60 326; from_here; click
 expect "and it is where it was" "columns 'f$((seen + 1))'"
 
-env LD_PRELOAD="$fake" ASAN_OPTIONS=verify_asan_link_order=0 "$bin" "$h/one"; sleep 0.8
+env LD_PRELOAD="$slow:$fake" ASAN_OPTIONS=verify_asan_link_order=0 "$bin" "$h/one"; sleep 0.8
 chmod 500 "$h/.config/gtk-3.0"; from_here; ctrl d
 [ "$(id -u)" = 0 ] || once "what cannot be written one window says, not both" "message 'Cannot change the favorites: "
 chmod 700 "$h/.config/gtk-3.0"

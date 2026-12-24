@@ -37,7 +37,8 @@ foreach name : ['window', 'browse', 'columns', 'follow', 'above', 'bar', 'histor
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 endforeach
 
-test('slow', sh, args: [files('slow.sh'), banyan, shared_module('slow-disk', 'slow-disk.c', override_options: ['b_sanitize=none'])],
+slow_disk = shared_module('slow-disk', 'slow-disk.c', override_options: ['b_sanitize=none'])
+test('slow', sh, args: [files('slow.sh'), banyan, slow_disk],
   timeout: 180, env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
     'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
@@ -51,7 +52,7 @@ pointer = executable('pointer', 'pointer.c', dependencies: dependency('wayland-c
 test('keep', sh, args: [files('keep.sh'), banyan, fake_disks, pointer], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
-test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer], timeout: 180,
+test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer, slow_disk], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
 test('menu', sh, args: [files('style.sh'), executable('test-menu', 'test-menu.c', dependencies: ui)], timeout: 60,

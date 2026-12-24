@@ -25,6 +25,7 @@ typedef enum
   BANYAN_CHANGE_GO,      /* the user went there */
   BANYAN_CHANGE_WALK,    /* the user went through the files of a folder with the keys */
   BANYAN_CHANGE_ARRIVED, /* what the user went to before is read by now: a file waited for is selected */
+  BANYAN_CHANGE_CAME,    /* the user went there, and only now it is known to be a folder; other things may be asked for by now */
   BANYAN_CHANGE_DISK,    /* the disk */
 } BanyanChange;
 
