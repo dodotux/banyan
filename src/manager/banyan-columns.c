@@ -55,6 +55,8 @@ struct _BanyanColumns
   gint64 selected_time;
   gboolean by_disk;  /* what is being done now follows from the disk */
   gboolean arriving; /* or from a folder that is read at last */
+  BanyanFile *link;      /* owned; the user has selected this one, and what it leads to is not known yet */
+  BanyanChange link_how; /* by going there, or on the way through the files */
 
   GString *typed; /* the beginning of a name */
   gint64 typed_time;
@@ -105,9 +107,13 @@ index_of (BanyanColumns *self, BanyanColumn *column)
   return -1;
 }
 
+/* FILE: what opens; NULL: nothing does. */
 static BanyanChange
-columns_how (BanyanColumns *self)
+columns_how (BanyanColumns *self, BanyanFile *file)
 {
+  /* That its disk takes its time does not make it the disk's doing. */
+  if (file != NULL && file == self->link)
+    return self->link_how;
   if (self->by_disk)
     return BANYAN_CHANGE_DISK;
   if (self->arriving)
@@ -653,7 +659,7 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
   if (i < 0 || i == self->active)
     return;
   columns_set_active (self, i);
-  banyan_view_changed (BANYAN_VIEW (self), columns_how (self));
+  banyan_view_changed (BANYAN_VIEW (self), columns_how (self, NULL));
   columns_reveal (self);
 }
 
@@ -756,7 +762,8 @@ columns_follow (BanyanColumns *self, int i)
           columns_append (self, dir);
           link_at (self, (int) self->chain->len - 1)->file = g_object_ref (file);
         }
-      columns_changed (self, i == rested ? BANYAN_CHANGE_WALK : columns_how (self));
+      columns_changed (self, i == rested ? BANYAN_CHANGE_WALK : columns_how (self, file));
+      g_clear_object (&self->link);
       columns_reveal (self);
       return TRUE;
     }
@@ -770,10 +777,18 @@ columns_follow (BanyanColumns *self, int i)
 static void
 columns_go (BanyanColumns *self, int i)
 {
+  g_autoptr (BanyanFile) file = banyan_column_get_selected (column_at (self, i));
+
+  g_clear_object (&self->link);
   if (columns_follow (self, i))
     return;
+  if (file != NULL && banyan_file_get_kind (file) == BANYAN_KIND_LINK && !self->by_disk && !self->arriving)
+    {
+      self->link = g_object_ref (file);
+      self->link_how = columns_how (self, NULL);
+    }
   /* The folders are the same, what is selected is not. */
-  banyan_view_changed (BANYAN_VIEW (self), columns_how (self));
+  banyan_view_changed (BANYAN_VIEW (self), columns_how (self, NULL));
   columns_reveal (self);
 }
 
@@ -1007,6 +1022,7 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
   if (column != NULL)
     banyan_view_leaving (view);
   columns_forget_rest (self);
+  g_clear_object (&self->link);
   self->opening = TRUE;
   if (place->root != NULL && (g_file_equal (dir, place->root) || g_file_has_prefix (dir, place->root)))
     first = g_object_ref (place->root);
@@ -1064,11 +1080,15 @@ banyan_columns_get_place (BanyanView *view)
   BanyanColumns *self = BANYAN_COLUMNS (view);
   BanyanColumn *last = column_at (self, (int) self->chain->len - 1);
   g_autofree char *selected = NULL;
+  g_autoptr (BanyanFile) file = NULL;
   BanyanPlace *place;
 
   if (last == NULL)
     return NULL;
-  selected = banyan_column_dup_selected_name (last);
+  /* A link may turn out to be a folder, and that is the next place, not this one. */
+  file = banyan_column_get_selected (last);
+  if (file == NULL || banyan_file_get_kind (file) != BANYAN_KIND_LINK)
+    selected = banyan_column_dup_selected_name (last);
   place = banyan_place_new (banyan_column_get_dir (column_at (self, 0)), banyan_column_get_dir (last), selected);
   place->above = self->chain->len - 1 - (guint) self->active;
   for (guint i = 0; i < self->chain->len; i++)
@@ -1175,6 +1195,7 @@ banyan_columns_dispose (GObject *object)
 
   g_clear_handle_id (&self->rest_id, g_source_remove);
   self->opening = TRUE;
+  g_clear_object (&self->link);
   g_array_set_size (self->chain, 0);
   g_clear_pointer (&self->scrollbar, gtk_widget_unparent);
   g_clear_object (&self->position);

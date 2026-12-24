@@ -49,8 +49,10 @@ struct _BanyanColumn
   guint reading_id;
   int row_height;
 
-  double offset;    /* to scroll to once the files are there; less than 0: nowhere */
-  guint offset_id;
+  double offset;         /* where the list is to stand, until the user moves it; less than 0: wherever it does */
+  gboolean offset_given; /* it is where the user left it once, and no top of a list never seen */
+  double offset_put;     /* where it was put for that: when it is elsewhere by now, the user has moved it */
+  guint offset_id;       /* it is on its way there */
   int offset_frames;
 };
 
@@ -213,10 +215,22 @@ column_scroll_back (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
       return G_SOURCE_CONTINUE;
     }
   gtk_adjustment_set_value (column_scroll (self), self->offset);
-  g_debug ("scrolled back to %d", (int) gtk_adjustment_get_value (column_scroll (self)));
+  self->offset_put = gtk_adjustment_get_value (column_scroll (self));
+  g_debug ("scrolled back to %d", (int) self->offset_put);
   self->offset_id = 0;
-  self->offset = -1;
+  /* What the links lead to moves them to the folders, above what is seen. */
+  if (!banyan_folder_awaits_links (self->folder))
+    self->offset = -1;
   return G_SOURCE_REMOVE;
+}
+
+static void
+column_stand_again (BanyanColumn *self)
+{
+  if (self->offset_id != 0)
+    return;
+  self->offset_frames = 0;
+  self->offset_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), column_scroll_back, NULL, NULL);
 }
 
 static void
@@ -224,13 +238,30 @@ column_start_scrolling_back (BanyanColumn *self)
 {
   if (self->offset < 0 || self->offset_id != 0 || !banyan_column_is_ready (self))
     return;
-  self->offset_frames = 0;
-  self->offset_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), column_scroll_back, NULL, NULL);
+  /* A new list is at its top, and stays there for as long as its links are not known. */
+  if (!self->offset_given && gtk_adjustment_get_value (column_scroll (self)) == 0)
+    {
+      self->offset_put = 0;
+      if (!banyan_folder_awaits_links (self->folder))
+        self->offset = -1;
+      return;
+    }
+  column_stand_again (self);
+}
+
+/* A scrollbar that is dragged says nothing but this. */
+static void
+column_look_where_it_is (BanyanColumn *self)
+{
+  if (self->offset >= 0 && self->offset_id == 0 && banyan_column_is_ready (self)
+      && gtk_adjustment_get_value (column_scroll (self)) != self->offset_put)
+    column_forget_offset (self);
 }
 
 double
 banyan_column_get_offset (BanyanColumn *self)
 {
+  column_look_where_it_is (self);
   return self->offset >= 0 ? self->offset : gtk_adjustment_get_value (column_scroll (self));
 }
 
@@ -240,6 +271,7 @@ banyan_column_set_offset (BanyanColumn *self, double offset)
 {
   column_forget_offset (self);
   self->offset = offset;
+  self->offset_given = TRUE;
   column_start_scrolling_back (self);
 }
 
@@ -266,6 +298,9 @@ column_place (BanyanColumn *self)
     {
       g_clear_pointer (&self->select, g_free);
       self->select_first = FALSE;
+      /* It may be anywhere in the list, and is to be seen. */
+      if (!self->offset_given)
+        column_forget_offset (self);
       column_place_at (self, position);
     }
   else if (self->select_first && ready && column_n_files (self) > 0)
@@ -300,6 +335,10 @@ column_items_changed (BanyanColumn *self)
 {
   if (banyan_folder_get_state (self->folder) == BANYAN_FOLDER_READING || self->select != NULL || self->select_first)
     column_place (self);
+  /* The list would keep what it shows in its place, and hide what has come above it. */
+  column_look_where_it_is (self);
+  if (self->offset >= 0 && banyan_column_is_ready (self))
+    column_stand_again (self);
   column_update_page (self);
 }
 
@@ -492,7 +531,6 @@ banyan_column_init (BanyanColumn *self)
   GtkWidget *scrolled = gtk_scrolled_window_new ();
   GtkEventController *controller;
 
-  self->offset = -1;
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
                                   GTK_ORIENTATION_VERTICAL);
   self->heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -755,7 +793,7 @@ banyan_column_take_focus_back (BanyanColumn *self)
   double offset = gtk_adjustment_get_value (scroll);
 
   banyan_column_take_focus (self, FALSE);
-  if (self->offset >= 0)
+  if (self->offset >= 0 && (self->offset_id != 0 || !banyan_column_is_ready (self)))
     return;
   /* The list takes a value as the place to stay at only when it is another one. */
   gtk_adjustment_set_value (scroll, offset > 0 ? offset - 1 : 1);

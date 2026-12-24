@@ -6,8 +6,8 @@
 # (tests/session.sh), with tests/slow-disk.c in place of two calls of libc, and what banyan did read from its
 # debug lines. The window can be used before its first folder has answered; what is asked for while a folder
 # is being read is not lost when that is there at last; what the user did not wait for does not come later;
-# a path that is changed while the disk is asked about it is not gone to; a link to a disk that never answers
-# holds neither the folder it is in nor the way that goes through it; the main thread asks no disk; and what the
+# a path that is changed while the disk is asked about it is not gone to; a link that takes its time moves no
+# list the user has not touched, and opens as a step of the user; one to a disk that never answers holds neither the folder it is in nor the way that goes through it; the main thread asks no disk; and what the
 # user asked for last is written before the program ends.
 #
 # Usage: tests/slow.sh BANYAN SLOW_DISK   BANYAN: the program to test; SLOW_DISK: the library built from
@@ -38,7 +38,13 @@ mkdir -p "$home/.config/gtk-3.0"
 echo "file:///usr" >"$home/marks.slowopen"
 ln -s ../../marks.slowopen "$home/.config/gtk-3.0/bookmarks"
 mkdir -p "$home/links/dir" "$home/links/end/of/it"
-for l in a-link m.hunglink z-link; do ln -s end "$home/links/$l"; done
+for l in a-link z-link; do ln -s end "$home/links/$l"; done
+# Another text than theirs: what leads to the same place is asked about once.
+ln -s ./end "$home/links/m.hunglink"
+# A list longer than the window, with a link that is known to be a folder only after a while.
+mkdir -p "$home/long" "$home/way"
+ln -s ../links/end "$home/long/zz.slowstat"; ln -s ../links/end "$home/way/lnk.slowstat"
+for i in $(seq 10 60); do : >"$home/long/f$i"; done
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -85,6 +91,20 @@ go "~/links/m.hunglink/of"
 expect "the way through a link that never answers" "path 'Home/links/m.hunglink/of'"
 sleep 0.8
 refuse "stays open" "columns 'Home/links'"
+go "~/long"
+expect "a folder that is listed before its link is known" "folder 'long' ready: 52 files"
+sleep 1.4; go "~/quick"
+expect "stays at its top when that comes above" "path 'Home/quick'" "left, scrolled to 0"
+refuse "and nowhere else" "left, scrolled to 2"
+go "~/way"
+expect "a folder with such a link" "folder 'way' ready: 1 files"
+from_here; type "lnk"
+expect "which is selected" "selected 'lnk.slowstat'"
+expect "opens once it is known" "path 'Home/way/lnk.slowstat'"
+from_here; wtype -s 50 -M alt -k Left -m alt -s 30
+expect "and is a step of the user" "path 'Home/way'"
+refuse "that leads back" "path 'Home/quick'"
+sleep 0.3; refuse "and stays there" "path 'Home/way/lnk.slowstat'"
 go "~/quick"
 expect "a folder to keep" "path 'Home/quick'"
 ctrl d
