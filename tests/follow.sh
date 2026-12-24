@@ -9,7 +9,7 @@
 # opens, a folder that becomes a file closes. After the selected file is deleted Down goes to the next
 # one. Enter goes where the focus is. What is open is what is selected, however fast the keys come. A
 # folder made after it was asked for is one of its parent's like any other. A large folder can be entered
-# and left while it is being read.
+# and left while it is being read. Going back to a folder that is a file by now leads to the one it is in.
 #
 # Usage: tests/follow.sh BANYAN   BANYAN: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
@@ -32,7 +32,7 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 home=$work/home
 mkdir -p "$home/same/foo/in" "$home/same/zed" "$home/far/a/b/c/d" "$home/busy/a/b/c" "$home/kind/a" "$home/kind/z" \
 	"$home/focus/a/in-a" "$home/focus/b/in-b" "$home/fast/a/in" "$home/fast/b/in" "$home/fast/c/in" "$home/later" \
-	"$home/del"
+	"$home/del" "$home/turned/one/two"
 : >"$home/kind/x"
 : >"$home/far/a/b/c/d/f1"
 (cd "$home/del" && touch f01 f02 f03 f04 f05)
@@ -109,6 +109,26 @@ next "$h/fast" "three folders"
 key Home; sleep 0.3
 from_here; wtype -s 80 -k Down -s 60 -k Down -s 15 -k Tab -s 15 -k Down -s 60
 expect "keys that leave a column before it rested: what is selected there is open" "selected 'c'" "columns 'Home/fast/c'"
+
+next "$h/later" "where the way begins"
+go() { from_here; wtype -s 50 -M ctrl -k l -m ctrl -s 50 "$1" -k Return -s 30; }
+back() { from_here; wtype -s 50 -M alt -k Left -m alt -s 30; }
+go "~/turned/one/two"
+expect "a folder to come back to" "path 'Home/turned/one/two'"
+# With the folder it is in still open, and with that read anew.
+for there in "~/turned" "/"; do
+	go "$there"
+	expect "from there to $there" "path '"
+	sleep 0.3
+	rmdir "$h/turned/one/two"; : >"$h/turned/one/two"
+	sleep 0.5; back
+	expect "back to what is a file by now: the folder it is in opens" "path 'Home/turned/one'"
+	sleep 0.4; from_here; rm "$h/turned/one/two"; mkdir "$h/turned/one/two"
+	expect "it is a folder again" "path 'Home/turned/one/two'"
+done
+rmdir "$h/turned/one/two"; sleep 0.4
+back
+expect "and back goes on from there, not to the same place" "path 'Home/later'"
 
 # The large folder is ready while the key has not rested; which size takes that long depends on the machine.
 for size in $sizes; do

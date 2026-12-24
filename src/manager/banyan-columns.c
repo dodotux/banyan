@@ -568,7 +568,12 @@ column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
     return;
   if (!held)
     {
+      gboolean by_disk = self->by_disk;
+
+      /* A name on the way to an open folder was found at last: what is not as it was then, the disk did. */
+      self->by_disk = by_disk || (!by_user && link_at (self, i + 1) != NULL);
       columns_go (self, i);
+      self->by_disk = by_disk;
       return;
     }
   /* What stands to the right belongs to a row passed by. */
@@ -927,9 +932,11 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
   columns_focus (self, MAX (0, (int) self->chain->len - 1 - (int) place->above), FALSE);
   columns_changed (self, BANYAN_CHANGE_GO);
   columns_reveal (self);
-  /* A folder selected in the last column opens, as one selected by hand does. */
-  if (place->selected != NULL)
+  /* What was a folder may be a file by now, and the other way round. */
+  self->by_disk = TRUE;
+  if (!columns_follow (self, 0) && place->selected != NULL)
     columns_follow (self, (int) self->chain->len - 1);
+  self->by_disk = FALSE;
 }
 
 static BanyanPlace *

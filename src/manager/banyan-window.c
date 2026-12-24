@@ -18,11 +18,11 @@ struct _BanyanWindow
 
   GtkWidget *pane;
   GtkWidget *path;
+  GtkWidget *status;
   GSimpleAction *back;
   GSimpleAction *forward;
   guint focus_id;
-  gboolean focus_files;
-  GtkWidget *status;
+  gboolean focus_files; /* wherever the focus is by then */
 };
 
 G_DEFINE_FINAL_TYPE (BanyanWindow, banyan_window, GTK_TYPE_APPLICATION_WINDOW)
