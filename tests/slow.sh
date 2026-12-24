@@ -6,7 +6,8 @@
 # (tests/session.sh), with tests/slow-disk.c in place of two calls of libc, and what banyan did read from its
 # debug lines. The window can be used before its first folder has answered; what is asked for while a folder
 # is being read is not lost when that is there at last; what the user did not wait for does not come later;
-# a path that is changed while the disk is asked about it is not gone to.
+# a path that is changed while the disk is asked about it is not gone to; a link to a disk that never answers
+# holds neither the folder it is in nor the way that goes through it; and the main thread asks no disk.
 #
 # Usage: tests/slow.sh BANYAN SLOW_DISK   BANYAN: the program to test; SLOW_DISK: the library built from
 #        tests/slow-disk.c
@@ -32,6 +33,8 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 home=$work/home
 mkdir -p "$home/first.slowstat" "$home/quick/a" "$home/quick/b" "$home/net.slowstat/x.slowdir" "$home/late.slowstat"
 : >"$home/net.slowstat/x.slowdir/file"
+mkdir -p "$home/links/dir" "$home/links/end/of/it"
+for l in a-link m.hunglink z-link; do ln -s end "$home/links/$l"; done
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -65,12 +68,24 @@ expect "a file in a folder that is still being read" "path 'Home/net.slowstat/x.
 go "~/late.slowstat"
 expect "it is there at last, while another folder is asked for" "selected 'file'"
 expect "that is not forgotten for it" "path 'Home/late.slowstat'"
+
+go "~/links"
+expect "a folder with a link that never answers is there" "folder 'links' ready: 5 files"
+from_here; type "a-l"
+expect "a link that answers is a folder" "columns 'Home/links/a-link'"
+: >"$h/links/new"; sleep 1.2; from_here; type "new"
+expect "the folder still follows the disk" "selected 'new'"
+sleep 3.5; from_here; type "z-l"
+expect "and the links after the one that hangs" "columns 'Home/links/z-link'"
 finish 1
 SESSION
 
 run_session 100 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
+# But for the settings, whose file GLib watches in a session without dconf.
+if grep "the main thread asks the disk" "$work/out" | grep -v '/\.config/glib-2\.0/'; then bad "the main thread asks no disk"
+else ok "the main thread asks no disk"; fi
 [ "$failures" = 0 ] || { echo "--- the end of banyan's output"; tail -n 12 "$work/out"; }
 echo "== $failures failed"
 [ "$failures" = 0 ]

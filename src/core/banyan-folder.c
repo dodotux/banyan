@@ -6,8 +6,11 @@
  *
  * At most one job touches the list at a time: a reading (the whole folder) or a probe (a few names that
  * changed). Changes seen while a job runs wait for its end. What the disk says about a name is asked anew
- * after each change, so the order in which changes are reported does not matter. A second job, on its
- * own, reads the icons of the files shown by rows.
+ * after each change, so the order in which changes are reported does not matter. Three more jobs, each on
+ * its own, wait for what may take long and must not hold the list: one reads the icons of the files shown
+ * by rows, one asks what the links lead to, and one begins to watch the folder, before it is first read.
+ *
+ * Nothing here asks a disk in the main thread: a disk that does not answer holds a thread, never the window.
  *
  * Signals, beside those of a list: "updated", all that one look at the disk brought is in the list, kinds
  * and names that changed in place too; "renamed", with the old name and the new one, at the moment the
@@ -47,6 +50,11 @@
 #define TRIM_MSEC 500
 /* Icons read by one job: those of the rows that fit on a screen. */
 #define DETAILS_AT_ONCE 64
+/* A link whose target has not answered for so long is left as it is and the next ones are asked about, but
+ * after so many of them no more: each holds a thread until its disk answers. */
+#define LINK_MSEC 3000
+#define LINK_LOOK_MSEC 500
+#define LINKS_STUCK_MAX 4
 
 typedef struct
 {
@@ -61,7 +69,14 @@ typedef struct
   GHashTable *renamed; /* a probe: new name -> old name */
   GPtrArray *links;    /* a probe: names of the links in the folder, NULL: they stay as they are */
   GArray *details;     /* icons: BanyanDetail */
+  GFileMonitor *monitor; /* a watch; NULL: the folder cannot be watched */
   guint64 stamp;       /* a reading, a check: banyan_folder_stamp() */
+
+  /* Links: PROBES is what to ask about. */
+  GMutex lock;      /* for the two below */
+  guint n_answered; /* so many of them, from the first on, have their answer */
+  gboolean told;    /* a delivery is on its way */
+  guint n_taken;    /* main thread only: answers that are in the list */
 } Job;
 
 /* From the thread of a job to the main one. */
@@ -104,6 +119,15 @@ struct _BanyanFolder
   Job *details_job;
   GPtrArray *details_queue;
   guint details_id;
+
+  Job *links_job;
+  GHashTable *links_queue; /* names to ask about once that job is done */
+  guint links_id;          /* looks whether it is stuck; only while there is one */
+  guint links_seen;        /* its answers when it was last looked at */
+  gint64 links_time;       /* and when there was one more of them */
+  guint links_stuck;       /* since the folder was read */
+
+  Job *watch_job;
 };
 
 enum
@@ -132,6 +156,7 @@ static guint signals[N_SIGNALS];
 static void banyan_folder_list_model_init (GListModelInterface *iface);
 static void folder_schedule_changes (BanyanFolder *self);
 static void folder_queue_details (BanyanFolder *self, BanyanFile *file);
+static void folder_ask_links (BanyanFolder *self);
 
 G_DEFINE_ENUM_TYPE (BanyanFolderState, banyan_folder_state,
                     G_DEFINE_ENUM_VALUE (BANYAN_FOLDER_READING, "reading"),
@@ -154,6 +179,7 @@ job_new (BanyanFolder *self)
   job->cancellable = g_cancellable_new ();
   job->dir = g_object_ref (self->dir);
   job->order = self->order;
+  g_mutex_init (&job->lock);
   return job;
 }
 
@@ -179,6 +205,8 @@ job_unref (gpointer data)
   g_clear_pointer (&job->renamed, g_hash_table_unref);
   g_clear_pointer (&job->links, g_ptr_array_unref);
   g_clear_pointer (&job->details, g_array_unref);
+  g_clear_object (&job->monitor);
+  g_mutex_clear (&job->lock);
   g_free (job);
 }
 
@@ -413,6 +441,10 @@ reading_delivered (gpointer data)
       folder_queue_details (self, self->shown->pdata[i]);
   if (delivery->error == NULL)
     folder_set_state (self, BANYAN_FOLDER_READY, NULL);
+  for (guint i = 0; i < self->all->len; i++)
+    if (banyan_kind_is_link (banyan_file_get_kind (self->all->pdata[i])))
+      g_hash_table_add (self->links_queue, g_strdup (banyan_file_get_name (self->all->pdata[i])));
+  folder_ask_links (self);
   g_signal_emit (self, signals[UPDATED], 0);
   folder_schedule_changes (self);
   trim_soon ();
@@ -452,10 +484,21 @@ folder_forget_changes (BanyanFolder *self)
   self->came_or_left = FALSE;
 }
 
+/* What was asked about the links is asked again after the next reading, and nothing before. */
+static void
+folder_forget_links (BanyanFolder *self)
+{
+  job_abandon (&self->links_job);
+  g_clear_handle_id (&self->links_id, g_source_remove);
+  g_hash_table_remove_all (self->links_queue);
+  self->links_stuck = 0;
+}
+
 static void
 folder_read (BanyanFolder *self)
 {
   job_abandon (&self->job);
+  folder_forget_links (self);
   folder_forget_changes (self);
   self->check = FALSE;
   self->job = job_new (self);
@@ -544,10 +587,15 @@ probe_delivered (gpointer data)
         }
       else if (probe->result == BANYAN_PROBE_FOUND)
         {
+          /* A link that is still one is what it was until it is known better. */
+          if (probe->facts.kind == BANYAN_KIND_LINK && banyan_kind_is_link (banyan_file_get_kind (file)))
+            probe->facts = *banyan_file_get_facts (file);
           if (!same_facts (banyan_file_get_facts (file), &probe->facts))
             folder_place (self, file, NULL, &probe->facts);
           g_ptr_array_add (different, g_object_ref (file));
         }
+      if (probe->result == BANYAN_PROBE_FOUND && banyan_kind_is_link (probe->facts.kind))
+        g_hash_table_add (self->links_queue, g_strdup (probe->name));
     }
 
   /* All at once: GTK goes through what is selected at every change it is told of. */
@@ -558,6 +606,7 @@ probe_delivered (gpointer data)
         banyan_file_changed (different->pdata[i]);
         folder_queue_details (self, different->pdata[i]);
       }
+  folder_ask_links (self);
   g_signal_emit (self, signals[UPDATED], 0);
   folder_schedule_changes (self);
   return G_SOURCE_REMOVE;
@@ -570,7 +619,7 @@ probe_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancell
 
   banyan_probe (job->dir, &job->order, job->probes, job->cancellable);
   if (job->links != NULL)
-    banyan_probe_links (job->dir, &job->order, job->probes, job->links, job->cancellable);
+    banyan_probe_links (job->dir, job->probes, job->links, job->cancellable);
   job_deliver (job, probe_delivered, NULL, NULL, TRUE);
   g_task_return_boolean (task, TRUE);
 }
@@ -601,6 +650,154 @@ folder_probe (BanyanFolder *self)
   self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   folder_forget_changes (self);
   job_start (self->job, probe_thread);
+}
+
+/* What the links lead to */
+
+/* Puts the answers that came into the list. Whether a link is gone or no link any more is not told by
+ * them: the folder says so itself, and knows whether the link only got another name. */
+static void
+folder_take_links (BanyanFolder *self, Job *job, guint n_answered)
+{
+  g_autoptr (GHashTable) answers = g_hash_table_new (g_str_hash, g_str_equal);
+  g_autoptr (GPtrArray) different = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr (GPtrArray) their = g_ptr_array_new (); /* BanyanProbe, one for each of them */
+
+  for (guint i = job->n_taken; i < n_answered; i++)
+    {
+      BanyanProbe *probe = &g_array_index (job->probes, BanyanProbe, i);
+
+      if (probe->result == BANYAN_PROBE_FOUND && banyan_kind_is_link (probe->facts.kind))
+        g_hash_table_insert (answers, probe->name, probe);
+    }
+  job->n_taken = n_answered;
+  for (guint i = 0; i < self->all->len && g_hash_table_size (answers) > 0; i++)
+    {
+      BanyanFile *file = self->all->pdata[i];
+      BanyanProbe *probe = g_hash_table_lookup (answers, banyan_file_get_name (file));
+
+      if (probe != NULL && banyan_kind_is_link (banyan_file_get_kind (file))
+          && !same_facts (banyan_file_get_facts (file), &probe->facts))
+        {
+          g_ptr_array_add (different, g_object_ref (file));
+          g_ptr_array_add (their, probe);
+        }
+    }
+  if (different->len == 0)
+    return;
+  for (guint i = 0; i < different->len; i++)
+    folder_place (self, different->pdata[i], NULL, &((const BanyanProbe *) their->pdata[i])->facts);
+  folder_show (self, folder_filter (self));
+  for (guint i = 0; i < different->len; i++)
+    if (banyan_file_is_wanted (different->pdata[i]))
+      {
+        banyan_file_changed (different->pdata[i]);
+        folder_queue_details (self, different->pdata[i]);
+      }
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+static gboolean
+links_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  Job *job = delivery->job;
+  g_autoptr (BanyanFolder) self = NULL;
+  guint n_answered;
+
+  if (job->folder == NULL)
+    return G_SOURCE_REMOVE;
+  self = g_object_ref (job->folder);
+  g_mutex_lock (&job->lock);
+  n_answered = job->n_answered;
+  job->told = FALSE;
+  g_mutex_unlock (&job->lock);
+  if (n_answered == job->probes->len)
+    {
+      job->folder = NULL;
+      g_clear_handle_id (&self->links_id, g_source_remove);
+      g_clear_pointer (&self->links_job, job_unref);
+    }
+  folder_take_links (self, job, n_answered);
+  folder_ask_links (self);
+  return G_SOURCE_REMOVE;
+}
+
+/* The answers are delivered together as far as they are there: one that does not come holds back none that
+ * came before it. */
+static void
+links_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+
+  for (guint i = 0; i < job->probes->len && !g_cancellable_is_cancelled (job->cancellable); i++)
+    {
+      gboolean tell;
+
+      banyan_follow_link (job->dir, &job->order, &g_array_index (job->probes, BanyanProbe, i), job->cancellable);
+      g_mutex_lock (&job->lock);
+      job->n_answered = i + 1;
+      tell = !job->told;
+      job->told = TRUE;
+      g_mutex_unlock (&job->lock);
+      if (tell)
+        job_deliver (job, links_delivered, NULL, NULL, FALSE);
+    }
+  g_task_return_boolean (task, TRUE);
+}
+
+/* No answer came for a while: the one it waits for is given up, and those after it are asked about anew. */
+static gboolean
+links_look (gpointer data)
+{
+  BanyanFolder *self = data;
+  Job *job = self->links_job;
+  guint n_answered;
+
+  g_mutex_lock (&job->lock);
+  n_answered = job->n_answered;
+  g_mutex_unlock (&job->lock);
+  if (n_answered != self->links_seen || n_answered == job->probes->len)
+    {
+      self->links_seen = n_answered;
+      self->links_time = g_get_monotonic_time ();
+      return G_SOURCE_CONTINUE;
+    }
+  if (g_get_monotonic_time () - self->links_time < LINK_MSEC * G_GINT64_CONSTANT (1000))
+    return G_SOURCE_CONTINUE;
+  self->links_id = 0;
+  g_debug ("a link does not answer: '%s'", g_array_index (job->probes, BanyanProbe, n_answered).name);
+  if (++self->links_stuck < LINKS_STUCK_MAX)
+    for (guint i = n_answered + 1; i < job->probes->len; i++)
+      g_hash_table_add (self->links_queue, g_strdup (g_array_index (job->probes, BanyanProbe, i).name));
+  job_abandon (&self->links_job);
+  folder_ask_links (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+folder_ask_links (BanyanFolder *self)
+{
+  GHashTableIter iter;
+  gpointer name;
+
+  if (self->links_job != NULL || g_hash_table_size (self->links_queue) == 0)
+    return;
+  self->links_job = job_new (self);
+  self->links_job->probes = banyan_probes_new ();
+  g_hash_table_iter_init (&iter, self->links_queue);
+  while (g_hash_table_iter_next (&iter, &name, NULL))
+    {
+      BanyanProbe probe = { .name = name };
+
+      g_array_append_val (self->links_job->probes, probe);
+      g_hash_table_iter_steal (&iter);
+    }
+  self->links_seen = 0;
+  self->links_time = g_get_monotonic_time ();
+  self->links_id = g_timeout_add (LINK_LOOK_MSEC, links_look, self);
+  g_source_set_name_by_id (self->links_id, "[banyan] folder links");
+  job_start (self->links_job, links_thread);
 }
 
 /* Looking whether a change was missed */
@@ -846,8 +1043,8 @@ folder_start_details (gpointer data)
       BanyanFile *file = self->details_queue->pdata[taken++];
       BanyanDetail detail = { 0 };
 
-      /* Its row went off the screen while it waited. */
-      if (!banyan_file_is_wanted (file))
+      /* Its row went off the screen while it waited; and what a link looks like is known with its target. */
+      if (!banyan_file_is_wanted (file) || banyan_file_get_kind (file) == BANYAN_KIND_LINK)
         continue;
       detail.file = g_object_ref (file);
       detail.name = g_strdup (banyan_file_get_name (file));
@@ -991,37 +1188,93 @@ banyan_folder_set_property (GObject *object, guint prop_id, const GValue *value,
     {
       self->order = order;
       /* Keys and facts are not kept, so a new order reads the folder again; the records stay. */
-      if (self->loaded)
+      if (self->loaded && self->watch_job == NULL)
         folder_read (self);
       g_object_notify_by_pspec (object, pspec);
     }
 }
 
-/* Renames are told from now on, also of a folder that is not read. */
-void
-banyan_folder_watch (BanyanFolder *self)
+/* Watching */
+
+static GFileMonitor *
+watch_begin (GFile *dir)
 {
   g_autoptr (GError) error = NULL;
+  GFileMonitor *monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
 
-  g_return_if_fail (BANYAN_IS_FOLDER (self));
+  if (monitor == NULL)
+    g_debug ("the folder is not watched: %s", error->message);
+  return monitor;
+}
 
-  if (self->monitor != NULL)
+static void
+folder_take_monitor (BanyanFolder *self, GFileMonitor *monitor)
+{
+  self->monitor = monitor;
+  if (monitor == NULL)
     return;
-  self->monitor = g_file_monitor_directory (self->dir, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
-  if (self->monitor == NULL)
-    {
-      g_debug ("the folder is not watched: %s", error->message);
-      return;
-    }
   g_signal_connect (self->monitor, "changed", G_CALLBACK (folder_monitor_changed), self);
   if (watched == NULL)
     watched = g_ptr_array_new ();
   g_ptr_array_add (watched, self);
 }
 
+static gboolean
+watch_delivered (gpointer data)
+{
+  Delivery *delivery = data;
+  Job *job = delivery->job;
+  g_autoptr (GFileMonitor) monitor = g_steal_pointer (&job->monitor);
+  BanyanFolder *self = job->folder;
+
+  /* A monitor nobody wants any more ends here, in the thread its changes would come to. */
+  if (self == NULL)
+    return G_SOURCE_REMOVE;
+  job->folder = NULL;
+  g_clear_pointer (&self->watch_job, job_unref);
+  folder_take_monitor (self, g_steal_pointer (&monitor));
+  if (self->loaded)
+    folder_read (self);
+  return G_SOURCE_REMOVE;
+}
+
+/* GLib begins to watch under a lock that ending any other watch needs as well: were it to wait for the disk
+ * in there, so would the main thread. So the disk is asked something else first. */
+static void
+watch_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  Job *job = data;
+
+  g_file_query_file_type (job->dir, G_FILE_QUERY_INFO_NONE, job->cancellable);
+  if (!g_cancellable_is_cancelled (job->cancellable))
+    job->monitor = watch_begin (job->dir);
+  job_deliver (job, watch_delivered, NULL, NULL, TRUE);
+  g_task_return_boolean (task, TRUE);
+}
+
+/* Renames are told from soon on, also of a folder that is not read. */
+void
+banyan_folder_watch (BanyanFolder *self)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  if (self->monitor != NULL || self->watch_job != NULL)
+    return;
+  /* The changes of another kind of folder (the trash, one on the net) come over a connection that belongs to
+   * the thread it was asked in; asking is a call to a program of this machine, not to the disk. */
+  if (!g_file_is_native (self->dir))
+    {
+      folder_take_monitor (self, watch_begin (self->dir));
+      return;
+    }
+  self->watch_job = job_new (self);
+  job_start (self->watch_job, watch_thread);
+}
+
 static void
 folder_unwatch (BanyanFolder *self)
 {
+  job_abandon (&self->watch_job);
   if (self->monitor == NULL)
     return;
   g_signal_handlers_disconnect_by_data (self->monitor, self);
@@ -1037,6 +1290,7 @@ banyan_folder_dispose (GObject *object)
 
   job_abandon (&self->job);
   job_abandon (&self->details_job);
+  folder_forget_links (self);
   g_clear_handle_id (&self->changes_id, g_source_remove);
   g_clear_handle_id (&self->details_id, g_source_remove);
   folder_unwatch (self);
@@ -1054,6 +1308,7 @@ banyan_folder_finalize (GObject *object)
   g_ptr_array_unref (self->details_queue);
   g_hash_table_unref (self->changed);
   g_hash_table_unref (self->renamed);
+  g_hash_table_unref (self->links_queue);
   g_clear_error (&self->error);
   g_clear_object (&self->dir);
   G_OBJECT_CLASS (banyan_folder_parent_class)->finalize (object);
@@ -1095,8 +1350,18 @@ banyan_folder_init (BanyanFolder *self)
   self->details_queue = g_ptr_array_new_with_free_func (g_object_unref);
   self->changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  self->links_queue = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->changes_msec = CHANGES_MSEC;
   self->changes_time = G_MININT64 / 2;
+}
+
+static void
+folder_watch_and_read (BanyanFolder *self)
+{
+  banyan_folder_watch (self);
+  /* Or once it is watched: watch_delivered(). */
+  if (self->watch_job == NULL)
+    folder_read (self);
 }
 
 /* The folder is not read yet: set the order first, then banyan_folder_load(). */
@@ -1113,15 +1378,14 @@ banyan_folder_load (BanyanFolder *self)
 
   self->loaded = TRUE;
   /* Watched before it is read, so that no change falls between the two. */
-  banyan_folder_watch (self);
-  folder_read (self);
+  folder_watch_and_read (self);
 }
 
 /* The folder is DIR now, moved there or under another name: the files keep their records. */
 void
 banyan_folder_move (BanyanFolder *self, GFile *dir)
 {
-  gboolean watched_before = self->monitor != NULL;
+  gboolean watched_before = self->monitor != NULL || self->watch_job != NULL;
 
   g_return_if_fail (BANYAN_IS_FOLDER (self));
 
@@ -1132,10 +1396,10 @@ banyan_folder_move (BanyanFolder *self, GFile *dir)
   job_abandon (&self->details_job);
   folder_unwatch (self);
   g_set_object (&self->dir, dir);
-  if (self->loaded || watched_before)
-    banyan_folder_watch (self);
   if (self->loaded)
-    folder_read (self);
+    folder_watch_and_read (self);
+  else if (watched_before)
+    banyan_folder_watch (self);
   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DIR]);
 }
 
@@ -1146,8 +1410,7 @@ banyan_folder_reload (BanyanFolder *self)
   g_return_if_fail (BANYAN_IS_FOLDER (self) && self->loaded);
 
   folder_unwatch (self);
-  banyan_folder_watch (self);
-  folder_read (self);
+  folder_watch_and_read (self);
 }
 
 GFile *
@@ -1168,11 +1431,12 @@ banyan_folder_get_error (BanyanFolder *self)
   return self->error;
 }
 
-/* The list is what the disk was last heard to be: no change waits to be looked at. */
+/* The list is what the disk was last heard to be: no change waits to be looked at. What the links lead to
+ * may still be on its way. */
 gboolean
 banyan_folder_is_settled (BanyanFolder *self)
 {
-  return self->job == NULL && g_hash_table_size (self->changed) == 0 && !self->read_again;
+  return self->job == NULL && (self->watch_job == NULL || !self->loaded) && g_hash_table_size (self->changed) == 0 && !self->read_again;
 }
 
 /* The files the folder holds and the model does not give out. */

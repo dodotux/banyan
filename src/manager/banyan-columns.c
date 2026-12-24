@@ -711,6 +711,11 @@ columns_follow (BanyanColumns *self, int i)
       BanyanColumn *column = column_at (self, i);
       g_autoptr (BanyanFile) file = banyan_column_get_selected (column);
 
+      /* A link that has not been followed yet may lead to a folder: what is open after it stays, and
+       * nothing opens. */
+      if (file != NULL && banyan_file_get_kind (file) == BANYAN_KIND_LINK && link_at (self, i + 1) != NULL
+          && is_child (column, file, banyan_column_get_dir (column_at (self, i + 1))))
+        continue;
       if (file != NULL && !banyan_file_is_folder (file))
         g_clear_object (&file);
       /* The way back past the first column closes the row at its end: only the user opens that again. */

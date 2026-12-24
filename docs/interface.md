@@ -120,7 +120,8 @@ line for every key from the first day.
   the smallest and times from the oldest; `type` is the MIME type the name suggests, the file is not
   opened for it. Files equal in what they are sorted by go by name, always ascending. A folder has no
   size and counts as the smallest. With `folders-first` folders stay first in a reversed order too. A
-  link to a folder counts as a folder; a link whose target is missing, as a file. A file that cannot be
+  link to a folder counts as a folder; a link whose target is missing, or has not answered yet, as a file. A
+  disk that does not answer holds neither the window nor the folder a link to it is in. A file that cannot be
   looked at (its disk went away) is listed all the same, with no size and no time.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
   `/org/dodotux/banyan/views/<view>/`. There is one view now, `columns`:

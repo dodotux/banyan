@@ -7,6 +7,10 @@
  * asked about each file (GLib leaves out the stat when only the name and the type are wanted, and gives a
  * symbolic link as a link when told not to follow it). Sizes and times are read only for an order that
  * needs them, file by file after the names: one that cannot be looked at is still listed.
+ *
+ * What a link leads to is not asked for here either: it may be on a disk that does not answer, and the
+ * folder is not to wait for that. A link stays BANYAN_KIND_LINK, or what it was found to be before, until
+ * banyan_follow_link() has its answer.
  */
 #include "banyan-reader.h"
 
@@ -70,38 +74,39 @@ facts_from_info (BanyanFacts *facts, GFileInfo *info)
                     + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
 }
 
-/* Asks the disk about NAME. A link takes the size and time of its target; a broken one keeps its own.
- * FACTS stay as they are when the file cannot be looked at. */
+/* Asks the disk about NAME itself: a link is a link. FACTS stay as they are when it cannot be looked at. */
 static gboolean
 look_at (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable,
          GError **error)
 {
   g_autoptr (GFile) file = g_file_get_child (dir, name);
-  g_autoptr (GFileInfo) info = NULL;
+  g_autoptr (GFileInfo) info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+                                                  cancellable, error);
+
+  if (info == NULL)
+    return FALSE;
+  facts_from_info (facts, info);
+  return TRUE;
+}
+
+/* What the link NAME leads to. It takes the size and time of its target; a broken one keeps its own. */
+static void
+look_behind (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable)
+{
+  g_autoptr (GFile) file = g_file_get_child (dir, name);
   g_autoptr (GFileInfo) target_info = NULL;
   BanyanFacts target = { 0 };
 
-  /* That it is a link is all a listing by name has to know of the link itself. */
-  if (facts->kind != BANYAN_KIND_LINK || needs_facts (order))
-    {
-      info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
-      if (info == NULL)
-        return FALSE;
-      facts_from_info (facts, info);
-    }
-  if (facts->kind != BANYAN_KIND_LINK)
-    return TRUE;
   target_info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NONE, cancellable, NULL);
   if (target_info != NULL)
     facts_from_info (&target, target_info);
   if (target_info == NULL || target.kind == BANYAN_KIND_LINK)
     {
       facts->kind = BANYAN_KIND_LINK_BROKEN;
-      return TRUE;
+      return;
     }
   target.kind = target.kind == BANYAN_KIND_FOLDER ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
   *facts = target;
-  return TRUE;
 }
 
 /* A number that is another one once a file has come to DIR, left it or changed its name there: the time
@@ -126,12 +131,16 @@ banyan_known_new (GPtrArray *files)
 
   known->files = g_ptr_array_new_full (files->len, g_object_unref);
   known->names = g_string_sized_new (32 * (gsize) files->len);
+  known->links = g_hash_table_new_full (NULL, NULL, NULL, g_free);
   for (guint i = 0; i < files->len; i++)
     {
       const char *name = banyan_file_get_name (files->pdata[i]);
 
       g_ptr_array_add (known->files, g_object_ref (files->pdata[i]));
       g_string_append_len (known->names, name, (gssize) strlen (name) + 1);
+      if (banyan_kind_is_link (banyan_file_get_kind (files->pdata[i])))
+        g_hash_table_insert (known->links, files->pdata[i],
+                             g_memdup2 (banyan_file_get_facts (files->pdata[i]), sizeof (BanyanFacts)));
     }
   return known;
 }
@@ -141,6 +150,7 @@ banyan_known_free (BanyanKnown *known)
 {
   g_ptr_array_unref (known->files);
   g_string_free (known->names, TRUE);
+  g_hash_table_unref (known->links);
   g_free (known);
 }
 
@@ -166,7 +176,7 @@ give_part (GArray *entries, const BanyanOrder *order, GString *keys, BanyanPartF
 /*
  * Reads DIR and returns its files in ORDER. A file whose name is in KNOWN (NULL: none) keeps its record.
  * PART (NULL: not wanted) is given the files read so far, sorted, when the reading takes long, and all of
- * them before the first is looked at. Returns
+ * them before the first is looked at. A link that is KNOWN is what it was before. Returns
  * NULL with ERROR when the folder cannot be opened or the reading was cancelled; when it stops halfway,
  * returns the files read before that and sets ERROR too.
  */
@@ -182,7 +192,6 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
   gint64 start = g_get_monotonic_time ();
   GError *failure = NULL;
   guint given = 0;
-  gboolean look = needs_facts (order);
 
   enumerator = g_file_enumerate_children (dir, NAME_AND_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
   if (enumerator == NULL)
@@ -210,11 +219,13 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
         break;
       name = g_file_info_get_name (info);
       facts_from_info (&entry.facts, info);
-      look = look || entry.facts.kind == BANYAN_KIND_LINK;
-      if (order->by == BANYAN_SORT_TYPE)
-        entry.facts.type = banyan_type_of_name (name, entry.facts.kind);
       if (by_name != NULL)
         entry.file = g_hash_table_lookup (by_name, name);
+      if (entry.facts.kind == BANYAN_KIND_LINK && entry.file != NULL
+          && g_hash_table_contains (known->links, entry.file))
+        entry.facts = *(const BanyanFacts *) g_hash_table_lookup (known->links, entry.file);
+      if (order->by == BANYAN_SORT_TYPE)
+        entry.facts.type = banyan_type_of_name (name, entry.facts.kind);
       if (entry.file != NULL)
         g_object_ref (entry.file);
       else
@@ -234,8 +245,8 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
         }
     }
 
-  /* A link may lead to a disk that does not answer: the names are shown before any file is looked at. */
-  if (look && failure == NULL)
+  /* A file may take its time to answer: the names are shown before any is looked at. */
+  if (needs_facts (order) && failure == NULL)
     {
       if (part != NULL && given < entries->len)
         give_part (entries, order, keys, part, data);
@@ -244,11 +255,8 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
           BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
           const char *name = keys->str + entry->name;
 
-          if (entry->facts.kind != BANYAN_KIND_LINK && !needs_facts (order))
-            continue;
-          look_at (dir, name, order, &entry->facts, cancellable, NULL);
-          if (order->by == BANYAN_SORT_TYPE)
-            entry->facts.type = banyan_type_of_name (name, entry->facts.kind);
+          if (!banyan_kind_is_link (entry->facts.kind))
+            look_at (dir, name, order, &entry->facts, cancellable, NULL);
         }
     }
 
@@ -280,6 +288,7 @@ banyan_probes_new (void)
   return probes;
 }
 
+/* Fills in what the name of PROBE is in DIR now; a link is a link. */
 static void
 probe_one (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable)
 {
@@ -326,10 +335,21 @@ link_leads_to (GFile *dir, const char *name, GCancellable *cancellable)
   return path;
 }
 
+/* The same, and when it is a link, what it leads to: that may be on a disk that does not answer. */
+void
+banyan_follow_link (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable)
+{
+  probe_one (dir, order, probe, cancellable);
+  if (probe->result != BANYAN_PROBE_FOUND || probe->facts.kind != BANYAN_KIND_LINK)
+    return;
+  look_behind (dir, probe->name, order, &probe->facts, cancellable);
+  if (order->by == BANYAN_SORT_TYPE)
+    probe->facts.type = banyan_type_of_name (probe->name, probe->facts.kind);
+}
+
 /* Adds to PROBES those of LINKS (names in DIR) that lead to a name there, by way of other links too. */
 void
-banyan_probe_links (GFile *dir, const BanyanOrder *order, GArray *probes, GPtrArray *links,
-                    GCancellable *cancellable)
+banyan_probe_links (GFile *dir, GArray *probes, GPtrArray *links, GCancellable *cancellable)
 {
   g_autoptr (GHashTable) changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   g_autoptr (GPtrArray) ends = g_ptr_array_new_full (links->len, g_free);
@@ -344,13 +364,12 @@ banyan_probe_links (GFile *dir, const BanyanOrder *order, GArray *probes, GPtrAr
       more = FALSE;
       for (guint i = 0; i < ends->len; i++)
         {
-          BanyanProbe probe = { 0 };
+          BanyanProbe probe = { .result = BANYAN_PROBE_FOUND, .facts = { .kind = BANYAN_KIND_LINK } };
 
           if (ends->pdata[i] == NULL || !g_hash_table_contains (changed, ends->pdata[i])
               || !g_hash_table_add (changed, g_strdup (links->pdata[i])))
             continue;
           probe.name = g_strdup (links->pdata[i]);
-          probe_one (dir, order, &probe, cancellable);
           g_array_append_val (probes, probe);
           more = TRUE;
         }

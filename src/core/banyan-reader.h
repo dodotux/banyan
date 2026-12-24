@@ -28,6 +28,7 @@ typedef struct
 {
   GPtrArray *files; /* owned */
   GString *names;   /* theirs, in the same order, each with its zero */
+  GHashTable *links; /* BanyanFile -> BanyanFacts: what those that are links were found to be */
 } BanyanKnown;
 
 BanyanKnown *banyan_known_new (GPtrArray *files);
@@ -43,8 +44,8 @@ GArray *banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKn
 
 GArray *banyan_probes_new (void);
 void banyan_probe (GFile *dir, const BanyanOrder *order, GArray *probes, GCancellable *cancellable);
-void banyan_probe_links (GFile *dir, const BanyanOrder *order, GArray *probes, GPtrArray *links,
-                         GCancellable *cancellable);
+void banyan_probe_links (GFile *dir, GArray *probes, GPtrArray *links, GCancellable *cancellable);
+void banyan_follow_link (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable);
 
 GArray *banyan_details_new (void);
 void banyan_read_details (GFile *dir, GArray *details, GCancellable *cancellable);
