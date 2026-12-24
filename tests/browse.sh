@@ -7,7 +7,7 @@
 # banyan did read from its debug lines. A folder opens beside the one it is in as it is selected, Right
 # and Enter go there and Left comes back; Ctrl+H shows hidden files and hides them again; gsettings
 # changes the order of an open window; Enter opens a file with the default application and never runs it;
-# a file with no application is said to have none; a second banyan hands a file to the first, which
+# a file with no application is said to have none; the first letters of a name lead to it; a second banyan hands a file to the first, which
 # selects it in its folder; the process exits with its last window. The columns: tests/columns.sh.
 #
 # Usage: tests/browse.sh BANYAN   BANYAN: the program to test
@@ -29,6 +29,8 @@ ok() { echo "PASS $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 tree=$work/home/tree
+mkdir -p "$work/home/names/Mango" "$work/home/names/mint"
+touch "$work/home/names/mint 2" "$work/home/names/apple" "$work/home/names/x"
 mkdir -p "$tree/empty" "$tree/sub" "$work/home/.local/share/applications" "$work/home/.config"
 : >"$tree/sub/inside"
 head -c 30 /dev/zero | tr '\0' a >"$tree/a.txt"
@@ -109,7 +111,24 @@ from_here
 timeout 10 "$bin" "$w/home/tree/missing" >>"$w/second" 2>&1
 expect "a path that is not there: said so" "folder 'missing' failed"
 
-finish 3
+from_here
+timeout 10 "$bin" "$w/home/names" >>"$w/second" 2>&1
+expect "a folder with names" "folder 'names' ready: 5 files"
+sleep 0.4
+from_here; type mi
+expect "letters lead to the name they begin, in any case, on the way to it too" "selected 'mint'" "columns 'Home/names/mint'"
+sleep 1.1
+from_here; type "MINT 2"
+expect "a space belongs to a name that was begun" "selected 'mint 2'"
+sleep 1.1
+from_here; type m; sleep 0.2; type m; sleep 0.2; type m
+expect "the same letter goes from name to name and round" "selected 'Mango'" "selected 'mint'" "selected 'mint 2'"
+from_here; type a
+refuse "letters that begin no name lead nowhere" "selected 'apple'"
+from_here; key Up; type a
+expect "after another key a name begins anew" "selected 'apple'"
+
+finish 4
 SESSION
 
 run_session 150 "$work/session.sh" || true

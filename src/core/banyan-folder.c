@@ -1194,3 +1194,45 @@ banyan_folder_find (BanyanFolder *self, const char *name, guint *position)
       }
   return FALSE;
 }
+
+/* Written the same way whatever the case, and however an accent was put in. */
+static char *
+fold (const char *text)
+{
+  g_autofree char *normal = g_utf8_normalize (text, -1, G_NORMALIZE_ALL_COMPOSE);
+
+  return g_utf8_casefold (normal != NULL ? normal : text, -1);
+}
+
+/* The first file at START or after it, and then from the top, whose name begins with PREFIX in any case. */
+gboolean
+banyan_folder_find_prefix (BanyanFolder *self, const char *prefix, guint start, guint *position)
+{
+  g_autofree char *folded = fold (prefix);
+  gboolean ascii = g_str_is_ascii (folded);
+  gsize length = strlen (folded);
+
+  for (guint i = 0; i < self->shown->len; i++)
+    {
+      guint at = (start + i) % self->shown->len;
+      const char *name = banyan_file_get_name (self->shown->pdata[at]);
+      gboolean found = FALSE;
+
+      /* A folder may hold a hundred thousand names: most are told apart by their first letter. */
+      if (ascii)
+        found = g_ascii_strncasecmp (name, folded, length) == 0;
+      else if (((guchar) name[0] & 0x80) != 0 || ((guchar) folded[0] & 0x80) == 0)
+        {
+          g_autofree char *display_name = g_filename_display_name (name);
+          g_autofree char *its = fold (display_name);
+
+          found = g_str_has_prefix (its, folded);
+        }
+      if (found)
+        {
+          *position = at;
+          return TRUE;
+        }
+    }
+  return FALSE;
+}

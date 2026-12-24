@@ -26,6 +26,7 @@ GtkSelectionModel *banyan_column_get_selection (BanyanColumn *self);
 BanyanFile *banyan_column_get_selected (BanyanColumn *self);
 void banyan_column_select (BanyanColumn *self, const char *name);
 gboolean banyan_column_select_one (BanyanColumn *self, gboolean first);
+gboolean banyan_column_select_prefix (BanyanColumn *self, const char *prefix, gboolean next);
 void banyan_column_take_focus (BanyanColumn *self, gboolean select_first);
 
 G_END_DECLS

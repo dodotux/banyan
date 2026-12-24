@@ -164,6 +164,7 @@ Only this table is promised in the first step.
 | Enter | a folder: into it; a file: open with the default application |
 | F2 | rename |
 | Delete | move to the trash |
+| letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | Ctrl+L | the path as text: to copy, or to type another |
 
@@ -174,6 +175,9 @@ Only this table is promised in the first step.
   file, going back closes nothing. A folder is opened with the way to it from the home folder on, or from
   the top of the disk for one that is not in it. An arrow held down opens only the folder it stops at.
   There are 16 columns at most, then the first one goes.
+- **The letters of a name**, typed with less than a second between them, select in the active column the first
+  file that begins with them, in any case; one letter again and again goes from one such file to the next. A
+  space belongs to the name once it is begun.
 - **Their width** follows the window, not the depth: as many as 260 pixels fit, at least three while each
   has 200. An edge can be dragged, from 200 to 800 pixels: the columns left of it stay as they are, those
   right of it share what is left; a double click on the edge undoes that. Such widths last until the

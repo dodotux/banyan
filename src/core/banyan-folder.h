@@ -31,6 +31,7 @@ BanyanFolderState banyan_folder_get_state (BanyanFolder *self);
 const GError *banyan_folder_get_error (BanyanFolder *self);
 gboolean banyan_folder_is_settled (BanyanFolder *self);
 gboolean banyan_folder_find (BanyanFolder *self, const char *name, guint *position);
+gboolean banyan_folder_find_prefix (BanyanFolder *self, const char *prefix, guint start, guint *position);
 guint banyan_folder_get_n_hidden (BanyanFolder *self);
 
 void banyan_folder_want_details (BanyanFolder *self, BanyanFile *file);

@@ -340,6 +340,40 @@ test_hidden (Fixture *f, gconstpointer data)
   WAIT_FOR (names_are (f, "a|c"));
 }
 
+/* A name by its first letters. */
+static void
+test_prefix (Fixture *f, gconstpointer data)
+{
+  guint at = 99, alps;
+
+  touch (f, "Alpha", 1);
+  touch (f, "alps", 1);
+  touch (f, "Beta one", 1);
+  touch (f, "beta2", 1);
+  touch (f, "\xc3\x89toile", 1); /* a capital E with an accent, in one piece */
+  touch (f, "\xff\xfe", 1);
+  touch (f, ".bz", 1);
+  load (f);
+#define ASSERT_FOUND(prefix, start, name) \
+  G_STMT_START { \
+    g_assert_true (banyan_folder_find_prefix (f->folder, prefix, start, &at)); \
+    g_assert_cmpstr (banyan_file_get_name (g_ptr_array_index (f->mirror, at)), ==, name); \
+  } G_STMT_END
+  /* Which of the two comes first depends on the language. */
+  g_assert_true (banyan_folder_find (f->folder, "alps", &alps));
+  ASSERT_FOUND ("AL", alps, "alps");
+  /* From the start again after the last one. */
+  ASSERT_FOUND ("al", alps + 1, "Alpha");
+  ASSERT_FOUND ("alpha", alps, "Alpha");
+  g_assert_true (banyan_folder_find_prefix (f->folder, "a", 1000, &at));
+  ASSERT_FOUND ("beta ", 0, "Beta one");
+  ASSERT_FOUND ("\xc3\xa9t", 0, "\xc3\x89toile");
+  ASSERT_FOUND ("e\xcc\x81to", 0, "\xc3\x89toile");
+  g_assert_false (banyan_folder_find_prefix (f->folder, "alphabet", 0, &at));
+  g_assert_false (banyan_folder_find_prefix (f->folder, ".b", 0, &at));
+  g_assert_false (banyan_folder_find_prefix (f->folder, "\xc3\xa9tu", 0, &at));
+}
+
 static void
 test_links (Fixture *f, gconstpointer data)
 {
@@ -1020,6 +1054,7 @@ main (int argc, char **argv)
   ADD ("read", test_read);
   ADD ("empty", test_empty);
   ADD ("hidden", test_hidden);
+  ADD ("prefix", test_prefix);
   ADD ("links", test_links);
   ADD ("link-targets", test_link_targets);
   ADD ("missing", test_missing);

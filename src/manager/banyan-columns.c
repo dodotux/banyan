@@ -20,6 +20,8 @@
  * one opens when the key has rested for so long. */
 #define HELD_USEC (150 * 1000)
 #define REST_MSEC 120
+/* Letters typed closer together than this are of one name. */
+#define TYPED_USEC (1000 * 1000)
 /* The way of the columns to where the active one is seen. */
 #define SLIDE_USEC (160 * 1000)
 /* So close to the edge of a column the pointer takes hold of it. */
@@ -47,6 +49,9 @@ struct _BanyanColumns
   int rest_at;
   gboolean by_key;
   gint64 selected_time;
+
+  GString *typed; /* the beginning of a name */
+  gint64 typed_time;
 
   BanyanWidths widths;
   int drag_column; /* -1: none */
@@ -746,12 +751,51 @@ columns_leave (BanyanColumns *self)
   columns_reveal (self);
 }
 
+/* The first letters of a name lead to it in the active column; one letter again and again goes through the
+ * names that begin with it. FALSE: the key is no letter. */
 static gboolean
-columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifierType state)
+columns_type (BanyanColumns *self, guint keyval)
 {
+  BanyanColumn *column = column_at (self, self->active);
+  gunichar letter = gdk_keyval_to_unicode (keyval);
+  gint64 now = g_get_monotonic_time ();
+  gboolean same = TRUE;
+
+  if (now - self->typed_time > TYPED_USEC)
+    g_string_truncate (self->typed, 0);
+  /* A space begins no name: it has a use of its own. */
+  if (!g_unichar_isprint (letter) || (letter == ' ' && self->typed->len == 0))
+    return FALSE;
+  g_string_append_unichar (self->typed, letter);
+  self->typed_time = now;
+  for (const char *p = self->typed->str; *p != '\0'; p = g_utf8_next_char (p))
+    same = same && g_unichar_tolower (g_utf8_get_char (p)) == g_unichar_tolower (letter);
+  if (!banyan_column_select_prefix (column, self->typed->str, g_utf8_strlen (self->typed->str, -1) == 1) && same)
+    {
+      char one[7] = "";
+
+      g_unichar_to_utf8 (letter, one);
+      banyan_column_select_prefix (column, one, TRUE);
+    }
+  return TRUE;
+}
+
+static gboolean
+columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifierType state,
+                     GtkEventController *controller)
+{
+  GdkEvent *event = gtk_event_controller_get_current_event (controller);
+
   self->by_key = TRUE;
-  if ((state & gtk_accelerator_get_default_mod_mask ()) != 0 || self->chain->len == 0
-      || gtk_widget_get_focus_child (GTK_WIDGET (self)) == NULL)
+  state &= gtk_accelerator_get_default_mod_mask ();
+  if (self->chain->len == 0 || gtk_widget_get_focus_child (GTK_WIDGET (self)) == NULL
+      || (event != NULL && gdk_key_event_is_modifier (event)))
+    return GDK_EVENT_PROPAGATE;
+  if ((state & ~GDK_SHIFT_MASK) == 0 && columns_type (self, keyval))
+    return GDK_EVENT_STOP;
+  /* Any other key ends the name. */
+  g_string_truncate (self->typed, 0);
+  if (state != 0)
     return GDK_EVENT_PROPAGATE;
   switch (keyval)
     {
@@ -780,6 +824,7 @@ static void
 columns_pressed (BanyanColumns *self)
 {
   self->by_key = FALSE;
+  g_string_truncate (self->typed, 0);
 }
 
 /* The view */
@@ -943,6 +988,7 @@ static void
 banyan_columns_finalize (GObject *object)
 {
   g_array_unref (BANYAN_COLUMNS (object)->chain);
+  g_string_free (BANYAN_COLUMNS (object)->typed, TRUE);
   G_OBJECT_CLASS (banyan_columns_parent_class)->finalize (object);
 }
 
@@ -966,6 +1012,7 @@ banyan_columns_init (BanyanColumns *self)
   GtkEventController *controller;
 
   self->chain = g_array_new (FALSE, TRUE, sizeof (Link));
+  self->typed = g_string_new (NULL);
   g_array_set_clear_func (self->chain, link_clear);
   self->drag_column = -1;
   self->room_done = 1;

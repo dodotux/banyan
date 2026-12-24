@@ -589,6 +589,22 @@ banyan_column_select_one (BanyanColumn *self, gboolean first)
   return TRUE;
 }
 
+/* Selects a file whose name begins with PREFIX: the one selected now if it does, or with NEXT rather
+ * another one. FALSE: there is none. */
+gboolean
+banyan_column_select_prefix (BanyanColumn *self, const char *prefix, gboolean next)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  guint start = 0, position;
+
+  if (!gtk_bitset_is_empty (selected))
+    start = gtk_bitset_get_minimum (selected) + (next ? 1 : 0);
+  if (!banyan_folder_find_prefix (self->folder, prefix, start, &position))
+    return FALSE;
+  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  return TRUE;
+}
+
 /* The focus goes to the file selected here, or with SELECT_FIRST to the first one, which is then selected,
  * as soon as there is one. Without files the column itself has it, so that the way back works there too. */
 void
