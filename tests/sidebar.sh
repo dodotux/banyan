@@ -143,6 +143,21 @@ from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
 expect "a disk that goes away is said to be gone" "says '“Away” is not connected'" "columns 'away'"
 from_here; sed 's/apart/connected/' "$w/disks.all" >"$FAKE_DISKS"
 expect "and when it is back it is as it was" "here is 'Away'" "columns 'away/a'"
+# "Try Again" stands at 320, 347: what is found by then is not the disk.
+sed 's/apart/connected/' "$w/disks.all" >"$w/disks.back"
+from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "it goes and leaves an empty folder" "says '“Away” is not connected'"
+rm -r "$w/away/a"; from_here; point 320 347; click
+expect "whoever tries again finds that" "says 'Folder is empty'"
+sleep 0.5; refuse "which is read, and done" "says 'Reading"
+from_here; mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"
+expect "it is back" "here is 'Away'" "status '1 item"
+from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "it goes and leaves nothing" "says '“Away” is not connected'"
+rm -r "$w/away"; from_here; point 320 347; click
+expect "which is said too" "says 'This folder is no longer here'"
+from_here; mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"
+expect "and that it is back is seen after all" "here is 'Away'" "folder 'away' ready: 1 files"
 
 from_here; key F9
 expect "F9 takes the sidebar away" "panels stand: 0 0 0"

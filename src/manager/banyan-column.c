@@ -345,6 +345,12 @@ column_items_changed (BanyanColumn *self)
 static void
 column_updated (BanyanColumn *self)
 {
+  /* A folder that was read already is ready all the while it is read again: this is the end of that. */
+  if (banyan_folder_is_settled (self->folder))
+    {
+      g_clear_handle_id (&self->reading_id, g_source_remove);
+      column_update_page (self);
+    }
   g_signal_emit (self, signals[UPDATED], 0);
 }
 
@@ -639,22 +645,20 @@ banyan_column_is_gone (BanyanColumn *self)
          && g_error_matches (banyan_folder_get_error (self->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
 }
 
-/* The disk of the folder, NAME, is not connected any more; NULL: it is again, and the folder is read. */
+/* The disk of the folder, NAME, is not connected any more; NULL: it is again, and the folder is read, whatever
+ * was found in its place meanwhile. */
 void
 banyan_column_set_disk_gone (BanyanColumn *self, const char *name)
 {
-  gboolean was_gone = self->disk_gone != NULL;
-
   g_free (self->disk_gone);
   self->disk_gone = g_strdup (name);
-  if (name != NULL)
-    column_update_page (self);
-  else if (was_gone && self->loaded)
+  if (name == NULL && self->loaded)
     {
       column_expect_reading (self);
       banyan_folder_reload (self->folder);
-      column_update_page (self);
     }
+  if (name != NULL || self->loaded)
+    column_update_page (self);
 }
 
 gboolean
