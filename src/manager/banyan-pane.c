@@ -15,6 +15,7 @@ struct _BanyanPane
   GtkWidget parent_instance;
 
   GSettings *settings;
+  BanyanPlaces *places;
   GtkWidget *view;
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
@@ -66,19 +67,112 @@ pane_forget_location (BanyanPane *self)
   g_clear_object (&self->cancellable);
 }
 
+/* ROOT is where the way to DIR begins; NULL: where it does now, or else at home or at the top of its disk. */
 static void
-pane_open (BanyanPane *self, GFile *dir, const char *select)
+pane_open (BanyanPane *self, GFile *root, GFile *dir, const char *select)
 {
-  g_autoptr (BanyanPlace) place = banyan_place_new (NULL, dir, select);
+  GFile *now = banyan_view_get_root (BANYAN_VIEW (self->view));
+  gboolean goes_on = now != NULL && (g_file_equal (dir, now) || g_file_has_prefix (dir, now));
+  g_autoptr (GFile) top = root == NULL && !goes_on ? banyan_places_dup_top (self->places, dir) : NULL;
+  g_autoptr (BanyanPlace) place = banyan_place_new (root != NULL ? root : top, dir, select);
 
   banyan_view_open (BANYAN_VIEW (self->view), place);
+}
+
+static void pane_look (BanyanPane *self, GFile *location, gboolean is_place, gboolean connected);
+
+/* What to do once a location or a disk has answered. */
+typedef struct
+{
+  BanyanPane *pane; /* owned */
+  gboolean is_place;  /* the way begins there */
+  gboolean connected; /* it was connected for this: not tried again */
+  char *name;
+} Visit;
+
+static Visit *
+visit_new (BanyanPane *self, gboolean is_place, gboolean connected, const char *name)
+{
+  Visit *visit = g_new (Visit, 1);
+
+  visit->pane = g_object_ref (self);
+  visit->is_place = is_place;
+  visit->connected = connected;
+  visit->name = g_strdup (name);
+  return visit;
+}
+
+static void
+visit_free (Visit *visit)
+{
+  g_object_unref (visit->pane);
+  g_free (visit->name);
+  g_free (visit);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Visit, visit_free)
+
+static void
+pane_say_connecting (BanyanPane *self, const char *name)
+{
+  g_autofree char *text = g_strdup_printf ("Connecting “%s”…", name);
+
+  pane_say (self, text);
+}
+
+/* FALSE: it did not come to it, and the user has been told unless that was the user's own doing. */
+static gboolean
+pane_connected (Visit *visit, const GError *error)
+{
+  g_autofree char *text = NULL;
+
+  if (visit->pane->view == NULL || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return FALSE;
+  pane_say (visit->pane, NULL);
+  if (error == NULL || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED))
+    return TRUE;
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+    return FALSE;
+  text = g_strdup_printf ("Cannot connect “%s”: %s", visit->name, error->message);
+  pane_say (visit->pane, text);
+  return FALSE;
+}
+
+static void
+location_connected (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (Visit) visit = data;
+  g_autoptr (GError) error = NULL;
+
+  g_file_mount_enclosing_volume_finish (G_FILE (source), result, &error);
+  if (pane_connected (visit, error))
+    pane_look (visit->pane, G_FILE (source), visit->is_place, TRUE);
+}
+
+static void
+disk_connected (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (Visit) visit = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GMount) mount = NULL;
+  g_autoptr (GFile) location = NULL;
+
+  g_volume_mount_finish (G_VOLUME (source), result, &error);
+  if (!pane_connected (visit, error))
+    return;
+  mount = g_volume_get_mount (G_VOLUME (source));
+  if (mount == NULL)
+    return;
+  location = g_mount_get_default_location (mount);
+  pane_look (visit->pane, location, TRUE, TRUE);
 }
 
 static void
 location_known (GObject *source, GAsyncResult *result, gpointer data)
 {
   GFile *location = G_FILE (source);
-  g_autoptr (BanyanPane) self = data;
+  g_autoptr (Visit) visit = data;
+  BanyanPane *self = visit->pane;
   g_autoptr (GError) error = NULL;
   g_autoptr (GFileInfo) info = g_file_query_info_finish (location, result, &error);
   g_autoptr (GFile) parent = g_file_get_parent (location);
@@ -86,18 +180,27 @@ location_known (GObject *source, GAsyncResult *result, gpointer data)
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || self->view == NULL)
     return;
   pane_say (self, NULL);
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) && !visit->connected)
+    {
+      g_autoptr (GMountOperation) operation = gtk_mount_operation_new (NULL);
+
+      pane_say_connecting (self, visit->name);
+      g_file_mount_enclosing_volume (location, G_MOUNT_MOUNT_NONE, operation, self->cancellable, location_connected,
+                                     g_steal_pointer (&visit));
+      return;
+    }
   /* What cannot be looked at is opened as a folder, which then says why it cannot be shown. */
   if (info != NULL && parent != NULL
       && g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE) != G_FILE_TYPE_DIRECTORY)
     {
       g_autofree char *name = g_file_get_basename (location);
 
-      pane_open (self, parent, name);
+      pane_open (self, NULL, parent, name);
       if (banyan_name_is_hidden (name) && !g_settings_get_boolean (self->settings, "show-hidden"))
         pane_say_hidden (self, location, name);
     }
   else
-    pane_open (self, location, NULL);
+    pane_open (self, visit->is_place ? location : NULL, location, NULL);
 }
 
 static void
@@ -118,16 +221,68 @@ show_hidden_changed (BanyanPane *self)
   banyan_pane_show_location (self, file);
 }
 
-/* A folder is shown; of a file, the folder it is in, with the file selected. */
+static void
+pane_look (BanyanPane *self, GFile *location, gboolean is_place, gboolean connected)
+{
+  g_autofree char *name = banyan_dir_title (location);
+
+  pane_forget_location (self);
+  self->cancellable = g_cancellable_new ();
+  g_file_query_info_async (location, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT,
+                           self->cancellable, location_known, visit_new (self, is_place, connected, name));
+}
+
+/* A folder is shown; of a file, the folder it is in, with the file selected. What is not connected is. */
 void
 banyan_pane_show_location (BanyanPane *self, GFile *location)
 {
   g_return_if_fail (BANYAN_IS_PANE (self));
 
+  pane_look (self, location, FALSE, FALSE);
+}
+
+/* The same for a place of the sidebar: the way begins there. */
+void
+banyan_pane_show_place (BanyanPane *self, GFile *place)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  pane_look (self, place, TRUE, FALSE);
+}
+
+/* The disk of that id (banyan-disks.h) is connected and shown. */
+void
+banyan_pane_connect (BanyanPane *self, const char *id)
+{
+  const BanyanDisk *disk;
+  g_autoptr (GMountOperation) operation = NULL;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  disk = banyan_disks_find (banyan_places_get_disks (self->places), id);
+  if (disk == NULL || disk->volume == NULL)
+    return;
   pane_forget_location (self);
   self->cancellable = g_cancellable_new ();
-  g_file_query_info_async (location, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT,
-                           self->cancellable, location_known, g_object_ref (self));
+  pane_say_connecting (self, disk->name);
+  /* Without the window as its parent, for the reason pane_activate() gives. */
+  operation = gtk_mount_operation_new (NULL);
+  g_volume_mount (disk->volume, G_MOUNT_MOUNT_NONE, operation, self->cancellable, disk_connected,
+                  visit_new (self, TRUE, TRUE, disk->name));
+}
+
+static void
+disk_gone (BanyanPane *self, const char *name, GFile *root)
+{
+  if (self->view != NULL)
+    banyan_view_disk (BANYAN_VIEW (self->view), root, name);
+}
+
+static void
+disk_came (BanyanPane *self, GFile *root)
+{
+  if (self->view != NULL)
+    banyan_view_disk (BANYAN_VIEW (self->view), root, NULL);
 }
 
 /* Where the way to the folder the user is in begins; NULL before the first. */
@@ -155,6 +310,40 @@ banyan_pane_get_selection (BanyanPane *self)
   g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
 
   return banyan_view_get_selection (BANYAN_VIEW (self->view));
+}
+
+/* The folder the user means: the one that is selected, or else the open one; NULL before the first. */
+GFile *
+banyan_pane_dup_folder (BanyanPane *self)
+{
+  g_autoptr (BanyanPlace) place = NULL;
+  g_autoptr (GtkBitset) selected = NULL;
+  g_autoptr (GFile) active = NULL;
+  g_autoptr (BanyanFile) file = NULL;
+  GtkSelectionModel *selection;
+
+  g_return_val_if_fail (BANYAN_IS_PANE (self), NULL);
+
+  place = banyan_view_get_place (BANYAN_VIEW (self->view));
+  if (place == NULL)
+    return NULL;
+  selection = banyan_view_get_selection (BANYAN_VIEW (self->view));
+  selected = gtk_selection_model_get_selection (selection);
+  if (gtk_bitset_get_size (selected) == 1)
+    file = g_list_model_get_item (G_LIST_MODEL (selection), gtk_bitset_get_minimum (selected));
+  if (file == NULL || !banyan_file_is_folder (file))
+    return g_object_ref (place->dir);
+  active = banyan_place_dup_active (place);
+  return g_file_get_child (active, banyan_file_get_name (file));
+}
+
+/* Something the user asked for did not happen, and this is why. */
+void
+banyan_pane_say (BanyanPane *self, const char *text)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  pane_say (self, text);
 }
 
 /* A panel beside the pane is on its way: banyan_view_slide(). */
@@ -254,10 +443,74 @@ pane_activate (BanyanPane *self, GFile *file)
   gtk_file_launcher_launch (launcher, NULL, NULL, file_launched, g_object_ref (self));
 }
 
+/* The menu of a folder */
+
+static gboolean
+menu_free (gpointer data)
+{
+  gtk_widget_unparent (data);
+  g_object_unref (data);
+  return G_SOURCE_REMOVE;
+}
+
+/* Not at once: what was chosen in it is done after it has closed. */
+static void
+menu_closed (GtkWidget *popover, BanyanPane *self)
+{
+  if (self->view != NULL)
+    banyan_view_take_focus (BANYAN_VIEW (self->view));
+  g_idle_add_full (G_PRIORITY_LOW, menu_free, g_object_ref (popover), NULL);
+}
+
+static void
+menu_add (GtkWidget *popover, const char *text, const char *action, const char *uri)
+{
+  GtkWidget *button = gtk_button_new_with_label (text);
+
+  gtk_label_set_xalign (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (button))), 0);
+  gtk_widget_add_css_class (button, "flat");
+  gtk_actionable_set_action_target (GTK_ACTIONABLE (button), "s", uri);
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (button), action);
+  /* After the action, which is found by way of the window. */
+  g_signal_connect_object (button, "clicked", G_CALLBACK (gtk_popover_popdown), popover, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
+  gtk_box_append (GTK_BOX (gtk_popover_get_child (GTK_POPOVER (popover))), button);
+}
+
+static void
+pane_open_menu (BanyanPane *self, GFile *folder, double x, double y)
+{
+  GtkWidget *popover = gtk_popover_new ();
+  g_autofree char *uri = g_file_get_uri (folder);
+  g_autofree char *title = banyan_dir_title (folder);
+  graphene_point_t there;
+
+  if (!gtk_widget_compute_point (self->view, GTK_WIDGET (self), &GRAPHENE_POINT_INIT ((float) x, (float) y), &there))
+    there = GRAPHENE_POINT_INIT (0, 0);
+  gtk_widget_add_css_class (popover, "side");
+  gtk_popover_set_child (GTK_POPOVER (popover), gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+  menu_add (popover, "Add to Favorites", "win.add-favorite", uri);
+  menu_add (popover, "Add to Places", "win.add-place", uri);
+  gtk_widget_set_parent (popover, GTK_WIDGET (self));
+  gtk_popover_set_has_arrow (GTK_POPOVER (popover), FALSE);
+  gtk_widget_set_halign (popover, GTK_ALIGN_START);
+  gtk_popover_set_pointing_to (GTK_POPOVER (popover), &(GdkRectangle) { (int) there.x, (int) there.y, 1, 1 });
+  g_signal_connect (popover, "closed", G_CALLBACK (menu_closed), self);
+  gtk_popover_popup (GTK_POPOVER (popover));
+  g_debug ("menu of '%s'", title);
+}
+
+/* GTK asks this too when Shift+Tab leaves the first of the files: to say yes with the focus there already
+ * would keep it there for ever. */
 static gboolean
 banyan_pane_grab_focus (GtkWidget *widget)
 {
-  banyan_view_take_focus (BANYAN_VIEW (BANYAN_PANE (widget)->view));
+  BanyanPane *self = BANYAN_PANE (widget);
+  GtkRoot *root = gtk_widget_get_root (widget);
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus (root) : NULL;
+
+  if (focus != NULL && gtk_widget_is_ancestor (focus, self->view))
+    return FALSE;
+  banyan_view_take_focus (BANYAN_VIEW (self->view));
   return TRUE;
 }
 
@@ -265,11 +518,19 @@ static void
 banyan_pane_dispose (GObject *object)
 {
   BanyanPane *self = BANYAN_PANE (object);
+  GtkWidget *menu;
 
   pane_forget_location (self);
   g_clear_pointer (&self->view, gtk_widget_unparent);
   g_clear_pointer (&self->message, gtk_widget_unparent);
+  /* An open menu, and one that is closed and not gone yet. */
+  while ((menu = gtk_widget_get_first_child (GTK_WIDGET (self))) != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (menu, self);
+      gtk_widget_unparent (menu);
+    }
   g_clear_object (&self->hidden);
+  g_clear_object (&self->places);
   g_clear_object (&self->settings);
   G_OBJECT_CLASS (banyan_pane_parent_class)->dispose (object);
 }
@@ -305,11 +566,14 @@ banyan_pane_init (BanyanPane *self)
 }
 
 GtkWidget *
-banyan_pane_new (GSettings *settings)
+banyan_pane_new (GSettings *settings, BanyanPlaces *places)
 {
   BanyanPane *self = g_object_new (BANYAN_TYPE_PANE, NULL);
 
   self->settings = g_object_ref (settings);
+  self->places = g_object_ref (places);
+  g_signal_connect_object (banyan_places_get_disks (places), "gone", G_CALLBACK (disk_gone), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (banyan_places_get_disks (places), "came", G_CALLBACK (disk_came), self, G_CONNECT_SWAPPED);
   self->view = banyan_columns_new (settings);
   gtk_widget_set_vexpand (self->view, TRUE);
   gtk_widget_set_hexpand (self->view, TRUE);
@@ -317,6 +581,7 @@ banyan_pane_new (GSettings *settings)
   g_signal_connect_swapped (self->view, "leaving", G_CALLBACK (pane_leaving), self);
   g_signal_connect_swapped (self->view, "moved", G_CALLBACK (pane_moved), self);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (pane_activate), self);
+  g_signal_connect_swapped (self->view, "menu", G_CALLBACK (pane_open_menu), self);
   gtk_widget_set_parent (self->view, GTK_WIDGET (self));
   self->message = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class (self->message, "message");

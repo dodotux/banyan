@@ -38,12 +38,42 @@
     <key name="toolbar-items" type="as">
       <default>['back', 'forward', 'path', 'view-options']</default>
       <summary>What stands in the toolbar</summary>
-      <description>From left to right. Known are 'back', 'forward', 'path', 'show-hidden', 'view-options', 'space' and 'flexible-space'; other names are passed over.</description>
+      <description>From left to right. Known are 'back', 'forward', 'path', 'sidebar', 'favorite', 'show-hidden', 'view-options', 'space' and 'flexible-space'; other names are passed over.</description>
     </key>
     <key name="toolbar-style" enum="org.dodotux.banyan.toolbar-style">
       <default>'icons'</default>
       <summary>How a toolbar button is shown</summary>
       <description>As an icon, as text, or both.</description>
+    </key>
+    <key name="sidebar" type="b">
+      <default>true</default>
+      <summary>Show the sidebar</summary>
+      <description>Whether places, favorites and devices stand beside the folders.</description>
+    </key>
+    <key name="sidebar-sections" type="as">
+      <default>['places', 'favorites', 'devices']</default>
+      <summary>The sections of the sidebar</summary>
+      <description>From top to bottom; one that is not named is not shown.</description>
+    </key>
+    <key name="sidebar-places" type="as">
+      <default>['home', 'desktop', 'documents', 'downloads', 'music', 'pictures', 'videos', 'trash']</default>
+      <summary>What stands under Places</summary>
+      <description>From top to bottom. Known by name are also 'public' and 'templates'; any other folder goes by its address ('file:///...').</description>
+    </key>
+    <key name="sidebar-devices" type="as">
+      <default>[]</default>
+      <summary>The order of the devices</summary>
+      <description>As 'sidebar-hidden' calls them; those not named come after them.</description>
+    </key>
+    <key name="sidebar-folded" type="as">
+      <default>[]</default>
+      <summary>Sections that are folded</summary>
+      <description>Only their heading is shown.</description>
+    </key>
+    <key name="sidebar-hidden" type="as">
+      <default>[]</default>
+      <summary>Hidden devices and favorites</summary>
+      <description>A device by 'system', 'uuid:...', 'label:...', 'device:...' or 'mount:...'; a favorite by its address.</description>
     </key>
   </schema>
   <!-- No path: each view has the same keys at its own, /org/dodotux/banyan/views/<view>/. -->

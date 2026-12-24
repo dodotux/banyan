@@ -152,6 +152,21 @@ banyan_cell_get_position (BanyanCell *self)
   return gtk_list_item_get_position (self->item);
 }
 
+/* NULL: it shows none now. */
+BanyanFile *
+banyan_cell_get_file (BanyanCell *self)
+{
+  return self->file;
+}
+
+GFile *
+banyan_cell_dup_location (BanyanCell *self)
+{
+  g_return_val_if_fail (BANYAN_IS_CELL (self) && self->file != NULL, NULL);
+
+  return g_file_get_child (banyan_folder_get_dir (self->folder), banyan_file_get_name (self->file));
+}
+
 void
 banyan_cell_set_height (BanyanCell *self, int height)
 {

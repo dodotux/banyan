@@ -23,6 +23,7 @@ struct _BanyanViewInterface
   GtkSelectionModel *(*get_selection) (BanyanView *self);
   void (*take_focus) (BanyanView *self);
   void (*slide) (BanyanView *self, int from, int to, double done);
+  void (*disk) (BanyanView *self, GFile *root, const char *gone);
 };
 
 void banyan_view_open (BanyanView *self, const BanyanPlace *place);
@@ -32,12 +33,14 @@ GFile *banyan_view_get_dir (BanyanView *self);
 GtkSelectionModel *banyan_view_get_selection (BanyanView *self);
 void banyan_view_take_focus (BanyanView *self);
 void banyan_view_slide (BanyanView *self, int from, int to, double done);
+void banyan_view_disk (BanyanView *self, GFile *root, const char *gone);
 
 /* For the views. */
 void banyan_view_changed (BanyanView *self, BanyanChange how);
 void banyan_view_leaving (BanyanView *self);
 void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
+void banyan_view_menu (BanyanView *self, GFile *folder, double x, double y);
 
 GSettings *banyan_view_settings_new (const char *view);
 char *banyan_dir_title (GFile *dir);

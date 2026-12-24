@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The view options: what a folder is sorted by, the height of a row, stripes, headings and hidden files.
+ * The view options: what a folder is sorted by, the height of a row, stripes, headings, the sidebar and hidden files.
  * They hold nothing themselves: each shows a key of the settings and writes it, and the window follows the
  * settings as it does when `gsettings` changes them.
  */
@@ -93,6 +93,7 @@ banyan_options_new (GSettings *settings, GSettings *view_settings)
   add_line (box, "_Row height", height_new (view_settings));
   add_line (box, "_Striped rows", switch_new (view_settings, "striped-rows"));
   add_line (box, "_Column headings", switch_new (view_settings, "column-headings"));
+  add_line (box, "Side_bar", switch_new (settings, "sidebar"));
   add_line (box, "_Hidden files", switch_new (settings, "show-hidden"));
   gtk_popover_set_child (GTK_POPOVER (popover), box);
   return popover;

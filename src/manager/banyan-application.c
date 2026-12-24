@@ -15,15 +15,36 @@ struct _BanyanApplication
   GtkApplication parent_instance;
 
   GSettings *settings;
+  BanyanPlaces *places; /* of all windows */
+  guint disks_id;
 };
 
 G_DEFINE_FINAL_TYPE (BanyanApplication, banyan_application, GTK_TYPE_APPLICATION)
 
+static gboolean
+application_start_disks (gpointer data)
+{
+  BanyanApplication *self = data;
+
+  self->disks_id = 0;
+  banyan_disks_start (banyan_places_get_disks (self->places), NULL);
+  return G_SOURCE_REMOVE;
+}
+
+/* The window is there: GIO may take its time now to look for the disks. */
+static void
+window_mapped (BanyanApplication *self)
+{
+  if (self->disks_id == 0 && banyan_places_started (self->places))
+    self->disks_id = g_idle_add_full (G_PRIORITY_LOW, application_start_disks, self, NULL);
+}
+
 static void
 application_open_window (BanyanApplication *self, GFile *location)
 {
-  BanyanWindow *window = banyan_window_new (GTK_APPLICATION (self), self->settings);
+  BanyanWindow *window = banyan_window_new (GTK_APPLICATION (self), self->settings, self->places);
 
+  g_signal_connect_object (window, "map", G_CALLBACK (window_mapped), self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
   banyan_window_show_location (window, location);
   gtk_window_present (GTK_WINDOW (window));
 }
@@ -48,16 +69,33 @@ static void
 banyan_application_startup (GApplication *application)
 {
   BanyanApplication *self = BANYAN_APPLICATION (application);
+  g_autoptr (BanyanBookmarks) bookmarks = NULL;
+  g_autoptr (BanyanDisks) disks = NULL;
 
   G_APPLICATION_CLASS (banyan_application_parent_class)->startup (application);
   banyan_style_add (gdk_display_get_default ());
   self->settings = g_settings_new ("org.dodotux.banyan");
+  bookmarks = banyan_bookmarks_new (NULL);
+  disks = banyan_disks_new ();
+  self->places = banyan_places_new (self->settings, bookmarks, disks);
   banyan_items_add_accels (GTK_APPLICATION (self));
+}
+
+static void
+banyan_application_shutdown (GApplication *application)
+{
+  BanyanApplication *self = BANYAN_APPLICATION (application);
+
+  if (self->places != NULL)
+    banyan_places_finish (self->places);
+  G_APPLICATION_CLASS (banyan_application_parent_class)->shutdown (application);
 }
 
 static void
 banyan_application_dispose (GObject *object)
 {
+  g_clear_handle_id (&BANYAN_APPLICATION (object)->disks_id, g_source_remove);
+  g_clear_object (&BANYAN_APPLICATION (object)->places);
   g_clear_object (&BANYAN_APPLICATION (object)->settings);
   G_OBJECT_CLASS (banyan_application_parent_class)->dispose (object);
 }
@@ -69,6 +107,7 @@ banyan_application_class_init (BanyanApplicationClass *klass)
 
   G_OBJECT_CLASS (klass)->dispose = banyan_application_dispose;
   app_class->startup = banyan_application_startup;
+  app_class->shutdown = banyan_application_shutdown;
   app_class->activate = banyan_application_activate;
   app_class->open = banyan_application_open;
 }

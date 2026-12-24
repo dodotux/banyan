@@ -44,6 +44,8 @@ cat >"$work/session.sh" <<'SESSION'
 set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
+# The window without the sidebar: that has tests of its own (tests/sidebar.sh).
+gsettings set org.dodotux.banyan sidebar false
 h=$w/home
 alt() { wtype -s 50 -M alt -k "$1" -m alt -s 30; }
 # So a step is seen to change nothing: the path is said only when it is another one.

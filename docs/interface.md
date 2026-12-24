@@ -108,11 +108,19 @@ line for every key from the first day.
   | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
   | `toolbar-items` | `as`, `['back', 'forward', 'path', 'view-options']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
-  | `sidebar-hidden` | `as` | the places hidden from the sidebar |
+  | `sidebar` | `b`, `true` | the sidebar is shown |
+  | `sidebar-sections` | `as`, `['places', 'favorites', 'devices']` | the sections of the sidebar, in order; one that is not named is not shown |
+  | `sidebar-places` | `as`, `['home', 'desktop', 'documents', 'downloads', 'music', 'pictures', 'videos', 'trash']` | what stands under Places, in order: these names, `public`, `templates`, or the address of any folder (`file:///…`) |
+  | `sidebar-devices` | `as`, `[]` | the order of the devices; those not named come after them, as the system has them |
+  | `sidebar-folded` | `as`, `[]` | the sections of which only the heading is shown |
+  | `sidebar-hidden` | `as`, `[]` | the devices and favorites that are not shown |
 
   Those with a default given are there now; the others come with their code.
-- **The toolbar's items**: `back` and `forward`; `path`; `show-hidden`, a button that stays down while hidden
-  files are shown; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
+- **How the settings call a device**: `system` is the disk the system is on; any other goes by the first of
+  these it has, so that it is known again at another plug and under another name: `uuid:…`, `label:…`,
+  `device:…` (`/dev/…`); a place on the net that is connected by `mount:` and its address. A favorite goes by its address.
+- **The toolbar's items**: `back` and `forward`; `path`; `sidebar` and `show-hidden`, buttons that stay down while the
+  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
   Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons
   of the window are no items: they are always there. A window that is open follows both keys at once, and
   without `path` Ctrl+L still brings its text.
@@ -136,8 +144,8 @@ line for every key from the first day.
 - **State** is not settings: the size of a window, the widths of the columns, the sidebar and the
   preview pane will live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
-  (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; read
-  only in the first step), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
+  (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
+  see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
   read only).
 
 ## The window
@@ -145,6 +153,20 @@ line for every key from the first day.
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+- **The sidebar** has three sections. *Places* are the folders everybody has, as far as they are there, and
+  any other the user puts among them; *Favorites* the GTK bookmarks, shared with other file managers and the
+  file chooser; *Devices* the disks, those not connected too, and what is connected over the net. A click on a
+  row goes there, and the way to it begins there; the row of the nearest place above the open folder is
+  marked. A device that is not connected is dimmed: a click connects it and goes there, or the window says why not.
+  A click on a heading folds its section. The right button on a row, or Shift+F10, has what can be done with
+  it; on a heading, what of its section is shown, with a mark at each, and beside the rows, which sections are.
+  A device not seen before is shown. In a narrow window the sidebar has its icons alone.
+- **What is kept in the sidebar**: a folder is added to Favorites or to Places by the right button on it, by
+  dragging it there from a column, and with Ctrl+D to Favorites. Rows and headings are dragged to where they are
+  to stand. To hide a favorite is Banyan's own affair; to remove it takes it out of the bookmarks, for every
+  program that shows them. Dragging gives files to no other program.
+- **A device that goes away** while a folder of it is open: its column says so, and shows the folder again when
+  the device is back.
 - **The path** in the toolbar begins where the columns do; a click on a folder of it goes there, and what
   does not fit is in a list behind "…". A click on its empty part, or Ctrl+L, turns it into text to copy or
   to type into: a full path, one that begins with `~`, an address (`file://…`), or a path from the open
@@ -153,7 +175,7 @@ line for every key from the first day.
   its folder opens, a line under the columns says that the file is hidden, and a button there shows hidden
   files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
 - **The view options**, a button of the toolbar: what folders are sorted by, the height of a row, stripes,
-  headings, hidden files. They show and write the settings below and nothing else.
+  headings, the sidebar, hidden files. They show and write the settings below and nothing else.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
@@ -175,6 +197,9 @@ Only this table is promised in the first step.
 | Delete | move to the trash |
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
+| F9 | show or hide the sidebar |
+| Ctrl+D | the selected folder, or the open one, becomes a favorite |
+| Shift+F10, Menu | what can be done with the row that has the focus |
 | Ctrl+L | the path as text: to copy, or to type another |
 
 - **Enter never runs a file**, whatever its permissions: it is opened with
@@ -182,7 +207,7 @@ Only this table is promised in the first step.
 - **The columns.** A folder that is selected opens in the column after its own, without a key or a second
   click; with a file or several files selected the columns end there. Going into a folder selects its first
   file, going back closes nothing. A folder is opened with the way to it from the home folder on, or from
-  the top of the disk for one that is not in it. An arrow held down opens only the folder it stops at.
+  the top of its disk for one that is not in it; a place of the sidebar, from there. An arrow held down opens only the folder it stops at.
   There are 16 columns at most, then the first one goes.
 - **The letters of a name**, typed with less than a second between them, select in the active column the first
   file that begins with them, in any case; one letter again and again goes from one such file to the next. A
@@ -203,11 +228,16 @@ Only this table is promised in the first step.
 Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
 trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
 
+Of the user's settings outside its own it writes one file, the GTK bookmarks, when a favorite is added, moved or
+removed, and never by itself. Only the line of that folder changes, in the file as it is at that moment: what
+another program has written meanwhile stays, and so do lines Banyan does not understand. The file is replaced as a
+whole or not at all, a link to it stays a link, and when it cannot be written the window says so.
+
 ## What the first step does not do
 
 Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash; creating
 folders and files; undo; search; a properties window; renaming many files at once; the list, icon and
 gallery views; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
-and the sidebar are built from the keys above and change through `gsettings`); tabs and two panes;
+and the sidebar are built from the keys above and change through `gsettings`, the sidebar with the mouse too); tabs and two panes;
 extensions; the desktop; a file chooser portal backend; unmounting and ejecting (mounting by a click works);
-network places beyond what GIO gives, with no promise and no tests; editing bookmarks.
+network places beyond what GIO gives, with no promise and no tests; other names for favorites.

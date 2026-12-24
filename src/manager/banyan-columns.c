@@ -14,7 +14,9 @@
  */
 #include "banyan-columns.h"
 #include "banyan-above.h"
+#include "banyan-cell.h"
 #include "banyan-column.h"
+#include "banyan-drag.h"
 #include "banyan-widths.h"
 
 /* An arrow held down: files selected closer together than this are passed by, and the folder of the last
@@ -775,6 +777,76 @@ columns_go (BanyanColumns *self, int i)
   columns_reveal (self);
 }
 
+/* What a folder is dragged by, and its menu */
+
+/* The folder whose row is at X, Y; NULL: none is. */
+static BanyanCell *
+folder_at (BanyanColumns *self, double x, double y)
+{
+  GtkWidget *widget = gtk_widget_pick (GTK_WIDGET (self), x, y, GTK_PICK_DEFAULT), *cell;
+  BanyanFile *file;
+
+  /* The row is wider than what it shows. */
+  while (widget != NULL && widget != GTK_WIDGET (self) && !BANYAN_IS_CELL (widget) && !BANYAN_IS_CELL (gtk_widget_get_first_child (widget)))
+    widget = gtk_widget_get_parent (widget);
+  if (widget == NULL || widget == GTK_WIDGET (self))
+    return NULL;
+  cell = BANYAN_IS_CELL (widget) ? widget : gtk_widget_get_first_child (widget);
+  file = banyan_cell_get_file (BANYAN_CELL (cell));
+  return file != NULL && banyan_file_is_folder (file) ? BANYAN_CELL (cell) : NULL;
+}
+
+static GdkContentProvider *
+folder_drag_prepare (GtkDragSource *source, double x, double y, gpointer data)
+{
+  BanyanColumns *self = data;
+  BanyanCell *cell = edge_at (self, x) < 0 ? folder_at (self, x, y) : NULL;
+  g_autoptr (GFile) folder = NULL;
+  g_autofree char *name = NULL;
+  g_autoptr (GIcon) icon = NULL;
+
+  if (cell == NULL)
+    return NULL;
+  folder = banyan_cell_dup_location (cell);
+  name = banyan_file_dup_display_name (banyan_cell_get_file (cell));
+  icon = banyan_file_dup_icon (banyan_cell_get_file (cell));
+  banyan_drag_set_name (source, name, icon);
+  return banyan_drag_provider (BANYAN_DRAG_FOLDER, 0, NULL, folder);
+}
+
+static void
+columns_open_menu (BanyanColumns *self, BanyanCell *cell, double x, double y)
+{
+  g_autoptr (GFile) folder = banyan_cell_dup_location (cell);
+
+  banyan_view_menu (BANYAN_VIEW (self), folder, x, y);
+}
+
+static void
+menu_pressed (GtkGestureClick *gesture, int n_press, double x, double y, BanyanColumns *self)
+{
+  BanyanCell *cell = folder_at (self, x, y);
+
+  gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+  if (cell != NULL)
+    columns_open_menu (self, cell, x, y);
+}
+
+/* The same by a key, for the row with the focus. */
+static gboolean
+columns_menu_key (BanyanColumns *self)
+{
+  GtkWidget *focus = gtk_root_get_focus (gtk_widget_get_root (GTK_WIDGET (self)));
+  GtkWidget *cell = focus != NULL ? gtk_widget_get_first_child (focus) : NULL;
+  graphene_rect_t place;
+
+  if (cell == NULL || !BANYAN_IS_CELL (cell) || !gtk_widget_compute_bounds (cell, GTK_WIDGET (self), &place)
+      || banyan_cell_get_file (BANYAN_CELL (cell)) == NULL || !banyan_file_is_folder (banyan_cell_get_file (BANYAN_CELL (cell))))
+    return FALSE;
+  columns_open_menu (self, BANYAN_CELL (cell), place.origin.x + 24, place.origin.y + place.size.height);
+  return TRUE;
+}
+
 /* Keys */
 
 static void
@@ -865,6 +937,8 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
     return GDK_EVENT_STOP;
   /* Any other key ends the name. */
   g_string_truncate (self->typed, 0);
+  if ((keyval == GDK_KEY_Menu && state == 0) || (keyval == GDK_KEY_F10 && state == GDK_SHIFT_MASK))
+    return columns_menu_key (self);
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
   switch (keyval)
@@ -1045,9 +1119,35 @@ banyan_columns_slide (BanyanView *view, int from, int to, double done)
   self->room_done = done;
 }
 
+/* Of the folders of a disk that is gone only the first stays, and says so. */
+static void
+banyan_columns_disk (BanyanView *view, GFile *root, const char *gone)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+  gboolean first = TRUE;
+
+  for (guint i = 0; i < self->chain->len; i++)
+    {
+      BanyanColumn *column = column_at (self, (int) i);
+      GFile *dir = banyan_column_get_dir (column);
+
+      if (!(g_file_equal (dir, root) || g_file_has_prefix (dir, root)))
+        continue;
+      if (first || gone == NULL)
+        banyan_column_set_disk_gone (column, gone);
+      if (first && gone != NULL)
+        {
+          columns_forget_rest (self);
+          column_updated (self, column);
+        }
+      first = FALSE;
+    }
+}
+
 static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
+  iface->disk = banyan_columns_disk;
   iface->open = banyan_columns_open;
   iface->get_place = banyan_columns_get_place;
   iface->get_root = banyan_columns_get_root;
@@ -1143,6 +1243,12 @@ banyan_columns_init (BanyanColumns *self)
   g_signal_connect (controller, "drag-begin", G_CALLBACK (edge_drag_begin), self);
   g_signal_connect (controller, "drag-update", G_CALLBACK (edge_drag_update), self);
   g_signal_connect (controller, "drag-end", G_CALLBACK (edge_drag_end), self);
+  gtk_widget_add_controller (widget, controller);
+  banyan_drag_add_source (widget, folder_drag_prepare);
+  controller = GTK_EVENT_CONTROLLER (gtk_gesture_click_new ());
+  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (controller), GDK_BUTTON_SECONDARY);
+  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+  g_signal_connect (controller, "pressed", G_CALLBACK (menu_pressed), self);
   gtk_widget_add_controller (widget, controller);
   controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
   gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);

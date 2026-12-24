@@ -4,7 +4,8 @@
  * What a pane needs of a view, whichever it is. Signals: "changed", with a BanyanChange that says what did
  * it: another folder is shown, something else is selected or the keys go to other files; "leaving", the open
  * folder is about to be another one; "moved", a file was the first and is the second now; "activate", with
- * a file that is not a folder: it is to be opened by its application.
+ * a file that is not a folder: it is to be opened by its application; "menu", with a folder and a point in
+ * the view: what can be done with it is asked for there.
  */
 #include "banyan-view.h"
 
@@ -14,6 +15,7 @@ enum
   LEAVING,
   MOVED,
   ACTIVATE,
+  MENU,
   N_SIGNALS
 };
 
@@ -32,6 +34,8 @@ banyan_view_default_init (BanyanViewInterface *iface)
                                  G_TYPE_NONE, 2, G_TYPE_FILE, G_TYPE_FILE);
   signals[ACTIVATE] = g_signal_new ("activate", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 1, G_TYPE_FILE);
+  signals[MENU] = g_signal_new ("menu", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                G_TYPE_NONE, 3, G_TYPE_FILE, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
 }
 
 void
@@ -96,6 +100,15 @@ banyan_view_slide (BanyanView *self, int from, int to, double done)
   BANYAN_VIEW_GET_IFACE (self)->slide (self, from, to, done);
 }
 
+/* The disk whose top folder is ROOT is not there any more: GONE is its name. NULL: it is there again. */
+void
+banyan_view_disk (BanyanView *self, GFile *root, const char *gone)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->disk (self, root, gone);
+}
+
 void
 banyan_view_changed (BanyanView *self, BanyanChange how)
 {
@@ -118,6 +131,12 @@ void
 banyan_view_activate (BanyanView *self, GFile *file)
 {
   g_signal_emit (self, signals[ACTIVATE], 0, file);
+}
+
+void
+banyan_view_menu (BanyanView *self, GFile *folder, double x, double y)
+{
+  g_signal_emit (self, signals[MENU], 0, folder, x, y);
 }
 
 /* The settings of the view of that name (docs/interface.md, "Settings and state"). */

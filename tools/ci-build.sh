@@ -45,12 +45,16 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	for t in cli window browse columns follow above bar history toolbar; do
-		(sh "/src/tests/$t.sh" /usr/bin/banyan >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
+	tests="cli window browse columns follow above bar history toolbar sidebar keep"
+	for t in $tests; do
+		with=
+		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;
+		keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;; esac
+		(sh "/src/tests/$t.sh" /usr/bin/banyan $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done
 	wait
-	for t in cli window browse columns follow above bar history toolbar; do echo "--- $t"; cat "/tmp/$t.log"; done
-	for t in cli window browse columns follow above bar history toolbar; do [ -f "/tmp/$t.passed" ]; done
+	for t in $tests; do echo "--- $t"; cat "/tmp/$t.log"; done
+	for t in $tests; do [ -f "/tmp/$t.passed" ]; done
 	echo "--- the budget"
 	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
 '

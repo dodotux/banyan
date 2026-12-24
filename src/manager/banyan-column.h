@@ -18,6 +18,7 @@ void banyan_column_move (BanyanColumn *self, GFile *dir);
 gboolean banyan_column_is_ready (BanyanColumn *self);
 gboolean banyan_column_is_settled (BanyanColumn *self);
 gboolean banyan_column_is_gone (BanyanColumn *self);
+void banyan_column_set_disk_gone (BanyanColumn *self, const char *name);
 gboolean banyan_column_failed (BanyanColumn *self);
 gboolean banyan_column_lists (BanyanColumn *self, const char *name);
 void banyan_column_await_instead (BanyanColumn *self, const char *old_name, const char *new_name);

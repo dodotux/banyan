@@ -6,6 +6,8 @@
 # measured on every build and compared with what is written down in tests/budget.tsv. In a session of its
 # own (tests/session.sh), under the cairo renderer, one program at a time, three times over:
 #   window       what a window on a small folder adds to an empty GTK window (budget-empty)
+#   sidebar      what the sidebar adds to it, with the standard folders and five favorites. Everything else
+#                is measured without it
 #   rows         what one more column adds with a folder of 250 files: the rows GTK makes for a list, 200
 #                at most, are its part of every column. The folders below are measured from there
 #   columns      what five more columns add, each with 250 files
@@ -63,6 +65,13 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 # The home folder, so that it is the first column and the only one there when the window opens.
 home=$work/home
+mkdir -p "$home/xdg/Desktop" "$home/xdg/Documents" "$home/xdg/Downloads" "$home/xdg/Music" "$home/xdg/Pictures" "$home/xdg/Videos" \
+	"$home/.config/gtk-3.0"
+for d in DESKTOP:Desktop DOCUMENTS:Documents DOWNLOAD:Downloads MUSIC:Music PICTURES:Pictures VIDEOS:Videos; do
+	# shellcheck disable=SC2016 # $HOME is xdg-user-dirs' own
+	printf 'XDG_%s_DIR="$HOME/xdg/%s"\n' "${d%%:*}" "${d#*:}"
+done >"$home/.config/user-dirs.dirs"
+for d in 9 10k 100k five xdg; do echo "file://$home/$d"; done >"$home/.config/gtk-3.0/bookmarks"
 mkdir -p "$home/9" "$home/10k" "$home/100k" "$home/five/1/2/3/4"
 : >"$home/readme.txt"
 : >"$home/photo.png"
@@ -76,6 +85,7 @@ fill "$home/100k" 100000
 cat >"$work/session.sh" <<'SESSION'
 set -u
 : >"$w/numbers"
+gsettings set org.dodotux.banyan sidebar false
 fail() { echo "$1" >"$w/failed"; kill "$pid" 2>/dev/null; labwc --exit; exit 0; }
 uss() {
 	awk -v s="$1" '/^[0-9a-f]+-[0-9a-f]+ / { frame = /memfd:gdk-wayland/ }
@@ -122,6 +132,10 @@ for run in 1 2 3; do
 	for d in 1 2 3 4; do go Right "$d" 0; done
 	sleep 1.5; uss in-five
 	stop
+	gsettings set org.dodotux.banyan sidebar true
+	start "$bin"; wait_for "folder 'home' ready"; wait_for "[favorites] 9"; sleep 1.5; uss with-sidebar
+	stop
+	gsettings set org.dodotux.banyan sidebar false
 	timeout 30 "$stall" "$w/home/100k" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
 	awk '$1 == "stall" { print "stall-ms", $2 / 1000; print "read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
 done
@@ -169,6 +183,7 @@ judge() {
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
 judge window $((window - empty_kb)) 4096
+judge sidebar $(($(median with-sidebar) - window)) 1024
 judge rows $((rows - window)) 1536
 judge columns $(($(median in-five) - window)) 8192
 judge folder-10k $(($(median in-10k) - rows)) 4096

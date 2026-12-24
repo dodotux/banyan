@@ -17,3 +17,6 @@ Banyan 0.1.0 (not released)
 - Back and forward, with Alt+Left, Alt+Right and the side buttons of a mouse: a folder is found as it was
   left.
 - The toolbar is built from the settings, toolbar-items and toolbar-style; the view options in it.
+- A sidebar: places, favorites, which are the bookmarks of GTK, and devices, connected by a click. Sections fold,
+  rows are hidden, brought back and dragged to where they are to stand; a folder is kept by its menu, by Ctrl+D or
+  by dragging it there. A disk that does not answer holds neither the window nor the folder a link to it is in.

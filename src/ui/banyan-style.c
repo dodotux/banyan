@@ -17,6 +17,7 @@ static const char colors[] =
   "@define-color headerbar_backdrop_color @theme_unfocused_bg_color;"
   "@define-color headerbar_border_color @borders;"
   "@define-color sidebar_bg_color mix(@theme_bg_color, @theme_fg_color, 0.04);"
+  "@define-color sidebar_backdrop_color @theme_unfocused_bg_color;"
   "@define-color accent_bg_color @theme_selected_bg_color;"
   "@define-color chamarel_hover mix(@theme_base_color, @theme_fg_color, 0.1);"
   "@define-color chamarel_line mix(@theme_base_color, @theme_fg_color, 0.16);"
@@ -62,6 +63,27 @@ static const char rules[] =
   "status { background: @window_bg_color; border-top: 1px solid @chamarel_line; color: @chamarel_muted; }"
   "status > box { padding: 0 10px; border-spacing: 10px; }"
   "window.banyan:backdrop bar, window.banyan:backdrop status { background: @headerbar_backdrop_color; }"
+  "sidebar { background: @sidebar_bg_color; color: @window_fg_color; border-right: 1px solid @headerbar_border_color; }"
+  "sidebar:drop(active) { box-shadow: none; outline: none; border-color: @headerbar_border_color; }"
+  ".banyan-drag { padding: 3px 9px; border: 1px solid @chamarel_line; border-radius: 6px;"
+  " background: @window_bg_color; color: @window_fg_color; }"
+  "window.banyan:backdrop sidebar { background: @sidebar_backdrop_color; }"
+  "sidebar > scrolledwindow > viewport > box { padding: 4px 6px 8px 6px; }"
+  "place { border-radius: 6px; }"
+  "place:hover { background: @chamarel_hover; }"
+  "place.heading { font-size: 9pt; font-weight: 600; color: @chamarel_muted; }"
+  "place.heading:hover { background: none; color: @window_fg_color; }"
+  "place.hint { font-size: 9pt; color: @chamarel_muted; }"
+  "place.hint:hover { background: none; }"
+  "place.here, place.here:hover { background: @theme_selected_bg_color; color: @theme_selected_fg_color;"
+  " box-shadow: inset 3px 0 @chamarel_sel_mark; border-radius: 0 6px 6px 0; }"
+  "place.drop, place.drop:hover { background: @chamarel_hover; outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  "place:focus-visible { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  "popover.side > contents { padding: 5px; }"
+  "popover.side button { min-height: 24px; padding: 0 9px; border: none; border-radius: 6px; font-weight: 400; }"
+  "popover.side checkbutton { min-height: 24px; padding: 0 9px 0 5px; border-radius: 6px; }"
+  "popover.side button:hover, popover.side checkbutton:hover { background: @chamarel_hover; }"
+  "popover.side separator { margin: 4px 5px; min-height: 1px; background: @chamarel_line; }"
   "columns { background: @view_bg_color; color: @view_fg_color; }"
   "column { border-right: 1px solid @chamarel_line; }"
   "column.stale { opacity: .45; }"
@@ -90,6 +112,16 @@ add (GdkDisplay *display, const char *css, guint priority)
 
   gtk_css_provider_load_from_string (provider, css);
   gtk_style_context_add_provider_for_display (display, GTK_STYLE_PROVIDER (provider), priority);
+}
+
+/* The colour that marks what is chosen, for a widget that draws it itself; its own when the theme lost it. */
+void
+banyan_style_get_mark (GtkWidget *widget, GdkRGBA *color)
+{
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  if (!gtk_style_context_lookup_color (gtk_widget_get_style_context (widget), "chamarel_sel_mark", color))
+    gtk_widget_get_color (widget, color);
+  G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
 /* Once for a display. */

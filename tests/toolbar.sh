@@ -46,6 +46,8 @@ cat >"$work/session.sh" <<'SESSION'
 set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
+# The window without the sidebar: that has tests of its own (tests/sidebar.sh).
+gsettings set org.dodotux.banyan sidebar false
 h=$w/home
 
 start "$bin" "$h/a/b/c"

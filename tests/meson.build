@@ -2,7 +2,9 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
-# how wide the columns are, room on who gives way in a narrow window, history on where the user has been; they need no display. The scripts are
+# how wide the columns are, room on who gives way in a narrow window, places on what the sidebar offers,
+# bookmarks on how those of the user are written,
+# history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
 # items, what can stand in the toolbar, and frame, the parts of the window and the panels on their way.
@@ -19,7 +21,11 @@ foreach name : ['sort', 'folder']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
     protocol: 'tap', args: ['--tap'], timeout: 180)
 endforeach
+test('side-drop', executable('test-side-drop', 'test-side-drop.c', '../src/manager/banyan-side-drop.c',
+    include_directories: '../src/manager', dependencies: core), protocol: 'tap', args: ['--tap'])
 test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
+test('places', executable('test-places', 'test-places.c', 'fake-disks.c', dependencies: core),
+  protocol: 'tap', args: ['--tap'], env: ['GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
 sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
@@ -35,6 +41,16 @@ test('slow', sh, args: [files('slow.sh'), banyan, shared_module('slow-disk', 'sl
   timeout: 180, env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
     'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+fake_disks = shared_module('fake-disks', 'fake-disks.c', dependencies: gio, c_args: '-DFAKE_DISKS_PRELOAD',
+  override_options: ['b_sanitize=none'])
+
+test('sidebar', sh, args: [files('sidebar.sh'), banyan, fake_disks], timeout: 180,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
+pointer = executable('pointer', 'pointer.c', dependencies: dependency('wayland-client'))
+test('keep', sh, args: [files('keep.sh'), banyan, fake_disks, pointer], timeout: 180,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
 test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style.c', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
 test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame.c', '../src/manager/banyan-frame.c',
@@ -49,5 +65,6 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # sanitizer, would change the numbers. Not a test() here for that reason.
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
 budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-column.c',
+  '../src/manager/banyan-drag.c',
   '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
   include_directories: '../src/manager', dependencies: ui)

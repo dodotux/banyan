@@ -11,6 +11,8 @@ static const BanyanItem items[] = {
   { "back", BANYAN_ITEM_BUTTON, "win.back", "<Alt>Left", "go-previous-symbolic", "Back", "Back" },
   { "forward", BANYAN_ITEM_BUTTON, "win.forward", "<Alt>Right", "go-next-symbolic", "Forward", "Forward" },
   { "path", BANYAN_ITEM_PATH, "win.location", "<Control>l", NULL, NULL, NULL },
+  { "sidebar", BANYAN_ITEM_TOGGLE, "win.sidebar", "F9", "sidebar-show-symbolic", "Sidebar", "Sidebar" },
+  { "favorite", BANYAN_ITEM_BUTTON, "win.favorite", "<Control>d", "bookmark-new-symbolic", "Favorite", "Add to Favorites" },
   { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files" },
   { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options" },
   { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL },

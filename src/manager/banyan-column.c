@@ -39,6 +39,7 @@ struct _BanyanColumn
   GtkWidget *note_text;
   GtkWidget *note_button;
 
+  char *disk_gone;       /* the name of the disk the folder was on, which is not there; NULL: it is */
   char *select;          /* a name to select once it is listed */
   gboolean select_first; /* or whatever comes first */
   gboolean placing;      /* what is selected now was not selected by the user */
@@ -99,6 +100,7 @@ static void
 column_try_again (BanyanColumn *self)
 {
   gtk_widget_set_visible (self->note_button, FALSE);
+  g_clear_pointer (&self->disk_gone, g_free);
   column_expect_reading (self);
   banyan_folder_reload (self->folder);
 }
@@ -143,6 +145,17 @@ column_update_page (BanyanColumn *self)
   guint n = column_n_files (self);
   g_autofree char *count = error == NULL && self->loaded ? g_strdup_printf ("%u", n) : NULL;
 
+  if (self->disk_gone != NULL)
+    {
+      g_autofree char *text = g_strdup_printf ("“%s” is not connected", self->disk_gone);
+
+      /* Whatever is found in its place now is another folder. */
+      gtk_label_set_label (GTK_LABEL (self->count), "");
+      column_say (self, "drive-harddisk-symbolic", text, TRUE);
+      if (had_focus && !had_note)
+        banyan_column_take_focus (self, FALSE);
+      return;
+    }
   gtk_label_set_label (GTK_LABEL (self->count), count != NULL ? count : "");
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
     column_say (self, "changes-prevent-symbolic", "You are not allowed to look into this folder", TRUE);
@@ -446,6 +459,7 @@ banyan_column_dispose (GObject *object)
   g_clear_pointer (&self->heading, gtk_widget_unparent);
   g_clear_pointer (&self->stack, gtk_widget_unparent);
   g_clear_pointer (&self->select, g_free);
+  g_clear_pointer (&self->disk_gone, g_free);
   g_clear_object (&self->view_settings);
   g_clear_object (&self->dir);
   G_OBJECT_CLASS (banyan_column_parent_class)->dispose (object);
@@ -576,14 +590,33 @@ banyan_column_is_settled (BanyanColumn *self)
 gboolean
 banyan_column_failed (BanyanColumn *self)
 {
-  return banyan_folder_get_error (self->folder) != NULL;
+  return self->disk_gone != NULL || banyan_folder_get_error (self->folder) != NULL;
 }
 
 /* There is no such folder: moved or deleted. */
 gboolean
 banyan_column_is_gone (BanyanColumn *self)
 {
-  return g_error_matches (banyan_folder_get_error (self->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  return self->disk_gone == NULL
+         && g_error_matches (banyan_folder_get_error (self->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+}
+
+/* The disk of the folder, NAME, is not connected any more; NULL: it is again, and the folder is read. */
+void
+banyan_column_set_disk_gone (BanyanColumn *self, const char *name)
+{
+  gboolean was_gone = self->disk_gone != NULL;
+
+  g_free (self->disk_gone);
+  self->disk_gone = g_strdup (name);
+  if (name != NULL)
+    column_update_page (self);
+  else if (was_gone && self->loaded)
+    {
+      column_expect_reading (self);
+      banyan_folder_reload (self->folder);
+      column_update_page (self);
+    }
 }
 
 gboolean
