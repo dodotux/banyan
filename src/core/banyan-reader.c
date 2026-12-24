@@ -10,7 +10,7 @@
  *
  * What a link leads to is not asked for here either: it may be on a disk that does not answer, and the
  * folder is not to wait for that. A link stays BANYAN_KIND_LINK, or what it was found to be before, until
- * banyan_follow_link() has its answer.
+ * whoever asks (banyan-links.c) has its answer.
  */
 #include "banyan-reader.h"
 
@@ -36,8 +36,7 @@ static const char *
 attributes_for (const BanyanOrder *order)
 {
   if (needs_facts (order))
-    return NAME_AND_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE ","
-           G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC;
+    return BANYAN_FACTS;
   return NAME_AND_TYPE;
 }
 
@@ -61,12 +60,15 @@ kind_of_type (GFileType type)
     }
 }
 
-static void
-facts_from_info (BanyanFacts *facts, GFileInfo *info)
+/* What ORDER compares, and no more: what it does not look at is not read by everyone. */
+void
+banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order)
 {
   gint64 seconds;
 
   facts->kind = kind_of_type (g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE));
+  if (!needs_facts (order))
+    return;
   facts->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
   /* Times before 1970 are negative in there. */
   seconds = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
@@ -85,28 +87,8 @@ look_at (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *fa
 
   if (info == NULL)
     return FALSE;
-  facts_from_info (facts, info);
+  banyan_facts_from_info (facts, info, order);
   return TRUE;
-}
-
-/* What the link NAME leads to. It takes the size and time of its target; a broken one keeps its own. */
-static void
-look_behind (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable)
-{
-  g_autoptr (GFile) file = g_file_get_child (dir, name);
-  g_autoptr (GFileInfo) target_info = NULL;
-  BanyanFacts target = { 0 };
-
-  target_info = g_file_query_info (file, attributes_for (order), G_FILE_QUERY_INFO_NONE, cancellable, NULL);
-  if (target_info != NULL)
-    facts_from_info (&target, target_info);
-  if (target_info == NULL || target.kind == BANYAN_KIND_LINK)
-    {
-      facts->kind = BANYAN_KIND_LINK_BROKEN;
-      return;
-    }
-  target.kind = target.kind == BANYAN_KIND_FOLDER ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
-  *facts = target;
 }
 
 /* A number that is another one once a file has come to DIR, left it or changed its name there: the time
@@ -176,13 +158,14 @@ give_part (GArray *entries, const BanyanOrder *order, GString *keys, BanyanPartF
 /*
  * Reads DIR and returns its files in ORDER. A file whose name is in KNOWN (NULL: none) keeps its record.
  * PART (NULL: not wanted) is given the files read so far, sorted, when the reading takes long, and all of
- * them before the first is looked at. A link that is KNOWN is what it was before. Returns
+ * them before the first is looked at. A link that is KNOWN is what it was before; LINKS (NULL: not wanted) is
+ * given the files as they are then, in no order yet, and may put in what is known better by now. Returns
  * NULL with ERROR when the folder cannot be opened or the reading was cancelled; when it stops halfway,
  * returns the files read before that and sets ERROR too.
  */
 GArray *
 banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *known,
-                    BanyanPartFunc part, gpointer data,
+                    BanyanPartFunc part, BanyanLinksFunc links, gpointer data,
                     GCancellable *cancellable, GError **error)
 {
   g_autoptr (GFileEnumerator) enumerator = NULL;
@@ -218,7 +201,7 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
       if (info == NULL)
         break;
       name = g_file_info_get_name (info);
-      facts_from_info (&entry.facts, info);
+      banyan_facts_from_info (&entry.facts, info, order);
       if (by_name != NULL)
         entry.file = g_hash_table_lookup (by_name, name);
       if (entry.facts.kind == BANYAN_KIND_LINK && entry.file != NULL
@@ -259,6 +242,9 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
             look_at (dir, name, order, &entry->facts, cancellable, NULL);
         }
     }
+
+  if (links != NULL && failure == NULL)
+    links (entries, keys->str, data);
 
   if (failure == NULL)
     g_cancellable_set_error_if_cancelled (cancellable, &failure);
@@ -333,18 +319,6 @@ link_leads_to (GFile *dir, const char *name, GCancellable *cancellable)
   if (path != NULL && strchr (path, '/') != NULL)
     *strchr (path, '/') = '\0';
   return path;
-}
-
-/* The same, and when it is a link, what it leads to: that may be on a disk that does not answer. */
-void
-banyan_follow_link (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable)
-{
-  probe_one (dir, order, probe, cancellable);
-  if (probe->result != BANYAN_PROBE_FOUND || probe->facts.kind != BANYAN_KIND_LINK)
-    return;
-  look_behind (dir, probe->name, order, &probe->facts, cancellable);
-  if (order->by == BANYAN_SORT_TYPE)
-    probe->facts.type = banyan_type_of_name (probe->name, probe->facts.kind);
 }
 
 /* Adds to PROBES those of LINKS (names in DIR) that lead to a name there, by way of other links too. */

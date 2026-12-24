@@ -28,7 +28,10 @@ static const char *slow_name, *bad_name;
 static int slow_msec;
 static int slow_times; /* only for the first so many questions */
 static int n_slow;     /* times the slow file was asked about */
-static gboolean slow_links_only; /* a file is slow only when it is reached through a link */
+/* A disk that does not answer until it is let go: what links lead to whose names begin with "hung". */
+static gboolean hung;
+static int n_hanging; /* those that wait for it now */
+static int n_hung;    /* times it was asked */
 /* A disk that sleeps: who asks about a file named so waits for it, and wakes it for the next one. */
 static const char *asleep_name;
 
@@ -50,10 +53,18 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
       g_usleep (700 * 1000);
       g_atomic_pointer_set (&asleep_name, NULL);
     }
+  if (g_atomic_int_get (&hung) && g_str_has_prefix (name, "hung") && (flags & AT_SYMLINK_NOFOLLOW) == 0)
+    {
+      g_atomic_int_inc (&n_hung);
+      g_atomic_int_inc (&n_hanging);
+      while (g_atomic_int_get (&hung))
+        g_usleep (5000);
+      g_atomic_int_add (&n_hanging, -1);
+    }
   status = (int) syscall (SYS_statx, fd, path, flags, mask, result);
   /* The answer is from before the wait: the file may be gone by the time it is given. */
   if (g_strcmp0 (name, g_atomic_pointer_get (&slow_name)) == 0
-      && !(slow_links_only && (flags & AT_SYMLINK_NOFOLLOW) != 0) && g_atomic_int_add (&n_slow, 1) < slow_times)
+      && g_atomic_int_add (&n_slow, 1) < slow_times)
     g_usleep ((gulong) slow_msec * 1000);
   return status;
 }
@@ -194,7 +205,9 @@ teardown (Fixture *f, gconstpointer data)
   g_atomic_pointer_set (&slow_name, NULL);
   g_atomic_pointer_set (&bad_name, NULL);
   g_atomic_pointer_set (&asleep_name, NULL);
-  slow_links_only = FALSE;
+  g_atomic_int_set (&hung, FALSE);
+  while (g_atomic_int_get (&n_hanging) > 0)
+    g_usleep (1000);
   g_atomic_pointer_set (&lost_prefix, NULL);
   g_atomic_int_set (&lost_all, FALSE);
   g_atomic_pointer_set (&counted_path, NULL);
@@ -695,29 +708,52 @@ note_first (GListModel *model, guint position, guint removed, guint added, gpoin
     *first = added;
 }
 
-/* The names are listed before the first link is followed, which may take for ever; what the links lead to
- * is told once, and the list then ends whole and in order. */
+/* What the links lead to is in the list from the start; one that does not say so in a moment stays a file until
+ * it does, and then finds its place. */
 static void
 test_parts (Fixture *f, gconstpointer data)
 {
   guint first = 0;
 
   touch (f, "a", 1);
-  touch (f, "b", 1);
+  touch (f, "i", 1);
   make_folder (f, "c");
   make_link (f, "c", "to-c");
+  make_link (f, "c", "hung");
+  g_atomic_int_set (&hung, TRUE);
   g_signal_connect (f->folder, "items-changed", G_CALLBACK (note_first), &first);
   load (f);
-  g_assert_true (names_are (f, "c|a|b|to-c"));
-  WAIT_FOR (links_known (f));
-  g_assert_cmpuint (first, ==, 4);
-  g_assert_cmpuint (f->n_signals, ==, 2);
-  g_assert_true (names_are (f, "c|to-c|a|b"));
+  settle (200);
+  g_assert_true (names_are (f, "c|to-c|a|hung|i") || names_are (f, "c|a|hung|i|to-c"));
+  g_assert_cmpuint (first, ==, 5);
+  g_assert_true (banyan_folder_awaits_links (f->folder));
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (names_are (f, "c|hung|to-c|a|i"));
+  WAIT_FOR (!banyan_folder_awaits_links (f->folder));
+}
+
+/* With links that answer there is one list and no other after it. */
+static void
+test_links_at_once (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 1);
+  make_folder (f, "c");
+  for (int i = 0; i < 30; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("z%02d", i);
+
+      make_link (f, "c", name);
+    }
+  load (f);
+  g_assert_true (links_known (f));
+  g_assert_cmpstr (banyan_file_get_name (g_ptr_array_index (f->mirror, f->mirror->len - 1)), ==, "a");
+  settle (300);
+  g_assert_cmpuint (f->n_signals, ==, 1);
 }
 
 /* A link to a disk that does not answer: the folder is ready without it, the links after it are followed
  * once it has kept them waiting long enough, and all that time the folder can be sorted anew and tells of
- * changes. When the disk answers after all, nobody listens any more. */
+ * changes. When the disk answers after all, the link is what it leads to. */
 static void
 test_hung_link (Fixture *f, gconstpointer data)
 {
@@ -733,11 +769,7 @@ test_hung_link (Fixture *f, gconstpointer data)
       make_link (f, "c", name);
     }
   make_link (f, "c", "hung");
-  slow_links_only = TRUE;
-  slow_msec = 6000;
-  slow_times = 100;
-  g_atomic_int_set (&n_slow, 0);
-  g_atomic_pointer_set (&slow_name, "hung");
+  g_atomic_int_set (&hung, TRUE);
   start = g_get_monotonic_time ();
   load (f);
   g_assert_cmpint (g_get_monotonic_time () - start, <, 2 * G_USEC_PER_SEC);
@@ -750,6 +782,120 @@ test_hung_link (Fixture *f, gconstpointer data)
   WAIT_FOR (kind_of (f, "l0") == BANYAN_KIND_LINK_FOLDER && kind_of (f, "l19") == BANYAN_KIND_LINK_FOLDER
             && kind_of (f, "l9") == BANYAN_KIND_LINK_FOLDER);
   g_assert_cmpint (kind_of (f, "hung"), ==, BANYAN_KIND_LINK);
+  settle (3500);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (kind_of (f, "hung") == BANYAN_KIND_LINK_FOLDER);
+}
+
+/* However often a folder is read or opened, a disk that hangs is asked once; and when the link leads elsewhere
+ * by now, what comes from there does not count. */
+static void
+test_hung_once (Fixture *f, gconstpointer data)
+{
+  make_folder (f, "c");
+  touch (f, "a", 1);
+  make_link (f, "c", "hung");
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung, TRUE);
+  load (f);
+  for (int i = 0; i < 10; i++)
+    {
+      Fixture other = { .path = f->path };
+
+      banyan_folder_reload (f->folder);
+      WAIT_FOR (banyan_folder_is_settled (f->folder));
+      other.folder = NULL;
+      {
+        g_autoptr (GFile) dir = g_file_new_for_path (f->path);
+
+        other.folder = banyan_folder_new (dir);
+      }
+      banyan_folder_load (other.folder);
+      WAIT_FOR (banyan_folder_get_state (other.folder) == BANYAN_FOLDER_READY);
+      g_object_unref (other.folder);
+    }
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+
+  delete (f, "hung");
+  make_link (f, "a", "hung");
+  WAIT_FOR (g_atomic_int_get (&n_hung) == 2);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (kind_of (f, "hung") == BANYAN_KIND_LINK_FILE);
+  settle (300);
+  g_assert_cmpint (kind_of (f, "hung"), ==, BANYAN_KIND_LINK_FILE);
+}
+
+/* Many links to such a disk hold no more than a few threads, also when the folder is read again; the others
+ * are followed once there is an answer. */
+static void
+test_hung_many (Fixture *f, gconstpointer data)
+{
+  make_folder (f, "c");
+  for (int i = 0; i < 7; i++)
+    {
+      g_autofree char *target = g_strdup_printf ("./%*sc", i, "");
+      g_autofree char *name = g_strdup_printf ("hung%d", i);
+
+      /* Another text each, or they would be one question. */
+      g_strdelimit (target, " ", '/');
+      make_link (f, target, name);
+    }
+  g_atomic_int_set (&hung, TRUE);
+  load (f);
+  WAIT_FOR (g_atomic_int_get (&n_hanging) == 4);
+  settle (3600);
+  for (int i = 0; i < 3; i++)
+    {
+      banyan_folder_reload (f->folder);
+      WAIT_FOR (banyan_folder_is_settled (f->folder));
+      settle (200);
+    }
+  g_assert_cmpint (g_atomic_int_get (&n_hanging), ==, 4);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (links_known (f));
+  for (guint i = 0; i < f->mirror->len; i++)
+    g_assert_true (banyan_file_is_folder (g_ptr_array_index (f->mirror, i)));
+}
+
+/* The disk hangs later, when it is known already what the link is: the files beside it get their icons, the
+ * link gets its own when the disk answers, and under another name it is still what it was. */
+static void
+test_hung_icon (Fixture *f, gconstpointer data)
+{
+  BanyanFile *link, *file;
+
+  make_folder (f, "c");
+  touch (f, "a", 1);
+  make_link (f, "c", "hung");
+  load_with_links (f);
+  link = get (f, "hung");
+  file = get (f, "a");
+  g_atomic_int_set (&hung, TRUE);
+  banyan_folder_want_details (f->folder, link);
+  settle (100);
+  banyan_folder_want_details (f->folder, file);
+  WAIT_FOR (banyan_file_has_details (file));
+  g_assert_false (banyan_file_has_details (link));
+
+  move (f, "hung", "hung too");
+  WAIT_FOR (banyan_folder_find (f->folder, "hung too", NULL));
+  g_assert_true (get (f, "hung too") == link);
+  g_assert_cmpint (kind_of (f, "hung too"), ==, BANYAN_KIND_LINK_FOLDER);
+  /* The same when the folder is being read by then. */
+  slow_msec = 400;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, g_strrstr (f->path, "/") + 1);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_TYPE, NULL);
+  for (int i = 0; i < 1000 && g_atomic_int_get (&n_slow) == 0; i++)
+    settle (5);
+  move (f, "hung too", "hung again");
+  WAIT_FOR (banyan_folder_find (f->folder, "hung again", NULL));
+  g_assert_cmpint (kind_of (f, "hung again"), ==, BANYAN_KIND_LINK_FOLDER);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (banyan_file_has_details (get (f, "hung again")));
+  banyan_folder_drop_details (f->folder, file);
+  banyan_folder_drop_details (f->folder, get (f, "hung again"));
 }
 
 /* A folder that is read again, or sorted anew, keeps what is known of its links: they do not go to the files and back. */
@@ -1207,7 +1353,11 @@ main (int argc, char **argv)
   ADD ("moved", test_moved);
   ADD ("flood", test_flood);
   ADD ("parts", test_parts);
+  ADD ("links-at-once", test_links_at_once);
   ADD ("hung-link", test_hung_link);
+  ADD ("hung-once", test_hung_once);
+  ADD ("hung-many", test_hung_many);
+  ADD ("hung-icon", test_hung_icon);
   ADD ("links-stay", test_links_stay);
   ADD ("asleep", test_asleep);
   ADD ("abandoned", test_abandoned);

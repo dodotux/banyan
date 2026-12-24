@@ -6,6 +6,13 @@
 
 G_BEGIN_DECLS
 
+/* All that BanyanFacts are made of. */
+#define BANYAN_FACTS \
+  G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
+  G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC
+
+void banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order);
+
 /* What a name in a folder turned out to be now. */
 typedef struct
 {
@@ -35,17 +42,18 @@ BanyanKnown *banyan_known_new (GPtrArray *files);
 void banyan_known_free (BanyanKnown *known);
 
 typedef void (*BanyanPartFunc) (GArray *entries, gpointer data);
+/* The name of an entry is NAMES from its `name` on. */
+typedef void (*BanyanLinksFunc) (GArray *entries, const char *names, gpointer data);
 
 guint64 banyan_folder_stamp (GFile *dir, GCancellable *cancellable);
 
 GArray *banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *known,
-                            BanyanPartFunc part, gpointer data,
+                            BanyanPartFunc part, BanyanLinksFunc links, gpointer data,
                             GCancellable *cancellable, GError **error);
 
 GArray *banyan_probes_new (void);
 void banyan_probe (GFile *dir, const BanyanOrder *order, GArray *probes, GCancellable *cancellable);
 void banyan_probe_links (GFile *dir, GArray *probes, GPtrArray *links, GCancellable *cancellable);
-void banyan_follow_link (GFile *dir, const BanyanOrder *order, BanyanProbe *probe, GCancellable *cancellable);
 
 GArray *banyan_details_new (void);
 void banyan_read_details (GFile *dir, GArray *details, GCancellable *cancellable);
