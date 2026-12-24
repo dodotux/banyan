@@ -75,12 +75,12 @@ write (int fd, const void *data, size_t size)
   return syscall (SYS_write, fd, data, size);
 }
 
-/* The end of the file has been read. */
+/* The file has been read. */
 ssize_t
 read (int fd, void *data, size_t size)
 {
   ssize_t length = syscall (SYS_read, fd, data, size);
-  g_autofree char *path = length == 0 && others_text != NULL ? ours (fd) : NULL;
+  g_autofree char *path = length > 0 && others_text != NULL ? ours (fd) : NULL;
 
   if (path != NULL && g_str_equal (path, others_path))
     other_program (ONCE_READ);
@@ -392,6 +392,54 @@ test_link (Fixture *f, gconstpointer data)
   g_assert_cmpint (info.st_mode & 0777, ==, 0640);
 }
 
+static gboolean
+come_to (Fixture *f, guint n)
+{
+  for (int i = 0; i < 50 && banyan_bookmarks_get (f->bookmarks)->len != n; i++)
+    settle (100);
+  return banyan_bookmarks_get (f->bookmarks)->len == n;
+}
+
+/* The folder is a link, and the file in it one that goes up from where that leads: the same file is read, watched
+ * and replaced, not the one that would be there if ".." were taken for the name before it. */
+static void
+test_up (Fixture *f, gconstpointer data)
+{
+  g_autofree char *config = g_path_get_dirname (f->path);
+  g_autofree char *dot = g_build_filename (f->dir, "dot", "gtk-3.0", NULL);
+  g_autofree char *shared = g_build_filename (f->dir, "dot", "shared", NULL);
+  g_autofree char *kept = g_build_filename (shared, "bookmarks", NULL);
+  g_autofree char *beside = g_build_filename (f->dir, "shared", NULL);
+  g_autofree char *decoy = g_build_filename (beside, "bookmarks", NULL);
+  g_autofree char *text = NULL;
+
+  g_assert_no_errno (g_mkdir_with_parents (dot, 0700));
+  g_assert_no_errno (g_mkdir (beside, 0700));
+  g_assert_no_errno (g_unlink (f->path));
+  g_assert_no_errno (g_rmdir (config));
+  g_assert_no_errno (symlink ("dot/gtk-3.0", config));
+  g_assert_no_errno (symlink ("../shared/bookmarks", f->path));
+  g_assert_true (g_file_set_contents (decoy, "file:///decoy\n", -1, NULL));
+
+  /* The folder it leads to is not there yet. */
+  ask (f, PUT, "file:///a", NULL);
+  assert_file ("file:///a\n");
+  g_assert_true (g_file_get_contents (kept, &text, NULL, NULL));
+  g_assert_cmpstr (text, ==, "file:///a\n");
+  g_assert_cmpstr (f->failed->str, ==, "");
+
+  banyan_bookmarks_refresh (f->bookmarks);
+  settle (300);
+  g_assert_cmpuint (banyan_bookmarks_get (f->bookmarks)->len, ==, 1);
+  g_assert_true (g_file_set_contents (kept, TWO, -1, NULL));
+  g_assert_true (come_to (f, 2));
+  ask (f, PUT, "file:///c", NULL);
+  assert_file (TWO "file:///c\n");
+  g_clear_pointer (&text, g_free);
+  g_assert_true (g_file_get_contents (decoy, &text, NULL, NULL));
+  g_assert_cmpstr (text, ==, "file:///decoy\n");
+}
+
 /* No room on the disk: the user is told and the old file is whole, or there is none; nor is anything left
  * beside it. */
 static void
@@ -555,14 +603,6 @@ test_killed (Fixture *f, gconstpointer data)
   assert_file (data);
 }
 
-static gboolean
-come_to (Fixture *f, guint n)
-{
-  for (int i = 0; i < 50 && banyan_bookmarks_get (f->bookmarks)->len != n; i++)
-    settle (100);
-  return banyan_bookmarks_get (f->bookmarks)->len == n;
-}
-
 /* Another program writes the file that a link leads to, and by way of another link; then the way is another. */
 static void
 test_watch (Fixture *f, gconstpointer data)
@@ -616,5 +656,6 @@ main (int argc, char **argv)
   ADD ("killed", test_killed, TWO);
   g_test_add_func ("/bookmarks/killed-there/subprocess", test_killed_there);
   ADD ("watch", test_watch, TWO);
+  ADD ("up", test_up, TWO);
   return g_test_run ();
 }

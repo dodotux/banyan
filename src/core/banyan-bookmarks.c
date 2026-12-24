@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -190,6 +191,23 @@ banyan_bookmarks_edit (const char *text, gsize length, BanyanBookmarkEdit how, G
   return g_string_free_to_bytes (g_steal_pointer (&result));
 }
 
+/* PATH, taken, with its folder as it really is: a ".." after a link is not the folder before that link, and GFile
+ * would take it for that. */
+static char *
+in_real_folder (char *path)
+{
+  g_autofree char *mine = path;
+  g_autofree char *dir = g_path_get_dirname (path);
+  g_autofree char *base = g_path_get_basename (path);
+  char *real = realpath (dir, NULL), *result;
+
+  if (real == NULL)
+    return g_steal_pointer (&mine);
+  result = g_build_filename (real, base, NULL);
+  free (real);
+  return result;
+}
+
 /* The files a link at PATH leads to, by way of others too: PATH, what it leads to, and so on to the one that is
  * no link, whether that is there or not. */
 static GPtrArray *
@@ -197,7 +215,7 @@ follow_links (const char *path)
 {
   GPtrArray *way = g_ptr_array_new_with_free_func (g_free);
 
-  g_ptr_array_add (way, g_strdup (path));
+  g_ptr_array_add (way, in_real_folder (g_strdup (path)));
   while (way->len < 40)
     {
       const char *at = way->pdata[way->len - 1];
@@ -206,7 +224,8 @@ follow_links (const char *path)
 
       if (target == NULL)
         break;
-      g_ptr_array_add (way, g_path_is_absolute (target) ? g_steal_pointer (&target) : g_build_filename (dir, target, NULL));
+      g_ptr_array_add (way, in_real_folder (g_path_is_absolute (target) ? g_steal_pointer (&target)
+                                                                        : g_build_filename (dir, target, NULL)));
     }
   return way;
 }
@@ -238,7 +257,6 @@ stop_watching (BanyanBookmarks *self)
 static GBytes *
 read_file (const char *path, GError **error)
 {
-  g_autoptr (GFile) file = g_file_new_for_path (path);
   g_autoptr (GError) failure = NULL;
   char *text;
   gsize length;
@@ -250,9 +268,10 @@ read_file (const char *path, GError **error)
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_REGULAR_FILE, "it is not a regular file");
       return NULL;
     }
-  if (g_file_load_contents (file, NULL, &text, &length, NULL, &failure))
+  /* By the very path it is looked at and replaced by, which a GFile might not be. */
+  if (g_file_get_contents (path, &text, &length, &failure))
     return g_bytes_new_take (text, length);
-  if (!g_error_matches (failure, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+  if (!g_error_matches (failure, G_FILE_ERROR, G_FILE_ERROR_NOENT))
     g_propagate_error (error, g_steal_pointer (&failure));
   return NULL;
 }
