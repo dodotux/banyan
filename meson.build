@@ -18,7 +18,7 @@ add_project_arguments('-DG_LOG_DOMAIN="banyan"', '-Wno-unused-parameter',
   '-DBANYAN_VERSION="@0@"'.format(meson.project_version()),
   language: 'c')
 
-gio = dependency('gio-2.0', version: '>= 2.76')
+gio = [dependency('gio-2.0', version: '>= 2.76'), dependency('gio-unix-2.0', version: '>= 2.76')]
 # 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
 gtk = dependency('gtk4', version: '>= 4.14')
 
@@ -28,6 +28,7 @@ core_lib = static_library('banyan-core',
   'src/core/banyan-file.c',
   'src/core/banyan-folder.c',
   'src/core/banyan-links.c',
+  'src/core/banyan-mounts.c',
   'src/core/banyan-places.c',
   'src/core/banyan-reader.c',
   'src/core/banyan-sort.c',

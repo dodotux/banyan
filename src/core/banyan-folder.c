@@ -77,6 +77,7 @@ typedef struct
   guint64 stamp;       /* a reading, a check: banyan_folder_stamp() */
   BanyanWalk *walk;      /* a reading: over the links, from its thread on */
   GPtrArray *links_left; /* a reading: names of links that were left (banyan-links.h) */
+  guint links_time;      /* and since when */
 } Job;
 
 /* From the thread of a job to the main one. */
@@ -125,7 +126,8 @@ struct _BanyanFolder
   guint walk_id;           /* looks whether it hangs; only while there is one */
   GHashTable *links_open;  /* name -> the last walk that asks about it */
   GHashTable *links_queue; /* names to ask about next -> whether the icon is wanted */
-  gboolean links_held;     /* some of them were left: one that hangs has to answer first */
+  GHashTable *links_left;  /* the same, that cannot be asked about now (banyan_links_await()) */
+  guint links_time;        /* since when */
 
   Job *watch_job;
 };
@@ -158,8 +160,11 @@ static void folder_schedule_changes (BanyanFolder *self);
 static void folder_queue_details (BanyanFolder *self, BanyanFile *file);
 static void folder_ask_links (BanyanFolder *self);
 static void folder_want_link (BanyanFolder *self, BanyanFile *file);
-static void folder_forget_links (BanyanFolder *self);
+static void folder_stop_walk (BanyanFolder *self);
+static GHashTable *folder_get_late (BanyanFolder *self);
+static void folder_leave_link (BanyanFolder *self, const char *name, GHashTable *late);
 static void folder_follow_walk (BanyanFolder *self, BanyanWalk *walk);
+static void folder_await_links (BanyanFolder *self);
 static void links_answered (gpointer data);
 static gboolean links_look (gpointer data);
 
@@ -436,6 +441,7 @@ reading_delivered (gpointer data)
 {
   Delivery *delivery = data;
   g_autoptr (BanyanFolder) self = NULL;
+  g_autoptr (GHashTable) late = NULL;
   BanyanWalk *walk;
 
   if (delivery->job->folder == NULL)
@@ -461,13 +467,16 @@ reading_delivered (gpointer data)
   for (guint i = 0; i < self->shown->len; i++)
     if (banyan_file_is_wanted (self->shown->pdata[i]))
       folder_queue_details (self, self->shown->pdata[i]);
-  /* All that was asked before was asked again. */
-  folder_forget_links (self);
+  /* All that was asked before was asked again, or its disk has the question still. */
+  folder_stop_walk (self);
+  late = folder_get_late (self);
+  g_hash_table_remove_all (self->links_open);
+  g_hash_table_remove_all (self->links_left);
   if (walk != NULL)
     folder_follow_walk (self, walk);
   for (guint i = 0; i < delivery->job->links_left->len; i++)
-    g_hash_table_replace (self->links_queue, g_strdup (delivery->job->links_left->pdata[i]), NULL);
-  self->links_held = delivery->job->links_left->len > 0;
+    folder_leave_link (self, delivery->job->links_left->pdata[i], late);
+  self->links_time = delivery->job->links_time;
   if (delivery->error == NULL)
     folder_set_state (self, BANYAN_FOLDER_READY, NULL);
   /* Some of the answers may have come before anybody listened. */
@@ -505,6 +514,7 @@ reading_links (GArray *entries, const char *names, gpointer data)
     return;
   banyan_walk_start (job->walk);
   banyan_walk_wait (job->walk, LINKS_USEC);
+  job->links_time = banyan_walk_get_time (job->walk);
   while ((link = banyan_walk_take (job->walk)) != NULL)
     if (link->state == BANYAN_LINK_FOUND && banyan_kind_is_link (link->facts.kind))
       g_array_index (entries, BanyanEntry, g_array_index (asked, guint, link->index)).facts = link->facts;
@@ -539,23 +549,33 @@ folder_forget_changes (BanyanFolder *self)
   self->came_or_left = FALSE;
 }
 
-/* What was asked about the links is asked again with the next reading. */
+/* What is to be asked about the links is asked by the reading that comes. What is being asked goes on: a disk that
+ * takes its time would never come to an answer in a folder that changes all the while. */
+static void
+folder_stop_walk (BanyanFolder *self)
+{
+  if (self->walk != NULL)
+    banyan_walk_drop (banyan_walk_split (self->walk));
+  self->walk = NULL;
+  g_clear_handle_id (&self->walk_id, g_source_remove);
+  g_hash_table_remove_all (self->links_queue);
+}
+
 static void
 folder_forget_links (BanyanFolder *self)
 {
-  self->walk = NULL;
-  g_clear_handle_id (&self->walk_id, g_source_remove);
+  folder_stop_walk (self);
   g_ptr_array_set_size (self->walks, 0);
   g_hash_table_remove_all (self->links_open);
-  g_hash_table_remove_all (self->links_queue);
-  self->links_held = FALSE;
+  g_hash_table_remove_all (self->links_left);
+  banyan_links_await_no_more (self);
 }
 
 static void
 folder_read (BanyanFolder *self)
 {
   job_abandon (&self->job);
-  folder_forget_links (self);
+  folder_stop_walk (self);
   folder_forget_changes (self);
   self->check = FALSE;
   self->job = job_new (self);
@@ -735,6 +755,34 @@ folder_follow_walk (BanyanFolder *self, BanyanWalk *walk)
     }
 }
 
+/* The links whose disks have not answered earlier walks: name -> BanyanWalk, which belong to SELF. */
+static GHashTable *
+folder_get_late (BanyanFolder *self)
+{
+  GHashTable *late = g_hash_table_new (g_str_hash, g_str_equal);
+
+  for (guint i = 0; i < self->walks->len; i++)
+    if (self->walks->pdata[i] != self->walk)
+      {
+        g_autoptr (GPtrArray) names = banyan_walk_get_open (self->walks->pdata[i]);
+
+        for (guint k = 0; k < names->len; k++)
+          g_hash_table_insert (late, names->pdata[k], self->walks->pdata[i]);
+      }
+  return late;
+}
+
+/* NAME could not be asked about: it will be, and until then an earlier question counts that is still open. */
+static void
+folder_leave_link (BanyanFolder *self, const char *name, GHashTable *late)
+{
+  BanyanWalk *walk = g_hash_table_lookup (late, name);
+
+  if (walk != NULL)
+    g_hash_table_replace (self->links_open, g_strdup (name), walk);
+  g_hash_table_add (self->links_left, g_strdup (name));
+}
+
 /* Puts what the links are found to be, name -> BanyanLink, into the list. Whether a link is gone or no link
  * any more is not told by that: the folder says so itself, and knows whether the link only got another name. */
 static void
@@ -781,7 +829,7 @@ links_answered (gpointer data)
   g_autoptr (GHashTable) answers = g_hash_table_new (g_str_hash, g_str_equal);
   /* The answers belong to them. */
   g_autoptr (GPtrArray) done = g_ptr_array_new_with_free_func ((GDestroyNotify) banyan_walk_drop);
-  gboolean left = FALSE, answered = FALSE;
+  g_autoptr (GHashTable) late = NULL;
 
   for (guint i = self->walks->len; i > 0; i--)
     {
@@ -796,13 +844,15 @@ links_answered (gpointer data)
           g_hash_table_remove (self->links_open, link->name);
           if (link->state == BANYAN_LINK_LEFT)
             {
-              g_hash_table_replace (self->links_queue, g_strdup (link->name), GINT_TO_POINTER (link->want_icon));
-              left = TRUE;
+              if (g_hash_table_size (self->links_left) == 0)
+                self->links_time = banyan_walk_get_time (walk);
+              if (late == NULL)
+                late = folder_get_late (self);
+              folder_leave_link (self, link->name, late);
               continue;
             }
           if (link->state == BANYAN_LINK_FOUND && banyan_kind_is_link (link->facts.kind))
             g_hash_table_insert (answers, link->name, (gpointer) link);
-          answered = TRUE;
         }
       if (walk == self->walk && !banyan_walk_goes_on (walk))
         {
@@ -815,10 +865,42 @@ links_answered (gpointer data)
           g_ptr_array_remove_index_fast (self->walks, i - 1);
         }
     }
-  /* Whoever has its answer may have been one that hung: then there is room for one of those that were left. */
-  self->links_held = !answered && (self->links_held || left);
   folder_take_links (self, answers);
   folder_ask_links (self);
+  folder_await_links (self);
+}
+
+/* A disk has answered at last, or others are there: what was left is asked, and what still waits once more, for
+ * its disk may be another one by now. */
+static void
+links_again (gpointer data)
+{
+  g_autoptr (BanyanFolder) self = g_object_ref (data);
+  GHashTableIter iter;
+  gpointer name, walk;
+
+  g_hash_table_iter_init (&iter, self->links_left);
+  while (g_hash_table_iter_next (&iter, &name, NULL))
+    g_hash_table_replace (self->links_queue, g_strdup (name), NULL);
+  g_hash_table_remove_all (self->links_left);
+  g_hash_table_iter_init (&iter, self->links_open);
+  while (g_hash_table_iter_next (&iter, &name, &walk))
+    if (walk != self->walk)
+      g_hash_table_replace (self->links_queue, g_strdup (name), NULL);
+  folder_ask_links (self);
+  folder_await_links (self);
+}
+
+/* Told of that while there is a link it concerns, and else not: nothing is watched for nothing. */
+static void
+folder_await_links (BanyanFolder *self)
+{
+  if (g_hash_table_size (self->links_left) > 0)
+    banyan_links_await (links_again, self, self->links_time, TRUE);
+  else if (self->walks->len > (self->walk != NULL ? 1 : 0))
+    banyan_links_await (links_again, self, 0, FALSE);
+  else
+    banyan_links_await_no_more (self);
 }
 
 /* A walk that waits for one link is left to that, and another one goes on with the links after it. */
@@ -836,6 +918,7 @@ links_look (gpointer data)
   banyan_walk_start (rest);
   folder_follow_walk (self, rest);
   folder_ask_links (self);
+  folder_await_links (self);
   return G_SOURCE_REMOVE;
 }
 
@@ -847,7 +930,7 @@ folder_ask_links (BanyanFolder *self)
   GHashTableIter iter;
   gpointer name, icon;
 
-  if (self->walk != NULL || self->links_held || g_hash_table_size (self->links_queue) == 0)
+  if (self->walk != NULL || g_hash_table_size (self->links_queue) == 0)
     return;
   walk = banyan_walk_new (self->dir, &self->order, links_answered, self);
   g_hash_table_iter_init (&iter, self->links_queue);
@@ -863,7 +946,8 @@ folder_ask_links (BanyanFolder *self)
 static void
 folder_want_link (BanyanFolder *self, BanyanFile *file)
 {
-  if (!g_hash_table_contains (self->links_open, banyan_file_get_name (file)))
+  if (!g_hash_table_contains (self->links_open, banyan_file_get_name (file))
+      && !g_hash_table_contains (self->links_left, banyan_file_get_name (file)))
     g_hash_table_replace (self->links_queue, g_strdup (banyan_file_get_name (file)), GINT_TO_POINTER (TRUE));
 }
 
@@ -871,7 +955,7 @@ folder_want_link (BanyanFolder *self, BanyanFile *file)
 gboolean
 banyan_folder_awaits_links (BanyanFolder *self)
 {
-  return self->walks->len > 0 || g_hash_table_size (self->links_queue) > 0;
+  return self->walks->len > 0 || g_hash_table_size (self->links_queue) > 0 || g_hash_table_size (self->links_left) > 0;
 }
 
 /* Looking whether a change was missed */
@@ -1393,6 +1477,7 @@ banyan_folder_finalize (GObject *object)
   g_ptr_array_unref (self->walks);
   g_hash_table_unref (self->links_open);
   g_hash_table_unref (self->links_queue);
+  g_hash_table_unref (self->links_left);
   g_clear_error (&self->error);
   g_clear_object (&self->dir);
   G_OBJECT_CLASS (banyan_folder_parent_class)->finalize (object);
@@ -1437,6 +1522,7 @@ banyan_folder_init (BanyanFolder *self)
   self->walks = g_ptr_array_new_with_free_func ((GDestroyNotify) banyan_walk_drop);
   self->links_open = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->links_queue = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  self->links_left = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->changes_msec = CHANGES_MSEC;
   self->changes_time = G_MININT64 / 2;
 }

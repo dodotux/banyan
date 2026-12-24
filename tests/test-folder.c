@@ -13,15 +13,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <stdarg.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <gio/gunixmounts.h>
 #include <glib/gstdio.h>
 
 #include "banyan-folder.h"
+#include "banyan-mounts.h"
 
 /* The name of a file whose stat takes so long, and of one whose stat fails; both NULL: a good disk. */
 static const char *slow_name, *bad_name;
@@ -33,6 +37,7 @@ static gboolean hung;
 static int n_hanging; /* those that wait for it now */
 static int n_hung;    /* times it was asked */
 static int hung_first = G_MAXINT; /* only the first so many of them wait */
+static gboolean hung_only_new;    /* and none that has begun by now */
 /* A disk that sleeps: who asks about a file named so waits for it, and wakes it for the next one. */
 static const char *asleep_name;
 
@@ -59,9 +64,10 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
   if (g_atomic_int_get (&hung) && g_str_has_prefix (name, "hung") && (flags & AT_SYMLINK_NOFOLLOW) == 0)
     {
       gboolean waits = g_atomic_int_add (&n_hung, 1) < g_atomic_int_get (&hung_first);
+      gboolean old = !g_atomic_int_get (&hung_only_new);
 
       g_atomic_int_inc (&n_hanging);
-      while (waits && g_atomic_int_get (&hung))
+      while (waits && g_atomic_int_get (&hung) && !(old && g_atomic_int_get (&hung_only_new)))
         g_usleep (5000);
       g_atomic_int_add (&n_hanging, -1);
     }
@@ -69,6 +75,39 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
       && g_atomic_int_add (&n_slow, 1) < slow_times)
     g_usleep ((gulong) slow_msec * 1000);
   return status;
+}
+
+/* What the kernel is taken to have mounted, beside what it has; NULL: nothing. */
+static const char *fake_mounts;
+
+int
+open (const char *path, int flags, ...)
+{
+  const char *more = g_atomic_pointer_get (&fake_mounts);
+  int mode = 0;
+
+  if ((flags & (O_CREAT | O_TMPFILE)) != 0)
+    {
+      va_list list;
+
+      va_start (list, flags);
+      mode = va_arg (list, int);
+      va_end (list);
+    }
+  if (more != NULL && strcmp (path, "/proc/self/mountinfo") == 0)
+    {
+      char buffer[4096];
+      int from = (int) syscall (SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0), to = memfd_create ("mounts", MFD_CLOEXEC);
+      ssize_t n;
+
+      while ((n = syscall (SYS_read, from, buffer, sizeof buffer)) > 0)
+        g_assert_cmpint (syscall (SYS_write, to, buffer, n), ==, n);
+      close (from);
+      g_assert_cmpint (syscall (SYS_write, to, more, strlen (more)), ==, strlen (more));
+      lseek (to, 0, SEEK_SET);
+      return to;
+    }
+  return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
 }
 
 /* GLib's descriptor of inotify, and what the names begin with whose changes are dropped (NULL: none). */
@@ -209,8 +248,10 @@ teardown (Fixture *f, gconstpointer data)
   g_atomic_pointer_set (&asleep_name, NULL);
   g_atomic_int_set (&hung, FALSE);
   g_atomic_int_set (&hung_first, G_MAXINT);
+  g_atomic_int_set (&hung_only_new, FALSE);
   while (g_atomic_int_get (&n_hanging) > 0)
     g_usleep (1000);
+  g_atomic_pointer_set (&fake_mounts, NULL);
   g_atomic_pointer_set (&lost_prefix, NULL);
   g_atomic_int_set (&lost_all, FALSE);
   g_atomic_pointer_set (&counted_path, NULL);
@@ -872,6 +913,27 @@ test_hung_left (Fixture *f, gconstpointer data)
   WAIT_FOR (all_folders (f));
 }
 
+/* The answer counts though the folder has been read again and again since it was asked. */
+static void
+test_hung_reread (Fixture *f, gconstpointer data)
+{
+  make_folder (f, "c");
+  make_link (f, "c", "hung");
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung, TRUE);
+  load (f);
+  for (int i = 0; i < 3; i++)
+    {
+      g_object_set (f->folder, "sort-reversed", i % 2 == 0, NULL);
+      WAIT_FOR (banyan_folder_is_settled (f->folder));
+      settle (200);
+    }
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+  /* Whoever asks from now on waits for ever. */
+  g_atomic_int_set (&hung_only_new, TRUE);
+  WAIT_FOR (kind_of (f, "hung") == BANYAN_KIND_LINK_FOLDER);
+}
+
 /* Many links to such a disk hold no more than a few threads, also when the folder is read again; the others
  * are followed once there is an answer. */
 static void
@@ -891,6 +953,129 @@ test_hung_many (Fixture *f, gconstpointer data)
   g_assert_cmpint (g_atomic_int_get (&n_hanging), ==, 4);
   g_atomic_int_set (&hung, FALSE);
   WAIT_FOR (all_folders (f));
+}
+
+/* Which disk a path is on: the deepest mount above it, and of two at one place the later. */
+static void
+test_mounts (Fixture *f, gconstpointer data)
+{
+  static const struct { const char *path; int id; } paths[] = {
+    { "/fake/x/y", 904 }, { "/fake", 904 }, { "/fakes", 0 }, { "/fake/a b/c", 903 }, { "/fake/a", 904 }, { "/fake/a b", 903 },
+  };
+  g_autoptr (BanyanMounts) mounts = NULL;
+  int top;
+
+  g_atomic_pointer_set (&fake_mounts, "902 1 0:2 / /fake rw - x x x\n903 1 0:3 / /fake/a\\040b rw - x x x\nno mount\n904 1 0:4 / /fake rw - x x x\n");
+  mounts = banyan_mounts_read ();
+  top = banyan_mounts_find (mounts, "/");
+  g_assert_cmpint (top, >, 0);
+  for (guint i = 0; i < G_N_ELEMENTS (paths); i++)
+    g_assert_cmpint (banyan_mounts_find (mounts, paths[i].path), ==, paths[i].id != 0 ? paths[i].id : top);
+}
+
+/* A disk of its own at "nas" in the folder: links to it, also by way of another link, and one within the folder. */
+static char *
+make_nas (Fixture *f, int id)
+{
+  g_autofree char *folder = g_build_filename (f->path, "nas", "c", NULL);
+
+  g_assert_no_errno (g_mkdir_with_parents (folder, 0755));
+  return g_strdup_printf ("%d 1 0:9 / %s/nas rw - nfs x x\n", id, f->path);
+}
+
+/* A disk that hangs holds one thread, however many links lead there, and none of the links that do not; when it
+ * answers, all of them are known without anything having to happen in the folder. */
+static void
+test_hung_disk (Fixture *f, gconstpointer data)
+{
+  g_autofree char *mounts = make_nas (f, 900), *target = NULL;
+  Fixture other = { 0 };
+
+  g_atomic_pointer_set (&fake_mounts, mounts);
+  make_folder (f, "c");
+  make_link (f, "nas", "a-way");
+  for (int i = 0; i < 6; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("hung%d", i);
+
+      make_link (f, i % 2 == 0 ? "nas/c" : "c/../nas/c", name);
+    }
+  make_link (f, "a-way/c", "hung-by-another");
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung, TRUE);
+  load (f);
+  settle (300);
+  for (int i = 0; i < 5; i++)
+    {
+      banyan_folder_reload (f->folder);
+      WAIT_FOR (banyan_folder_is_settled (f->folder));
+      settle (150);
+    }
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+  make_link (f, "./c", "good");
+  WAIT_FOR (banyan_folder_find (f->folder, "good", NULL) && kind_of (f, "good") == BANYAN_KIND_LINK_FOLDER);
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+
+  /* Whichever it hangs at, that one is gone, and the folder has been read since. */
+  for (int i = 0; i < 6; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("hung%d", i);
+
+      delete (f, name);
+    }
+  settle (2500);
+  g_assert_cmpint (kind_of (f, "hung-by-another"), ==, BANYAN_KIND_LINK);
+  /* Another folder waits for the same disk, and has asked nothing itself. */
+  setup (&other, NULL);
+  target = g_build_filename (f->path, "nas", "c", NULL);
+  make_link (&other, target, "hung elsewhere");
+  load (&other);
+  settle (300);
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+  g_assert_cmpint (kind_of (&other, "hung elsewhere"), ==, BANYAN_KIND_LINK);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (kind_of (f, "hung-by-another") == BANYAN_KIND_LINK_FOLDER);
+  WAIT_FOR (kind_of (&other, "hung elsewhere") == BANYAN_KIND_LINK_FOLDER);
+  WAIT_FOR (!banyan_folder_awaits_links (f->folder) && !banyan_folder_awaits_links (other.folder));
+
+  /* The folder that has asked is closed by the time of the answer. */
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung, TRUE);
+  banyan_folder_reload (f->folder);
+  WAIT_FOR (g_atomic_int_get (&n_hung) == 1);
+  settle (200);
+  make_link (&other, target, "hung elsewhere too");
+  WAIT_FOR (banyan_folder_find (other.folder, "hung elsewhere too", NULL));
+  settle (2000);
+  g_clear_object (&f->folder);
+  g_atomic_int_set (&hung, FALSE);
+  WAIT_FOR (kind_of (&other, "hung elsewhere too") == BANYAN_KIND_LINK_FOLDER);
+  teardown (&other, NULL);
+}
+
+/* The disk is taken away though it hangs, and connected again: the old question may hang for ever, the new disk is
+ * asked at once. */
+static void
+test_new_disk (Fixture *f, gconstpointer data)
+{
+  g_autofree char *mounts = make_nas (f, 900), *later = make_nas (f, 901);
+  g_autoptr (GUnixMountMonitor) monitor = NULL;
+
+  g_atomic_pointer_set (&fake_mounts, mounts);
+  make_link (f, "nas/c", "hung");
+  make_link (f, "nas//c", "hung too");
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung_first, 1);
+  g_atomic_int_set (&hung, TRUE);
+  load (f);
+  settle (3800);
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 1);
+  g_atomic_pointer_set (&fake_mounts, later);
+  settle (200);
+  monitor = g_unix_mount_monitor_get ();
+  g_signal_emit_by_name (monitor, "mounts-changed");
+  WAIT_FOR (kind_of (f, "hung") == BANYAN_KIND_LINK_FOLDER && kind_of (f, "hung too") == BANYAN_KIND_LINK_FOLDER);
+  g_assert_cmpint (g_atomic_int_get (&n_hanging), ==, 1);
 }
 
 /* The disk hangs later, when it is known already what the link is: the files beside it get their icons, the
@@ -1417,8 +1602,12 @@ main (int argc, char **argv)
   ADD ("links-at-once", test_links_at_once);
   ADD ("hung-link", test_hung_link);
   ADD ("hung-once", test_hung_once);
+  ADD ("hung-reread", test_hung_reread);
   ADD ("hung-left", test_hung_left);
   ADD ("hung-many", test_hung_many);
+  ADD ("mounts", test_mounts);
+  ADD ("hung-disk", test_hung_disk);
+  ADD ("new-disk", test_new_disk);
   ADD ("hung-icon", test_hung_icon);
   ADD ("links-stay", test_links_stay);
   ADD ("asleep", test_asleep);

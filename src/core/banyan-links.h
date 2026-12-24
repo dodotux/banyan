@@ -18,7 +18,7 @@ typedef struct
     BANYAN_LINK_OPEN,   /* no answer yet */
     BANYAN_LINK_FOUND,  /* FACTS say what it is now, which may be no link any more */
     BANYAN_LINK_FAILED, /* it is not there, or cannot be looked at */
-    BANYAN_LINK_LEFT,   /* not asked: too many of the links beside it wait for their disks */
+    BANYAN_LINK_LEFT,   /* not asked: its disk owes another answer; banyan_links_await() says when to try again */
   } state;
   BanyanFacts facts;
   gboolean icon_asked; /* ICON is all there is to know */
@@ -43,5 +43,9 @@ gboolean banyan_walk_is_done (BanyanWalk *self);
 gboolean banyan_walk_goes_on (BanyanWalk *self);
 gboolean banyan_walk_hangs (BanyanWalk *self);
 BanyanWalk *banyan_walk_split (BanyanWalk *self);
+guint banyan_walk_get_time (BanyanWalk *self);
+
+void banyan_links_await (BanyanWalkFunc func, gpointer data, guint since, gboolean left);
+void banyan_links_await_no_more (gpointer data);
 
 G_END_DECLS
