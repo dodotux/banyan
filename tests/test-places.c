@@ -280,6 +280,10 @@ test_favorites (Fixture *f, gconstpointer data)
   g_autofree char *text = g_strdup_printf ("file://%s/own\nfile://%s/nowhere Not here\nsftp://mac/Users/me Mac\n", g_get_home_dir (),
                                            g_get_home_dir ());
 
+  g_autofree char *path = at_home ("own");
+  g_autoptr (GFile) own = g_file_new_for_path (path);
+  g_autofree char *uri = g_file_get_uri (own);
+
   assert_spots (BANYAN_SECTION_FAVORITES, "");
   write_bookmarks (text);
   assert_spots (BANYAN_SECTION_FAVORITES, "own Not here! Mac");
@@ -288,14 +292,30 @@ test_favorites (Fixture *f, gconstpointer data)
   assert_key ("sidebar-hidden", "sftp://mac/Users/me");
   banyan_places_show (f->places, BANYAN_SECTION_FAVORITES, "sftp://mac/Users/me", TRUE);
   assert_key ("sidebar-hidden", "");
+
+  /* One that is hidden and asked for again is shown, where it is; put somewhere it goes there. */
+  banyan_places_show (f->places, BANYAN_SECTION_FAVORITES, uri, FALSE);
+  assert_spots (BANYAN_SECTION_FAVORITES, "(own) Not here! Mac");
+  banyan_places_add (f->places, BANYAN_SECTION_FAVORITES, own);
+  assert_spots (BANYAN_SECTION_FAVORITES, "own Not here! Mac");
+  banyan_places_show (f->places, BANYAN_SECTION_FAVORITES, uri, FALSE);
+  banyan_places_put (f->places, BANYAN_SECTION_FAVORITES, own, NULL);
+  assert_spots (BANYAN_SECTION_FAVORITES, "Not here! Mac own");
+  assert_key ("sidebar-hidden", "");
+  /* Nothing stays behind of one that is taken out. */
+  banyan_places_show (f->places, BANYAN_SECTION_FAVORITES, uri, FALSE);
+  banyan_places_remove_favorite (f->places, uri);
+  assert_spots (BANYAN_SECTION_FAVORITES, "Not here! Mac");
+  assert_key ("sidebar-hidden", "");
 }
 
 static void
 test_devices (Fixture *f, gconstpointer data)
 {
   static const char all[] = "sdb Backup u2 apart /b\nsda Data u1 connected /srv/data\nnet mac - connected sftp://mac/\n"
-                            "sdc Stick - connected /media/stick\nsdc2 Data u1 connected /again\nsdr Root u9 connected /\n";
+                            "net Covered - shadowed sftp://covered/\nsdc Stick - connected /media/stick\nsdc2 Data u1 connected /again\nsdr Root u9 connected /\n";
   const BanyanDisk *disk;
+  g_autofree char *icon = NULL;
 
   assert_spots (BANYAN_SECTION_DEVICES, "System");
   fake_disks_set (f->monitor, all);
@@ -307,7 +327,10 @@ test_devices (Fixture *f, gconstpointer data)
   g_assert_nonnull (disk->volume);
   g_assert_null (disk->root);
   g_assert_nonnull (banyan_disks_find (f->disks, "device:sdc"));
-  g_assert_nonnull (banyan_disks_find (f->disks, "mount:sftp://mac/"));
+  disk = banyan_disks_find (f->disks, "mount:sftp://mac/");
+  g_assert_nonnull (disk);
+  icon = g_icon_to_string (disk->icon);
+  g_assert_nonnull (strstr (icon, "folder-remote-symbolic"));
 
   banyan_places_show (f->places, BANYAN_SECTION_DEVICES, "uuid:u2", FALSE);
   banyan_places_move (f->places, BANYAN_SECTION_DEVICES, "mount:sftp://mac/", "system");
@@ -322,6 +345,9 @@ test_devices (Fixture *f, gconstpointer data)
   /* What is away keeps its place too. */
   fake_disks_set (f->monitor, all);
   assert_spots (BANYAN_SECTION_DEVICES, "System Data (Backup!) mac Stick Data");
+  /* A name that is there twice is one disk. */
+  g_settings_set_strv (f->settings, "sidebar-devices", (const char *const[]) { "device:sdc", "system", "device:sdc", "gone", "system", NULL });
+  assert_spots (BANYAN_SECTION_DEVICES, "Stick System Data (Backup!) Data mac");
 }
 
 /* A copy of a disk that is there: the one that is known stays what it is, whichever comes first, and neither
@@ -343,6 +369,10 @@ test_twins (Fixture *f, gconstpointer data)
   assert_spots (BANYAN_SECTION_DEVICES, "System Copy Stick!");
   g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
   fake_disks_set (f->monitor, "a Copy u9 connected /a\nb Stick u9 connected /elsewhere\n");
+  g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
+  /* With neither connected there is the device alone to go by. */
+  fake_disks_set (f->monitor, "b Stick u9 apart /b\n");
+  fake_disks_set (f->monitor, "a Copy u9 apart /a\nb Stick u9 apart /b\n");
   g_assert_cmpstr (banyan_disks_find (f->disks, "uuid:u9")->name, ==, "Stick");
   /* Two parts of one file system have one top folder. */
   fake_disks_set (f->monitor, "a One u9 connected /a\nb Two u9 connected /a\n");

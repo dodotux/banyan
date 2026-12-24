@@ -165,9 +165,10 @@ line for every key from the first day.
   it; on a heading, what of its section is shown, with a mark at each, and beside the rows, which sections are.
   A device not seen before is shown. In a narrow window the sidebar has its icons alone.
 - **What is kept in the sidebar**: a folder is added to Favorites or to Places by the right button on it, by
-  dragging it there from a column, and with Ctrl+D to Favorites. Rows and headings are dragged to where they are
-  to stand. To hide a favorite is Banyan's own affair; to remove it takes it out of the bookmarks, for every
-  program that shows them. Dragging gives files to no other program.
+  dragging it there from a column, and with Ctrl+D to Favorites. One that is there already stays where it is,
+  unless it is dragged elsewhere. Rows and headings are dragged to where they are to stand. To hide
+  a favorite is Banyan's own affair; to remove it takes it out of the bookmarks, for every program that shows them.
+  Dragging gives files to no other program.
 - **A device that goes away** while a folder of it is open: its column says so, and shows the folder again when
   the device is back.
 - **The path** in the toolbar begins where the columns do; a click on a folder of it goes there, and what

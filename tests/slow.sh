@@ -43,7 +43,7 @@ for l in a-link z-link; do ln -s end "$home/links/$l"; done
 ln -s ./end "$home/links/m.hunglink"
 # A list longer than the window, with a link that is known to be a folder only after a while.
 mkdir -p "$home/long" "$home/way"
-ln -s ../links/end "$home/long/zz.slowstat"; ln -s ../links/end "$home/way/lnk.slowstat"
+ln -s ../links/end "$home/long/f30x.slowstat"; ln -s ../links/end "$home/way/lnk.slowstat"
 for i in $(seq 10 60); do : >"$home/long/f$i"; done
 
 cat >"$work/session.sh" <<'SESSION'
@@ -93,9 +93,16 @@ sleep 0.8
 refuse "stays open" "columns 'Home/links'"
 go "~/long"
 expect "a folder that is listed before its link is known" "folder 'long' ready: 52 files"
-sleep 1.4; go "~/quick"
+# A second for the link itself and one for what it leads to.
+sleep 2.6; go "~/quick"
 expect "stays at its top when that comes above" "path 'Home/quick'" "left, scrolled to 0"
 refuse "and nowhere else" "left, scrolled to 2"
+go "~/long"
+expect "the same folder" "folder 'long' ready: 52 files"
+# The focus alone goes to the end, and the list with it: nothing is selected, nor is a wheel turned.
+sleep 0.4; wtype -s 50 -M ctrl -k End -m ctrl -s 30; sleep 2.6; go "~/quick"
+expect "moved by the user" "path 'Home/quick'" "left, scrolled to"
+refuse "it is not taken back to its top" "left, scrolled to 0"
 go "~/way"
 expect "a folder with such a link" "folder 'way' ready: 1 files"
 from_here; type "lnk"

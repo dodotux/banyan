@@ -119,7 +119,7 @@ sidebar_mark (BanyanSidebar *self)
         {
           gtk_widget_add_css_class (GTK_WIDGET (row), "here");
           gtk_accessible_update_state (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_STATE_SELECTED, TRUE, -1);
-          g_debug ("here is '%s'", banyan_side_row_get_spot (row)->name);
+          g_debug ("here is '%s' [%s]", banyan_side_row_get_spot (row)->name, banyan_section_id (banyan_side_row_get_section (row)));
         }
       else if (row != here && was)
         {

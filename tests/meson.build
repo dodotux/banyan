@@ -7,7 +7,7 @@
 # history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
-# items, what can stand in the toolbar, and frame, the parts of the window and the panels on their way.
+# items, what can stand in the toolbar, menu, one for a point of the window, and frame, the parts of the window and the panels on their way.
 test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan-widths.c',
     include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
@@ -51,6 +51,11 @@ pointer = executable('pointer', 'pointer.c', dependencies: dependency('wayland-c
 test('keep', sh, args: [files('keep.sh'), banyan, fake_disks, pointer], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer], timeout: 180,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
+test('menu', sh, args: [files('style.sh'), executable('test-menu', 'test-menu.c', dependencies: ui)], timeout: 60,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
 test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style.c', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
 test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame.c', '../src/manager/banyan-frame.c',

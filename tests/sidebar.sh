@@ -67,6 +67,8 @@ visit Documents
 expect "a click on a place goes there, and the way begins there" "columns 'Documents'" "path 'Documents'" "here is 'Documents'"
 from_here; key Down
 expect "the keys are with the files, and the nearest place is marked" "columns 'Documents/deep'" "here is 'Deep'"
+go "~/Documents/deep/er"
+expect "a path below goes on from there" "path 'Documents/deep/er'"
 visit Deep
 expect "a bookmark is a place too" "columns 'deep'"
 from_here; mv "$h/Documents" "$h/Papers"
@@ -158,6 +160,12 @@ rm -r "$w/away"; from_here; point 320 347; click
 expect "which is said too" "says 'This folder is no longer here'"
 from_here; mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"
 expect "and that it is back is seen after all" "here is 'Away'" "folder 'away' ready: 1 files"
+key Home; expect "what is in it" "columns 'away/a'"
+grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "goes with it" "says '“Away” is not connected'"
+from_here; key Left; sleep 0.8
+refuse "and is not opened from the folder above" "/away/a'"
+cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.3
 
 from_here; key F9
 expect "F9 takes the sidebar away" "panels stand: 0 0 0"

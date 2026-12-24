@@ -6,7 +6,8 @@
  *     KEY NAME UUID connected|apart|refused|silent FOLDER
  *
  * KEY gives the order of the system, UUID may be "-"; "apart" is connected when it is asked for, "refused" says no and "silent"
- * nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk.
+ * nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk; with
+ * "shadowed" another mount stands for it.
  *
  * As a library loaded before GIO (LD_PRELOAD) it stands in for the monitor of the system, and reads those
  * lines from the file $FAKE_DISKS whenever that is another one.
@@ -280,6 +281,8 @@ fake_disks_set (GVolumeMonitor *monitor, const char *text)
       if (g_str_equal (words[0], "net"))
         {
           g_ptr_array_add (self->mounts, fake_mount_new (words[1], root, NULL));
+          if (g_str_equal (words[3], "shadowed"))
+            g_mount_shadow (self->mounts->pdata[self->mounts->len - 1]);
           continue;
         }
       volume = g_object_new (fake_volume_get_type (), NULL);
