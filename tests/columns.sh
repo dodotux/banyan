@@ -96,7 +96,7 @@ from_here
 mv "$w/home/t/a" "$w/home/t/z"
 expect "a folder with another name stays open under it, with those in it" "/Home/t/z/b/c'"
 sleep 0.6
-refuse "and does not call itself missing" "says '"
+refuse "and does not call itself missing" "says 'This folder"
 : >"$w/home/t/z/b/zz"
 sleep 0.3
 from_here; key End

@@ -547,6 +547,10 @@ column_updated (BanyanColumns *self, BanyanColumn *column)
   self->by_disk = TRUE;
   columns_look_again (self, column);
   self->by_disk = FALSE;
+  /* What is selected may have another name by now, though nothing else has changed. While a key rests, what
+   * is selected may be a folder on the way to be opened. */
+  if (index_of (self, column) >= 0 && !self->opening && self->rest_id == 0)
+    banyan_view_changed (BANYAN_VIEW (self), BANYAN_CHANGE_DISK);
 }
 
 static gboolean

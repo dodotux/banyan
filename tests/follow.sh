@@ -156,6 +156,16 @@ expect "away from them" "path 'Home/later'"
 back; sleep 0.8
 expect "the last one was remembered" "selected 'f04'"
 
+# Another name for the selected file, and a key before the list has learned of it.
+next "$h/held" "files, and one of them gets another name"
+key Home Down; sleep 0.3
+(sleep 0.07; mv "$h/held/f02" "$h/held/g02") &
+wtype -s 100 -k Left -s 30; sleep 0.6
+go "~/later"
+expect "away once more" "path 'Home/later'"
+back; sleep 0.8
+expect "it is selected under its new name" "selected 'g02'"
+
 # The program is held for a moment, as a busy one is: it gets both keys at once.
 next "$h/open" "a file to open"
 key Home; sleep 0.2

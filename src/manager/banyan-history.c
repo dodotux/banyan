@@ -63,20 +63,22 @@ put (BanyanHistory *self, int i, const BanyanPlace *place)
   self->steps->pdata[i] = banyan_place_copy (place);
 }
 
-/* Two steps to one folder side by side would make "back" do nothing. */
+/* Steps to one folder side by side would make "back" do nothing: one of them stays, the one the user is at. */
 static void
 join (BanyanHistory *self)
 {
-  const BanyanPlace *place = step_at (self, self->at);
-
-  if (place == NULL)
-    return;
-  if (is_at (self, self->at + 1, place))
-    g_ptr_array_remove_index (self->steps, (guint) self->at + 1);
-  if (is_at (self, self->at - 1, place))
+  for (int i = 1; i < (int) self->steps->len;)
     {
-      g_ptr_array_remove_index (self->steps, (guint) self->at - 1);
-      self->at--;
+      int gone = i == self->at ? i - 1 : i;
+
+      if (!is_at (self, i - 1, step_at (self, i)))
+        {
+          i++;
+          continue;
+        }
+      g_ptr_array_remove_index (self->steps, (guint) gone);
+      if (gone < self->at)
+        self->at--;
     }
 }
 
@@ -145,6 +147,7 @@ banyan_history_move (BanyanHistory *self, GFile *from, GFile *to)
 {
   for (guint i = 0; i < self->steps->len; i++)
     banyan_place_move (self->steps->pdata[i], from, to);
+  join (self);
 }
 
 gboolean

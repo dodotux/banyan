@@ -144,6 +144,13 @@ test_disk (void)
   visit (history, "/h/ab", 0, GO);
   move (history, "/h/a", "/h/z");
   ASSERT_STEPS (history, "/h /h/z/b [/h/ab]");
+  /* A folder that takes the name of others beside it in the history: one step is left of all of them. */
+  visit (history, "/h/y", 0, GO);
+  visit (history, "/h/ab", 0, GO);
+  visit (history, "/h/y", 0, GO);
+  banyan_history_step (history, -1);
+  move (history, "/h/y", "/h/ab");
+  ASSERT_STEPS (history, "/h /h/z/b [/h/ab]");
 }
 
 static void
