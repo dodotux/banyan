@@ -34,13 +34,16 @@ static int n_written; /* files put in place */
 static void
 other_program (int when)
 {
-  if (others_text == NULL || others_times <= 0 || when != (int) others_when)
+  /* A test may end while a thread still reads: both are looked at once. */
+  const char *words = g_atomic_pointer_get (&others_text), *where = g_atomic_pointer_get (&others_path);
+
+  if (words == NULL || where == NULL || others_times <= 0 || when != (int) others_when)
     return;
   others_times--;
   {
-    int fd = (int) syscall (SYS_openat, AT_FDCWD, others_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int fd = (int) syscall (SYS_openat, AT_FDCWD, where, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     /* Something else every time. */
-    g_autofree char *text = g_strdup_printf ("%s# %d\n", others_text, others_times);
+    g_autofree char *text = g_strdup_printf ("%s# %d\n", words, others_times);
     ssize_t size = (ssize_t) strlen (text);
 
     g_assert_cmpint (syscall (SYS_write, fd, text, size), ==, size);
@@ -80,9 +83,10 @@ ssize_t
 read (int fd, void *data, size_t size)
 {
   ssize_t length = syscall (SYS_read, fd, data, size);
-  g_autofree char *path = length > 0 && others_text != NULL ? ours (fd) : NULL;
+  const char *where = g_atomic_pointer_get (&others_path);
+  g_autofree char *path = length > 0 && where != NULL ? ours (fd) : NULL;
 
-  if (path != NULL && g_str_equal (path, others_path))
+  if (path != NULL && g_str_equal (path, where))
     other_program (ONCE_READ);
   return length;
 }
@@ -175,8 +179,8 @@ teardown (Fixture *f, gconstpointer data)
 {
   g_autofree char *clean = g_strdup_printf ("sh -c 'chmod -R u+rwx %s; rm -r %s'", f->dir, f->dir);
 
-  others_text = NULL;
-  others_path = NULL;
+  g_atomic_pointer_set (&others_text, NULL);
+  g_atomic_pointer_set (&others_path, NULL);
   disk_full = owner_lost = FALSE;
   others_when = WHILE_WRITTEN;
   g_object_unref (f->bookmarks);
