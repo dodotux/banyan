@@ -166,7 +166,8 @@ line for every key from the first day.
   any other the user puts among them; *Favorites* the GTK bookmarks, shared with other file managers and the
   file chooser; *Devices* the disks, those not connected too, and what is connected over the net. A click on a
   row goes there, and the way to it begins there; the row of the nearest place above the open folder is
-  marked. A device that is not connected is dimmed: a click connects it and goes there, or the window says why not.
+  marked. A device that is not connected is dimmed: a click connects it and goes there, or the window says why not; without the
+  password that is asked for, only that it was not connected.
   A click on a heading folds its section. The right button on a row, or Shift+F10, has what can be done with
   it; on a heading, what of its section is shown, with a mark at each, and beside the rows, which sections are.
   A device not seen before is shown. In a narrow window the sidebar has its icons alone.

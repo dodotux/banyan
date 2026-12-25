@@ -12,6 +12,8 @@
 #include "banyan-history.h"
 #include "banyan-menu.h"
 
+#include <string.h>
+
 struct _BanyanPane
 {
   GtkWidget parent_instance;
@@ -135,7 +137,12 @@ pane_connected (Visit *visit, const GError *error)
     return TRUE;
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
     return FALSE;
-  text = g_strdup_printf ("Cannot connect “%s”: %s", visit->name, error->message);
+  /* udisks says this when the password was not given and when nobody may give it, and no more reaches us than
+   * its words. Mostly it is the user who thought better of it: no reason to alarm anybody. */
+  if (strstr (error->message, "Not authorized to perform operation") != NULL)
+    text = g_strdup_printf ("“%s” was not connected", visit->name);
+  else
+    text = g_strdup_printf ("Cannot connect “%s”: %s", visit->name, error->message);
   pane_say (visit->pane, text);
   return FALSE;
 }

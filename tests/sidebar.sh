@@ -169,13 +169,15 @@ refuse "and is not opened from the folder above" "/Away/a'"
 cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.3
 
 # The system tells of a disk a moment after it is connected, and the folder is open by then.
-{ cat "$w/disks.back"; printf 'e Slow u5 late %s\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
-expect "one more disk" "Mute! Slow!"
+{ cat "$w/disks.back"; printf 'e Slow u5 late %s\nf Locked u6 denied /z\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
+expect "two more disks" "Mute! Slow! Locked!"
 visit Slow
 expect "a disk whose name comes late" "columns '1f3d5-code'" "columns 'Slow'" "path 'Slow'" "here is 'Slow'"
 wlrctl toplevel find title:Slow || fail "the window is called by it too"
 from_here; key Down Right
 expect "and so is the way on" "path 'Slow/in'"
+visit Locked
+expect "the password was not given: no more is said than that" "message '“Locked” was not connected'"
 
 from_here; key F9
 expect "F9 takes the sidebar away" "panels stand: 0 0 0"

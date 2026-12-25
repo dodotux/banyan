@@ -3,10 +3,11 @@
 /*
  * Disks that are not there, for the tests. fake_disks_set() says which there are, a line each:
  *
- *     KEY NAME UUID connected|apart|late|refused|silent FOLDER
+ *     KEY NAME UUID connected|apart|late|refused|denied|silent FOLDER
  *
  * KEY gives the order of the system, UUID may be "-"; "apart" is connected when it is asked for, "late" too, but the
- * monitor tells of it a moment after that; "refused" says no and "silent" nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk; with
+ * monitor tells of it a moment after that; "refused" says no, "denied" as udisks does when the password was not
+ * given, and "silent" nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk; with
  * "shadowed" another mount stands for it.
  *
  * As a library loaded before GIO (LD_PRELOAD) it stands in for the monitor of the system, and reads those
@@ -161,6 +162,8 @@ volume_mount_it (GVolume *v, GMountMountFlags flags, GMountOperation *operation,
     }
   if (g_str_equal (self->how, "refused"))
     g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "not today");
+  else if (g_str_equal (self->how, "denied"))
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "Not authorized to perform operation");
   else
     {
       self->mount = fake_mount_new (self->name, self->root, v);
