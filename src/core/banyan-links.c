@@ -2,30 +2,65 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * What the links of a folder lead to. That may be on a disk that does not answer for a while, or never, and
- * whoever asks it waits as long: so each walk over some links goes on in a thread of its own, not in one of
- * the few GIO has for everything else.
+ * whoever asks it waits as long: so this has threads of its own, not the few GIO has for everything else.
  *
- * Each link is asked about by itself, and no guess is made at which of them would wait for the same disk: one that
- * hangs keeps its thread until it is answered, and whoever follows the walk goes on with the links after it
- * (banyan_walk_split()). Nobody asks what is being asked already: a link of the same folder with the same text gets
- * the answer of the question that is open, so a folder that is read or opened again and again adds nothing.
+ * A link goes its way in steps, as the kernel does: is this name a link, where to, and so on to what is at the end.
+ * A step is made once at a time. Who comes to one that is being made waits for its result, which is as good for all
+ * of them, and goes on from there; so a disk that hangs at one place holds one thread, however many links come by it
+ * and however often their folders are read, and nobody has to guess which links have a disk in common.
  *
- * Only a disk that has been connected since may answer what the old one does not: then all is asked anew
- * (banyan_links_await()), and what was asked before is left to itself.
+ * A link without its answer is always in one of these places:
+ *   - in the queue of its walk (fresh or AGAIN), and then there is a thread that will come to it;
+ *   - at a step, as the one it is made for or as one that waits for it;
+ *   - PARKED: so many steps hang that no other is begun on a disk where one does.
+ * The end of a step sends on all who are at it, and with one that hung all that are parked. When what is mounted at
+ * the place of a step has changed, it is OLD: it may wait for a disk that is gone, for ever. All who are at it begin
+ * their way anew, and its thread is left to itself; the like happens only when a disk that hangs is connected anew.
  *
- * So many threads may hang at once and no more; beyond that a folder still gets a few of its own. The links there is
- * no room for are left.
+ * All of this is under one lock, which is never held while a disk is asked.
  */
 #include "banyan-links.h"
+#include "banyan-mounts.h"
 #include "banyan-reader.h"
 
+#include <errno.h>
 #include <gio/gunixmounts.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-/* A question without an answer for so long is one that hangs. */
+/* A step that takes longer than this hangs: its thread does nothing else, and another one goes on with the rest. */
 #define HANGS_USEC (100 * 1000)
+/* How often that is looked for, while there is something to do. */
+#define LOOK_MSEC 50
+/* With so many that hang no step is begun on a disk where one does; of those begun at the same time a few may pass. */
 #define HUNG_MAX 64
-#define HUNG_OWN 4
+/* So many threads go on at once with all the walks there are. */
+#define THREADS_MAX 4
+/* So many links one after the other are a circle. */
+#define LINKS_MAX 40
+
+typedef enum
+{
+  STEP_OWN,    /* what the link itself is, and its text */
+  STEP_LINK,   /* where the name leads, if it is a link */
+  STEP_FOLDER, /* whether it is a folder */
+  STEP_END,    /* what is there at the end */
+  STEP_ASK,    /* the same by the link itself, where its way could not be gone */
+} StepKind;
+
+typedef struct
+{
+  BanyanLink link; /* what is given out: the first */
+  StepKind next;
+  /* After STEP_OWN: how far it has come, a path without links ("": the top), and what is left of the way. */
+  char *at;
+  char *rest;
+  gboolean at_folder; /* AT is known to be a folder */
+  guint n_links;
+} Item;
 
 struct _BanyanWalk
 {
@@ -34,44 +69,59 @@ struct _BanyanWalk
   BanyanWalkFunc func;
   gpointer data;
   GFile *dir;
-  guint epoch;   /* of the disks, when it was made */
-  GArray *links; /* BanyanLink; no more are added once it has started */
+  GArray *items; /* Item; no more are added once it has started */
 
-  GMutex lock; /* for what follows, and the answers in LINKS */
-  GCond ended;
+  /* Under the lock. */
+  guint n_fresh;  /* so many at the end of ITEMS have not begun */
+  GArray *again;  /* guint: those that go on */
+  gboolean queued; /* it is in QUEUE */
   gboolean dropped; /* nobody wants the answers any more */
-  gboolean goes_on;
-  gboolean told;  /* FUNC is about to be called */
-  guint at;       /* the link the thread is at */
-  gint64 since;   /* when it began to wait for where that leads to; 0: it does not */
-  guint end;      /* the thread stops before this one */
-  GArray *ready;  /* guint: the links that are not open any more, in the order they were answered */
-  guint n_taken;  /* so many of them */
+  gboolean told;    /* FUNC is about to be called */
+  GArray *ready;    /* guint: the links that are not open any more, in the order they were answered */
+  guint n_taken;    /* so many of them */
 };
 
-/* What a link leads to, being asked. */
 typedef struct
 {
-  char *dir;
-  char *key;   /* DIR and the text of the link */
-  guint epoch; /* of the walk that asks */
-  gint64 since;
-  GArray *wait; /* Waiter: the links it is asked for */
-} Question;
-
-typedef struct
-{
-  BanyanWalk *walk; /* owned */
+  BanyanWalk *walk; /* that takes itself out when it is dropped */
   guint index;
 } Waiter;
 
-static GMutex questions_lock; /* taken before that of a walk */
-static GPtrArray *questions;  /* Question: those without an answer; they belong to their threads */
+/* One that is being made. It belongs to its thread. */
+typedef struct
+{
+  StepKind kind;
+  char *place;
+  char *self; /* STEP_ASK: the link; else "" */
+  BanyanMounts *mounts; /* from before it was begun */
+  gint64 since;
+  gboolean hangs;
+  gboolean old;
+  GArray *wait; /* Waiter: the first is the one it is made for */
+} Step;
 
-/* The main thread's alone. */
-static guint epoch;           /* goes on with each disk that is connected */
-static GHashTable *disks;     /* the numbers of those there are */
-static GHashTable *awaiting;  /* who wants to know: data -> BanyanWalkFunc */
+/* What a step has found. */
+typedef struct
+{
+  GFileInfo *info;
+  char *text; /* of the link; NULL: it is none */
+  char *real; /* STEP_OWN: the folder of the link, without links */
+  gboolean fine;
+  GFileInfo *icon; /* only for the one it was made for */
+} Result;
+
+static GMutex lock;
+static GCond changed;       /* a step has ended or hangs, or a walk has all its answers */
+static GPtrArray *steps;    /* Step */
+static GPtrArray *queue;    /* BanyanWalk: those with something in their queue */
+static GArray *parked;      /* Waiter */
+static guint n_threads;     /* those whose step does not hang */
+static gboolean looking;    /* links_look() is on */
+static BanyanMounts *mounts;
+
+static void pump (void);
+
+/* Walks */
 
 BanyanWalk *
 banyan_walk_ref (BanyanWalk *self)
@@ -89,166 +139,35 @@ walk_unref (gpointer data)
     return;
   g_main_context_unref (self->context);
   g_object_unref (self->dir);
-  g_array_unref (self->links);
+  g_array_unref (self->items);
+  g_array_unref (self->again);
   g_array_unref (self->ready);
-  g_mutex_clear (&self->lock);
-  g_cond_clear (&self->ended);
   g_free (self);
 }
 
-static void
-link_clear (gpointer data)
+static Item *
+walk_item (BanyanWalk *self, guint index)
 {
-  BanyanLink *link = data;
-
-  g_free (link->name);
-  g_clear_object (&link->icon);
-}
-
-/* The numbers the kernel gives to what is mounted, each time another one; but not what is no disk and comes and goes
- * with the programs of the system. */
-static GHashTable *
-read_disks (void)
-{
-  GHashTable *ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  g_autofree char *text = NULL;
-  g_auto (GStrv) lines = NULL;
-
-  if (!g_file_get_contents ("/proc/self/mountinfo", &text, NULL, NULL))
-    return ids;
-  lines = g_strsplit (text, "\n", -1);
-  /* "ID PARENT … - TYPE SOURCE …" */
-  for (char **line = lines; *line != NULL; line++)
-    {
-      const char *rest = strstr (*line, " - ");
-      g_autofree char *type = NULL;
-
-      if (rest == NULL)
-        continue;
-      type = g_strndup (rest + 3, strcspn (rest + 3, " "));
-      if (!g_unix_is_system_fs_type (type) && !g_str_equal (type, "nsfs"))
-        g_hash_table_add (ids, g_strndup (*line, strcspn (*line, " ")));
-    }
-  return ids;
+  return &g_array_index (self->items, Item, index);
 }
 
 static void
-mounts_changed (void)
+item_forget_way (Item *item)
 {
-  g_autoptr (GHashTable) before = disks;
-  g_autoptr (GPtrArray) all = g_ptr_array_new ();
-  GHashTableIter iter;
-  gpointer id, who;
-  gboolean came = FALSE;
-
-  disks = read_disks ();
-  g_hash_table_iter_init (&iter, disks);
-  while (g_hash_table_iter_next (&iter, &id, NULL))
-    came = came || !g_hash_table_contains (before, id);
-  if (!came)
-    return;
-  epoch++;
-  g_hash_table_iter_init (&iter, awaiting);
-  while (g_hash_table_iter_next (&iter, &who, NULL))
-    g_ptr_array_add (all, who);
-  for (guint i = 0; i < all->len; i++)
-    {
-      /* One of those told before may have ended it. */
-      BanyanWalkFunc func = (BanyanWalkFunc) g_hash_table_lookup (awaiting, all->pdata[i]);
-
-      if (func != NULL)
-        func (all->pdata[i]);
-    }
-}
-
-/* From before the first question on, for as long as the program runs: what has changed since then must be known. */
-static void
-watch_disks (void)
-{
-  if (disks != NULL)
-    return;
-  awaiting = g_hash_table_new (NULL, NULL);
-  g_signal_connect (g_unix_mount_monitor_get (), "mounts-changed", G_CALLBACK (mounts_changed), NULL);
-  disks = read_disks ();
-}
-
-/* FUNC is called with DATA, in the main thread, when a disk has been connected: what is still open or was left may have
- * an answer now, but only a new walk gets it. */
-void
-banyan_links_await (BanyanWalkFunc func, gpointer data)
-{
-  watch_disks ();
-  g_hash_table_insert (awaiting, data, (gpointer) func);
-}
-
-void
-banyan_links_await_no_more (gpointer data)
-{
-  if (awaiting != NULL)
-    g_hash_table_remove (awaiting, data);
-}
-
-/* FUNC is called with DATA until banyan_walk_drop(). In the main thread. */
-BanyanWalk *
-banyan_walk_new (GFile *dir, BanyanWalkFunc func, gpointer data)
-{
-  BanyanWalk *self = g_new0 (BanyanWalk, 1);
-
-  watch_disks ();
-  g_atomic_ref_count_init (&self->ref_count);
-  self->context = g_main_context_ref_thread_default ();
-  self->func = func;
-  self->data = data;
-  self->dir = g_object_ref (dir);
-  self->epoch = epoch;
-  self->links = g_array_new (FALSE, TRUE, sizeof (BanyanLink));
-  g_array_set_clear_func (self->links, link_clear);
-  self->ready = g_array_new (FALSE, FALSE, sizeof (guint));
-  g_mutex_init (&self->lock);
-  g_cond_init (&self->ended);
-  return self;
-}
-
-/* A disk has been connected since it was made: it may wait for one that is gone. */
-gboolean
-banyan_walk_is_outdated (BanyanWalk *self)
-{
-  return self->epoch != epoch;
+  g_clear_pointer (&item->at, g_free);
+  g_clear_pointer (&item->rest, g_free);
+  item->n_links = 0;
+  item->next = STEP_OWN;
 }
 
 static void
-waiter_clear (gpointer data)
+item_clear (gpointer data)
 {
-  walk_unref (((Waiter *) data)->walk);
-}
+  Item *item = data;
 
-/* Lets it go: FUNC is not called any more. What it has asked goes on until it is answered, for others who may
- * want to know. */
-void
-banyan_walk_drop (BanyanWalk *self)
-{
-  g_mutex_lock (&questions_lock);
-  g_mutex_lock (&self->lock);
-  self->dropped = TRUE;
-  g_mutex_unlock (&self->lock);
-  for (guint i = 0; questions != NULL && i < questions->len; i++)
-    {
-      GArray *wait = ((Question *) questions->pdata[i])->wait;
-
-      for (guint k = wait->len; k > 0; k--)
-        if (g_array_index (wait, Waiter, k - 1).walk == self)
-          g_array_remove_index_fast (wait, k - 1);
-    }
-  g_mutex_unlock (&questions_lock);
-  walk_unref (self);
-}
-
-void
-banyan_walk_add (BanyanWalk *self, const char *name, gboolean want_icon)
-{
-  BanyanLink link = { .name = g_strdup (name), .index = self->links->len, .want_icon = want_icon };
-
-  g_array_append_val (self->links, link);
+  item_forget_way (item);
+  g_free (item->link.name);
+  g_clear_object (&item->link.icon);
 }
 
 static gboolean
@@ -257,17 +176,17 @@ walk_tells (gpointer data)
   BanyanWalk *self = data;
   gboolean dropped;
 
-  g_mutex_lock (&self->lock);
+  g_mutex_lock (&lock);
   self->told = FALSE;
   dropped = self->dropped;
-  g_mutex_unlock (&self->lock);
+  g_mutex_unlock (&lock);
   /* It is dropped in this same thread. */
   if (!dropped)
     self->func (self->data);
   return G_SOURCE_REMOVE;
 }
 
-/* With the lock held. Drawing and input go before it. */
+/* Drawing and input go before it. */
 static void
 walk_tell (BanyanWalk *self)
 {
@@ -283,222 +202,581 @@ walk_tell (BanyanWalk *self)
 }
 
 static void
+walk_queue (BanyanWalk *self)
+{
+  if (self->queued)
+    return;
+  self->queued = TRUE;
+  g_ptr_array_add (queue, self);
+}
+
+/* The link goes on when its turn comes. */
+static void
+walk_go_on (BanyanWalk *self, guint index)
+{
+  if (self->dropped)
+    return;
+  g_array_append_val (self->again, index);
+  walk_queue (self);
+}
+
+static void
 walk_settle (BanyanWalk *self, guint index, int state)
 {
-  g_mutex_lock (&self->lock);
-  g_array_index (self->links, BanyanLink, index).state = state;
+  Item *item = walk_item (self, index);
+
+  item->link.state = state;
+  item_forget_way (item);
   g_array_append_val (self->ready, index);
+  if (self->ready->len == self->items->len)
+    g_cond_broadcast (&changed);
   walk_tell (self);
-  g_mutex_unlock (&self->lock);
+}
+
+/* The way of a link */
+
+/* Goes on with what needs no disk, up to the next step. */
+static void
+item_go_on (Item *item)
+{
+  char *rest = item->rest;
+  g_autofree char *keep = item->rest;
+
+  for (;;)
+    {
+      gsize length;
+
+      /* A name with a "/" after it is that of a folder; if another name comes after it, that one tells. */
+      if (*rest == '/')
+        {
+          rest += strspn (rest, "/");
+          if (*rest == '\0' && !item->at_folder)
+            {
+              item->next = STEP_FOLDER;
+              break;
+            }
+        }
+      if (*rest == '\0')
+        {
+          item->next = STEP_END;
+          break;
+        }
+      length = strcspn (rest, "/");
+      if (rest[0] == '.' && (length == 1 || (length == 2 && rest[1] == '.')))
+        {
+          if (!item->at_folder)
+            {
+              item->next = STEP_FOLDER;
+              break;
+            }
+          if (length == 2 && *item->at != '\0')
+            *strrchr (item->at, '/') = '\0';
+          rest += length;
+          continue;
+        }
+      {
+        g_autofree char *before = item->at;
+
+        item->at = g_strdup_printf ("%s/%.*s", before, (int) length, rest);
+      }
+      rest += length;
+      item->next = STEP_LINK;
+      break;
+    }
+  item->rest = g_strdup (rest);
+}
+
+/* It leads to TEXT, seen from AT. */
+static void
+item_follow (Item *item, const char *text)
+{
+  g_autofree char *before = item->rest;
+
+  if (++item->n_links > LINKS_MAX)
+    {
+      item->rest = g_steal_pointer (&before);
+      item->next = STEP_ASK;
+      return;
+    }
+  if (*text == '/')
+    *item->at = '\0';
+  item->at_folder = TRUE;
+  item->rest = g_strconcat (text, before, NULL);
+  item_go_on (item);
 }
 
 /* All there is to know, whatever the list is sorted by when the answer comes. */
 static const BanyanOrder all_facts = { .by = BANYAN_SORT_SIZE };
 
-/* TARGET is what the link leads to, asked with its icon or without; NULL: it leads nowhere. A link takes the
- * size and time of its target; a broken one keeps its own. */
+/* TARGET is what the link leads to; NULL: it leads nowhere. A link takes the size and time of its target; a broken one
+ * keeps its own. */
 static void
-walk_answer (BanyanWalk *self, guint index, GFileInfo *target, gboolean icon)
+item_answer (BanyanLink *link, GFileInfo *target)
 {
-  BanyanLink *link = &g_array_index (self->links, BanyanLink, index);
   BanyanFacts facts = { .kind = BANYAN_KIND_LINK };
 
   if (target != NULL)
     banyan_facts_from_info (&facts, target, &all_facts);
   if (facts.kind == BANYAN_KIND_LINK)
-    link->facts.kind = BANYAN_KIND_LINK_BROKEN;
-  else
     {
-      facts.kind = facts.kind == BANYAN_KIND_FOLDER ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
-      link->facts = facts;
-    }
-  link->icon_asked = icon;
-  if (icon && target != NULL)
-    {
-      GObject *object = g_file_info_get_attribute_object (target, G_FILE_ATTRIBUTE_STANDARD_ICON);
-
-      link->icon = object != NULL ? G_ICON (g_object_ref (object)) : NULL;
-    }
-  walk_settle (self, index, BANYAN_LINK_FOUND);
-}
-
-/* What KEY leads to is to be asked for that link by whoever gets a question here. NULL: there is nothing to ask, for
- * it is being asked, or the link is left. */
-static Question *
-walk_may_ask (BanyanWalk *self, guint index, const char *dir, const char *key)
-{
-  gint64 now = g_get_monotonic_time ();
-  Waiter waiter = { .walk = self, .index = index };
-  Question *question = NULL;
-  guint n_hung = 0, n_own = 0;
-  gboolean dropped, left;
-
-  g_mutex_lock (&questions_lock);
-  g_mutex_lock (&self->lock);
-  dropped = self->dropped;
-  g_mutex_unlock (&self->lock);
-  if (questions == NULL)
-    questions = g_ptr_array_new ();
-  for (guint i = 0; i < questions->len && question == NULL; i++)
-    {
-      Question *other = questions->pdata[i];
-      gboolean hangs = now - other->since >= HANGS_USEC;
-
-      n_hung += hangs;
-      n_own += hangs && g_str_equal (other->dir, dir);
-      if (other->epoch == self->epoch && g_str_equal (other->key, key))
-        question = other;
-    }
-  if (question != NULL)
-    {
-      if (!dropped)
-        {
-          banyan_walk_ref (self);
-          g_array_append_val (question->wait, waiter);
-        }
-      g_mutex_unlock (&questions_lock);
-      return NULL;
-    }
-  left = n_hung >= HUNG_MAX && n_own >= HUNG_OWN;
-  if (!left && !dropped)
-    {
-      question = g_new0 (Question, 1);
-      question->dir = g_strdup (dir);
-      question->key = g_strdup (key);
-      question->epoch = self->epoch;
-      question->since = now;
-      question->wait = g_array_new (FALSE, FALSE, sizeof (Waiter));
-      g_array_set_clear_func (question->wait, waiter_clear);
-      banyan_walk_ref (self);
-      g_array_append_val (question->wait, waiter);
-      g_ptr_array_add (questions, question);
-    }
-  g_mutex_unlock (&questions_lock);
-  if (left)
-    walk_settle (self, index, BANYAN_LINK_LEFT);
-  return question;
-}
-
-/* The answer goes to all who wait for it by now. */
-static void
-question_answer (Question *question, GFileInfo *target, gboolean icon)
-{
-  g_mutex_lock (&questions_lock);
-  g_ptr_array_remove_fast (questions, question);
-  g_mutex_unlock (&questions_lock);
-  for (guint i = 0; i < question->wait->len; i++)
-    {
-      const Waiter *waiter = &g_array_index (question->wait, Waiter, i);
-
-      walk_answer (waiter->walk, waiter->index, target, icon);
-    }
-  g_array_unref (question->wait);
-  g_free (question->dir);
-  g_free (question->key);
-  g_free (question);
-}
-
-static void
-walk_set_since (BanyanWalk *self, gint64 since)
-{
-  g_mutex_lock (&self->lock);
-  self->since = since;
-  g_mutex_unlock (&self->lock);
-}
-
-static void
-walk_link (BanyanWalk *self, guint index, const char *dir)
-{
-  static const char *const about[] = { BANYAN_FACTS, BANYAN_FACTS "," G_FILE_ATTRIBUTE_STANDARD_ICON };
-  BanyanLink *link = &g_array_index (self->links, BanyanLink, index);
-  g_autoptr (GFile) file = g_file_get_child (self->dir, link->name);
-  /* The link itself is on the disk of its folder. */
-  g_autoptr (GFileInfo) info = g_file_query_info (file, BANYAN_FACTS "," G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET,
-                                                  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-  g_autoptr (GFileInfo) target = NULL;
-  g_autofree char *key = NULL;
-  Question *question;
-  const char *text;
-
-  if (info == NULL)
-    {
-      walk_settle (self, index, BANYAN_LINK_FAILED);
+      link->facts.kind = BANYAN_KIND_LINK_BROKEN;
       return;
     }
-  banyan_facts_from_info (&link->facts, info, &all_facts);
-  if (link->facts.kind != BANYAN_KIND_LINK)
+  facts.kind = facts.kind == BANYAN_KIND_FOLDER ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
+  link->facts = facts;
+}
+
+/* The link has made its step, with that RESULT: it has its answer or knows its next one. */
+static void
+walk_take_step (BanyanWalk *self, guint index, const Result *result)
+{
+  Item *item = walk_item (self, index);
+
+  switch (item->next)
     {
+    case STEP_OWN:
+      if (result->info == NULL)
+        {
+          walk_settle (self, index, BANYAN_LINK_FAILED);
+          return;
+        }
+      banyan_facts_from_info (&item->link.facts, result->info, &all_facts);
+      if (item->link.facts.kind != BANYAN_KIND_LINK)
+        {
+          walk_settle (self, index, BANYAN_LINK_FOUND);
+          return;
+        }
+      item->at = g_strdup (result->real != NULL && !g_str_equal (result->real, "/") ? result->real : "");
+      item->rest = g_strdup ("");
+      if (result->text == NULL || result->real == NULL)
+        item->next = STEP_ASK;
+      else
+        item_follow (item, result->text);
+      return;
+    case STEP_LINK:
+      if (!result->fine)
+        item->next = STEP_ASK;
+      else if (result->text != NULL)
+        {
+          *strrchr (item->at, '/') = '\0';
+          item_follow (item, result->text);
+        }
+      else
+        {
+          item->at_folder = FALSE;
+          item_go_on (item);
+        }
+      return;
+    case STEP_FOLDER:
+      item->at_folder = result->fine;
+      if (result->fine)
+        item_go_on (item);
+      else
+        item->next = STEP_ASK;
+      return;
+    case STEP_END:
+    case STEP_ASK:
+    default:
+      item_answer (&item->link, result->info);
+      if (result->icon != NULL)
+        {
+          GObject *icon = g_file_info_get_attribute_object (result->icon, G_FILE_ATTRIBUTE_STANDARD_ICON);
+
+          item->link.icon = icon != NULL ? G_ICON (g_object_ref (icon)) : NULL;
+        }
       walk_settle (self, index, BANYAN_LINK_FOUND);
       return;
     }
-  text = g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET);
-  /* No name holds a zero nor any address a line end. A link without a text goes by its own name. */
-  key = g_strconcat (dir, text != NULL ? "\n>" : "\n", text != NULL ? text : link->name, NULL);
-  question = walk_may_ask (self, index, dir, key);
-  if (question == NULL)
+}
+
+/* Steps */
+
+static void
+step_free (Step *step)
+{
+  g_free (step->place);
+  g_free (step->self);
+  banyan_mounts_unref (step->mounts);
+  g_array_unref (step->wait);
+  g_free (step);
+}
+
+/* Asks the disk; without the lock. */
+static void
+step_make (const Step *step, GFile *file, gboolean want_icon, Result *result)
+{
+  const char *path = *step->place != '\0' ? step->place : "/";
+  struct stat status;
+  char text[PATH_MAX];
+  ssize_t length;
+
+  switch (step->kind)
+    {
+    case STEP_OWN:
+      result->info = g_file_query_info (file, BANYAN_FACTS "," G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET,
+                                        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+      if (result->info != NULL)
+        result->text = g_strdup (g_file_info_get_attribute_byte_string (result->info, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET));
+      if (result->text != NULL && g_file_peek_path (file) != NULL)
+        {
+          g_autofree char *dir = g_path_get_dirname (g_file_peek_path (file));
+          char *real = realpath (dir, NULL);
+
+          result->real = g_strdup (real);
+          free (real);
+        }
+      break;
+    case STEP_LINK:
+      length = readlink (path, text, sizeof text);
+      if (length >= 0)
+        result->text = g_strndup (text, (gsize) length);
+      result->fine = length >= 0 || errno == EINVAL;
+      break;
+    case STEP_FOLDER:
+      result->fine = lstat (path, &status) == 0 && S_ISDIR (status.st_mode);
+      break;
+    case STEP_END:
+      {
+        g_autoptr (GFile) end = g_file_new_for_path (path);
+
+        result->info = g_file_query_info (end, BANYAN_FACTS, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+        break;
+      }
+    case STEP_ASK:
+    default:
+      result->info = g_file_query_info (file, BANYAN_FACTS, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+      break;
+    }
+  /* By the name of the link, which says what kind of file it is as much as that of its target. */
+  if (want_icon && (step->kind == STEP_END || step->kind == STEP_ASK))
+    result->icon = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_ICON, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+}
+
+/* The one that is being made there, by whatever thread. */
+static Step *
+find_step (StepKind kind, const char *place, const char *self)
+{
+  for (guint i = 0; i < steps->len; i++)
+    {
+      Step *step = steps->pdata[i];
+
+      if (!step->old && step->kind == kind && g_str_equal (step->place, place) && g_str_equal (step->self, self))
+        return step;
+    }
+  return NULL;
+}
+
+/* So many hang that no other is begun at PLACE, where one does. */
+static gboolean
+has_no_room (const char *place)
+{
+  const char *line;
+  guint n_hung = 0;
+
+  for (guint i = 0; i < steps->len; i++)
+    n_hung += ((Step *) steps->pdata[i])->hangs && !((Step *) steps->pdata[i])->old;
+  if (n_hung < HUNG_MAX)
+    return FALSE;
+  line = banyan_mounts_find (mounts, place);
+  for (guint i = 0; i < steps->len; i++)
+    {
+      const Step *step = steps->pdata[i];
+
+      if (step->hangs && !step->old && g_str_equal (banyan_mounts_find (step->mounts, step->place), line))
+        return TRUE;
+    }
+  return FALSE;
+}
+
+static void
+go_on_all (GArray *waiters)
+{
+  for (guint i = 0; i < waiters->len; i++)
+    walk_go_on (g_array_index (waiters, Waiter, i).walk, g_array_index (waiters, Waiter, i).index);
+  g_array_set_size (waiters, 0);
+}
+
+/* The thread of STEP is not counted on any more. */
+static void
+step_hangs (Step *step)
+{
+  if (step->hangs)
     return;
-  walk_set_since (self, question->since);
-  target = g_file_query_info (file, about[link->want_icon], G_FILE_QUERY_INFO_NONE, NULL, NULL);
-  walk_set_since (self, 0);
-  question_answer (question, target, link->want_icon);
+  step->hangs = TRUE;
+  n_threads--;
+  g_cond_broadcast (&changed);
+}
+
+/* The link goes its way until it has its answer or has to wait. FALSE: a step hung, the thread is not needed now. */
+static gboolean
+thread_go (BanyanWalk *walk, guint index)
+{
+  Waiter waiter = { .walk = walk, .index = index };
+  Item *item = walk_item (walk, index);
+  g_autoptr (GFile) file = g_file_get_child (walk->dir, item->link.name);
+  g_autofree char *self = g_file_get_uri (file);
+
+  while (!walk->dropped && item->link.state == BANYAN_LINK_OPEN)
+    {
+      const char *place = item->next == STEP_OWN ? (g_file_peek_path (file) != NULL ? g_file_peek_path (file) : self) : item->at;
+      const char *whose = item->next == STEP_ASK ? self : "";
+      Step *step = find_step (item->next, place, whose);
+      Result result = { 0 };
+      gboolean hung, old;
+
+      if (step != NULL && !step->hangs)
+        {
+          g_cond_wait (&changed, &lock);
+          continue;
+        }
+      if (step != NULL || has_no_room (place))
+        {
+          g_array_append_val (step != NULL ? step->wait : parked, waiter);
+          return TRUE;
+        }
+
+      step = g_new0 (Step, 1);
+      step->kind = item->next;
+      step->place = g_strdup (place);
+      step->self = g_strdup (whose);
+      step->mounts = banyan_mounts_ref (mounts);
+      step->since = g_get_monotonic_time ();
+      step->wait = g_array_new (FALSE, FALSE, sizeof (Waiter));
+      g_array_append_val (step->wait, waiter);
+      g_ptr_array_add (steps, step);
+      g_mutex_unlock (&lock);
+      step_make (step, file, item->link.want_icon, &result);
+      g_mutex_lock (&lock);
+      g_ptr_array_remove_fast (steps, step);
+      hung = step->hangs;
+      old = step->old;
+      for (guint i = 0; i < step->wait->len; i++)
+        {
+          const Waiter *who = &g_array_index (step->wait, Waiter, i);
+          Item *its = walk_item (who->walk, who->index);
+          gboolean own = who->walk == walk && who->index == index;
+          GFileInfo *icon = result.icon;
+
+          if (!own)
+            result.icon = NULL;
+          its->link.icon_asked = own && item->link.want_icon;
+          walk_take_step (who->walk, who->index, &result);
+          result.icon = icon;
+          if ((hung || !own) && its->link.state == BANYAN_LINK_OPEN)
+            walk_go_on (who->walk, who->index);
+        }
+      if (hung && !old)
+        go_on_all (parked);
+      g_cond_broadcast (&changed);
+      step_free (step);
+      g_clear_object (&result.info);
+      g_clear_object (&result.icon);
+      g_free (result.text);
+      g_free (result.real);
+      if (hung)
+        return FALSE;
+    }
+  return TRUE;
 }
 
 static gpointer
-walk_thread (gpointer data)
+thread_main (gpointer data)
 {
-  BanyanWalk *self = data;
-  g_autofree char *dir = g_file_get_uri (self->dir);
+  gboolean needed = TRUE;
 
-  for (guint i = 0;; i++)
+  g_mutex_lock (&lock);
+  while (needed && queue->len > 0)
     {
-      g_mutex_lock (&self->lock);
-      self->at = i;
-      self->since = 0;
-      if (i >= self->end || self->dropped)
-        break;
-      g_mutex_unlock (&self->lock);
-      walk_link (self, i, dir);
+      BanyanWalk *walk = banyan_walk_ref (queue->pdata[0]);
+      guint index;
+
+      /* One after the other, so that a long walk does not keep the others waiting. */
+      g_ptr_array_remove_index (queue, 0);
+      walk->queued = FALSE;
+      if (walk->again->len > 0)
+        {
+          index = g_array_index (walk->again, guint, walk->again->len - 1);
+          g_array_set_size (walk->again, walk->again->len - 1);
+        }
+      else
+        index = walk->items->len - walk->n_fresh--;
+      if (walk->again->len > 0 || walk->n_fresh > 0)
+        walk_queue (walk);
+      needed = thread_go (walk, index);
+      walk_unref (walk);
     }
-  self->goes_on = FALSE;
-  g_cond_signal (&self->ended);
-  walk_tell (self);
-  g_mutex_unlock (&self->lock);
-  walk_unref (self);
+  if (needed)
+    n_threads--;
+  pump ();
+  g_mutex_unlock (&lock);
   return NULL;
+}
+
+/* While there is something to do: whether a step hangs, and whether there are threads enough. */
+static gboolean
+links_look (gpointer data)
+{
+  gint64 now = g_get_monotonic_time ();
+  gboolean more;
+
+  g_mutex_lock (&lock);
+  for (guint i = 0; i < steps->len; i++)
+    if (now - ((Step *) steps->pdata[i])->since >= HANGS_USEC)
+      step_hangs (steps->pdata[i]);
+  pump ();
+  more = looking = n_threads > 0 || queue->len > 0;
+  g_mutex_unlock (&lock);
+  return more ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+/* What is in the queue has a thread. */
+static void
+pump (void)
+{
+  while (n_threads < MIN (THREADS_MAX, queue->len))
+    {
+      GThread *thread = g_thread_try_new ("banyan links", thread_main, NULL, NULL);
+
+      /* links_look() tries again. */
+      if (thread == NULL)
+        break;
+      g_thread_unref (thread);
+      n_threads++;
+    }
+  if (!looking && (n_threads > 0 || queue->len > 0))
+    {
+      g_autoptr (GSource) source = g_timeout_source_new (LOOK_MSEC);
+
+      looking = TRUE;
+      g_source_set_static_name (source, "[banyan] links that hang");
+      g_source_set_callback (source, links_look, NULL, NULL);
+      g_source_attach (source, NULL);
+    }
+}
+
+/* In the main thread. */
+static void
+mounts_changed (void)
+{
+  BanyanMounts *now = banyan_mounts_read ();
+  gboolean any = FALSE;
+
+  g_mutex_lock (&lock);
+  for (guint i = 0; i < steps->len; i++)
+    {
+      Step *step = steps->pdata[i];
+
+      if (step->old)
+        continue;
+      if (g_str_equal (banyan_mounts_find (step->mounts, step->place), banyan_mounts_find (now, step->place)))
+        {
+          banyan_mounts_unref (step->mounts);
+          step->mounts = banyan_mounts_ref (now);
+          continue;
+        }
+      any = step->old = TRUE;
+      step_hangs (step);
+      for (guint k = 0; k < step->wait->len; k++)
+        {
+          const Waiter *waiter = &g_array_index (step->wait, Waiter, k);
+
+          item_forget_way (walk_item (waiter->walk, waiter->index));
+        }
+      go_on_all (step->wait);
+    }
+  if (any)
+    go_on_all (parked);
+  banyan_mounts_unref (mounts);
+  mounts = now;
+  pump ();
+  g_mutex_unlock (&lock);
+}
+
+/* From before the first step on, for as long as the program runs: what has changed since then must be known. */
+static void
+links_begin (void)
+{
+  if (steps != NULL)
+    return;
+  steps = g_ptr_array_new ();
+  queue = g_ptr_array_new ();
+  parked = g_array_new (FALSE, FALSE, sizeof (Waiter));
+  g_signal_connect (g_unix_mount_monitor_get (), "mounts-changed", G_CALLBACK (mounts_changed), NULL);
+  mounts = banyan_mounts_read ();
+}
+
+/* FUNC is called with DATA until banyan_walk_drop(). In the main thread. */
+BanyanWalk *
+banyan_walk_new (GFile *dir, BanyanWalkFunc func, gpointer data)
+{
+  BanyanWalk *self = g_new0 (BanyanWalk, 1);
+
+  links_begin ();
+  g_atomic_ref_count_init (&self->ref_count);
+  self->context = g_main_context_ref_thread_default ();
+  self->func = func;
+  self->data = data;
+  self->dir = g_object_ref (dir);
+  self->items = g_array_new (FALSE, TRUE, sizeof (Item));
+  g_array_set_clear_func (self->items, item_clear);
+  self->again = g_array_new (FALSE, FALSE, sizeof (guint));
+  self->ready = g_array_new (FALSE, FALSE, sizeof (guint));
+  return self;
+}
+
+static void
+take_out (GArray *waiters, BanyanWalk *walk)
+{
+  for (guint i = waiters->len; i > 0; i--)
+    if (g_array_index (waiters, Waiter, i - 1).walk == walk)
+      g_array_remove_index_fast (waiters, i - 1);
+}
+
+/* Lets it go: FUNC is not called any more. A step that is being made for it goes on, for others who come there. */
+void
+banyan_walk_drop (BanyanWalk *self)
+{
+  g_mutex_lock (&lock);
+  self->dropped = TRUE;
+  for (guint i = 0; i < steps->len; i++)
+    take_out (((Step *) steps->pdata[i])->wait, self);
+  take_out (parked, self);
+  if (self->queued)
+    g_ptr_array_remove (queue, self);
+  self->queued = FALSE;
+  g_mutex_unlock (&lock);
+  walk_unref (self);
+}
+
+void
+banyan_walk_add (BanyanWalk *self, const char *name, gboolean want_icon)
+{
+  Item item = { .link = { .name = g_strdup (name), .index = self->items->len, .want_icon = want_icon } };
+
+  g_array_append_val (self->items, item);
 }
 
 void
 banyan_walk_start (BanyanWalk *self)
 {
-  GThread *thread;
-
-  self->end = self->links->len;
-  self->goes_on = TRUE;
-  if (self->end > 0)
-    {
-      thread = g_thread_try_new ("banyan links", walk_thread, banyan_walk_ref (self), NULL);
-      if (thread != NULL)
-        {
-          g_thread_unref (thread);
-          return;
-        }
-      walk_unref (self);
-    }
-  self->goes_on = FALSE;
-  for (guint i = 0; i < self->end; i++)
-    walk_settle (self, i, BANYAN_LINK_FAILED);
+  g_mutex_lock (&lock);
+  self->n_fresh = self->items->len;
+  if (self->n_fresh > 0 && !self->dropped)
+    walk_queue (self);
+  pump ();
+  g_mutex_unlock (&lock);
 }
 
-/* Until it has been at every link, but for so long at most. */
+/* Until each link has its answer, but for so long at most. */
 void
 banyan_walk_wait (BanyanWalk *self, gint64 usec)
 {
   gint64 end = g_get_monotonic_time () + usec;
 
-  g_mutex_lock (&self->lock);
-  while (self->goes_on && g_cond_wait_until (&self->ended, &self->lock, end))
+  g_mutex_lock (&lock);
+  while (self->ready->len < self->items->len && !self->dropped && g_cond_wait_until (&changed, &lock, end))
     ;
-  g_mutex_unlock (&self->lock);
+  g_mutex_unlock (&lock);
 }
 
 /* The next link that is not open any more, good as long as the walk; NULL: there is none now. */
@@ -507,80 +785,38 @@ banyan_walk_take (BanyanWalk *self)
 {
   const BanyanLink *link = NULL;
 
-  g_mutex_lock (&self->lock);
+  g_mutex_lock (&lock);
   if (self->n_taken < self->ready->len)
-    link = &g_array_index (self->links, BanyanLink, g_array_index (self->ready, guint, self->n_taken++));
-  g_mutex_unlock (&self->lock);
+    link = &walk_item (self, g_array_index (self->ready, guint, self->n_taken++))->link;
+  g_mutex_unlock (&lock);
   return link;
 }
 
-/* It has been at every link, and every answer has been taken. */
+/* Every answer has been taken. */
 gboolean
 banyan_walk_is_done (BanyanWalk *self)
 {
   gboolean done;
 
-  g_mutex_lock (&self->lock);
-  done = !self->goes_on && self->n_taken == self->end;
-  g_mutex_unlock (&self->lock);
+  g_mutex_lock (&lock);
+  done = self->n_taken == self->items->len;
+  g_mutex_unlock (&lock);
   return done;
 }
 
-/* The names of the links that have not been taken, once it has started; they belong to the walk. */
+/* The names of the links that have not been taken; they belong to the walk. */
 GPtrArray *
 banyan_walk_get_open (BanyanWalk *self)
 {
   GPtrArray *names = g_ptr_array_new ();
-  g_autofree gboolean *taken = g_new0 (gboolean, self->links->len + 1);
-  guint end;
+  g_autofree gboolean *taken = g_new0 (gboolean, self->items->len + 1);
 
-  g_mutex_lock (&self->lock);
+  g_mutex_lock (&lock);
   for (guint i = 0; i < self->n_taken; i++)
     taken[g_array_index (self->ready, guint, i)] = TRUE;
-  end = self->end;
-  g_mutex_unlock (&self->lock);
-  for (guint i = 0; i < end; i++)
+  g_mutex_unlock (&lock);
+  for (guint i = 0; i < self->items->len; i++)
     if (!taken[i])
-      g_ptr_array_add (names, g_array_index (self->links, BanyanLink, i).name);
+      g_ptr_array_add (names, walk_item (self, i)->link.name);
   return names;
-}
-
-/* It has not been at every link yet. */
-gboolean
-banyan_walk_goes_on (BanyanWalk *self)
-{
-  gboolean goes_on;
-
-  g_mutex_lock (&self->lock);
-  goes_on = self->goes_on;
-  g_mutex_unlock (&self->lock);
-  return goes_on;
-}
-
-/* The link it is at does not answer. */
-gboolean
-banyan_walk_hangs (BanyanWalk *self)
-{
-  gboolean hangs;
-
-  g_mutex_lock (&self->lock);
-  hangs = self->goes_on && self->since != 0 && g_get_monotonic_time () - self->since >= HANGS_USEC;
-  g_mutex_unlock (&self->lock);
-  return hangs;
-}
-
-/* It ends with the link it is at; the links after that are those of another walk, still to be started. */
-BanyanWalk *
-banyan_walk_split (BanyanWalk *self)
-{
-  BanyanWalk *rest = banyan_walk_new (self->dir, self->func, self->data);
-  guint end;
-
-  g_mutex_lock (&self->lock);
-  end = self->end;
-  self->end = MIN (end, self->at + 1);
-  for (guint i = self->end; i < end; i++)
-    banyan_walk_add (rest, g_array_index (self->links, BanyanLink, i).name, g_array_index (self->links, BanyanLink, i).want_icon);
-  g_mutex_unlock (&self->lock);
-  return rest;
 }

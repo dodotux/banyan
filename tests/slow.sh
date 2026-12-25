@@ -39,8 +39,8 @@ echo "file:///usr" >"$home/marks.slowopen"
 ln -s ../../marks.slowopen "$home/.config/gtk-3.0/bookmarks"
 mkdir -p "$home/links/dir" "$home/links/end/of/it"
 for l in a-link z-link; do ln -s end "$home/links/$l"; done
-# Another text than theirs: what leads to the same place is asked about once.
-ln -s ./end "$home/links/m.hunglink"
+mkdir -p "$home/dead.hunglink/of/it"
+ln -s ../dead.hunglink "$home/links/m.hunglink"
 # A list longer than the window, with a link that is known to be a folder only after a while.
 mkdir -p "$home/long" "$home/way" "$home/broken"
 ln -s later "$home/broken/lnk.slowstat"

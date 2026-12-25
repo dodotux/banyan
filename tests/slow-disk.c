@@ -3,7 +3,7 @@
 /*
  * A disk that takes its time, for tests/slow.sh: loaded before libc (LD_PRELOAD), it holds the reading of a
  * folder whose name ends with "slowdir" for 2 s, a question about a file whose name ends with "slowstat"
- * for 1 s, one about what a link whose name ends with "hunglink" leads to for 60 s, and the opening of a file
+ * for 1 s, one about what is there behind a name that ends with "hunglink" for 60 s, and the opening of a file
  * whose name ends with "slowopen" for half a second. Never in the main
  * thread: that one has to go on, and that it asked at all is said on stderr.
  */

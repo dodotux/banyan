@@ -21,6 +21,10 @@ foreach name : ['sort', 'folder']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
     protocol: 'tap', args: ['--tap'], timeout: 180)
 endforeach
+fuzz_links = executable('fuzz-links', 'fuzz-links.c', dependencies: core)
+foreach seed : ['1', '2', '3']
+  test('links-' + seed, fuzz_links, args: [seed, '12'], timeout: 90)
+endforeach
 test('side-drop', executable('test-side-drop', 'test-side-drop.c', '../src/manager/banyan-side-drop.c',
     include_directories: '../src/manager', dependencies: core), protocol: 'tap', args: ['--tap'])
 test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
