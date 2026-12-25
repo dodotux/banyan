@@ -6,8 +6,8 @@
 # measured on every build and compared with what is written down in tests/budget.tsv. In a session of its
 # own (tests/session.sh), under the cairo renderer, one program at a time, three times over:
 #   window       what a window on a small folder adds to an empty GTK window (budget-empty)
-#   sidebar      what the sidebar adds to it, with the standard folders and five favorites. Everything else
-#                is measured without it
+#   sidebar      what the sidebar adds to it, with the standard folders and five favorites, in memory of
+#                its own alone (see below). Everything else is measured without it
 #   rows         what one more column adds with a folder of 250 files: the rows GTK makes for a list, 200
 #                at most, are its part of every column. The folders below are measured from there
 #   columns      what five more columns add, each with 250 files
@@ -23,6 +23,11 @@
 # The pictures of the window that GTK hands to the compositor are not judged either, for Banyan or for the
 # empty window: a renderer without a graphics card keeps one or two of them in shared memory, each as large
 # as the window, and how many there are is up to the last frame. They are printed on a line of their own.
+#
+# Of the sidebar only anonymous memory is judged, what the program itself has written: the heap, the stacks,
+# the changed data of libraries. The pages of libraries and other files count as USS while nobody else has
+# them and as shared once somebody has, and what the sidebar adds is small beside that: the same build gave
+# 360 to 2056 KiB of USS, and 292 to 404 of anonymous memory.
 #
 # malloc is told to ask for no huge pages. On AArch64 glibc asks for them by itself (since 2.43), and the
 # kernel then fills 2 MiB where a few KiB are in use, at a moment of its own: the same Banyan weighed up
@@ -90,7 +95,8 @@ fail() { echo "$1" >"$w/failed"; kill "$pid" 2>/dev/null; labwc --exit; exit 0; 
 uss() {
 	awk -v s="$1" '/^[0-9a-f]+-[0-9a-f]+ / { frame = /memfd:gdk-wayland/ }
 		/^Private_/ { if (frame) frames += $2; else sum += $2 }
-		END { if (sum == 0) exit 1; print s, sum; print s "-frames", frames + 0 }' "/proc/$pid/smaps" >>"$w/numbers" ||
+		/^Anonymous:/ { if (!frame) own += $2 }
+		END { if (sum == 0 || own == 0) exit 1; print s, sum; print s "-frames", frames + 0; print s "-own", own }' "/proc/$pid/smaps" >>"$w/numbers" ||
 		fail "cannot read the memory of $pid"
 }
 pss() { awk -v s="$1" '/^Pss:/ { print s, $2 }' "/proc/$pid/smaps_rollup" >>"$w/numbers"; }
@@ -111,6 +117,16 @@ key() { wtype -s 50 -k "$1" -s 30; }
 go() { : >"$w/out"; key "$1"; wait_for "folder '$2' ready"; sleep "$3"; }
 # SECONDS: the last file is selected, and only the first column stays.
 back() { : >"$w/out"; key End; wait_for "columns 'Home'"; sleep "$1"; }
+# Before any key is pressed: from the first one on some windows get the focus and others do not, and a window
+# that has had it weighs 150 KiB more.
+for run in 1 2 3; do
+	start "$bin"; wait_for "folder 'home' ready"; sleep 1.5; uss no-sidebar
+	stop
+	gsettings set org.dodotux.banyan sidebar true
+	start "$bin"; wait_for "folder 'home' ready"; wait_for "[favorites] 9"; sleep 1.5; uss with-sidebar
+	stop
+	gsettings set org.dodotux.banyan sidebar false
+done
 for run in 1 2 3; do
 	start "$empty"; wait_for "window mapped"; sleep 1.5; uss empty; stop
 	t=$(date +%s%N)
@@ -132,10 +148,6 @@ for run in 1 2 3; do
 	for d in 1 2 3 4; do go Right "$d" 0; done
 	sleep 1.5; uss in-five
 	stop
-	gsettings set org.dodotux.banyan sidebar true
-	start "$bin"; wait_for "folder 'home' ready"; wait_for "[favorites] 9"; sleep 1.5; uss with-sidebar
-	stop
-	gsettings set org.dodotux.banyan sidebar false
 	timeout 30 "$stall" "$w/home/100k" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
 	awk '$1 == "stall" { print "stall-ms", $2 / 1000; print "read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
 done
@@ -143,7 +155,7 @@ done
 labwc --exit
 SESSION
 
-run_session 170 "$work/session.sh" && lrc=0 || lrc=$?
+run_session 190 "$work/session.sh" && lrc=0 || lrc=$?
 if [ ! -f "$work/done" ]; then
 	echo "budget.sh: measured nothing: $(cat "$work/failed" 2>/dev/null || echo "the session did not finish (labwc exit $lrc)")" >&2
 	tail -n 10 "$work/labwc.log" "$work/out" >&2
@@ -183,7 +195,7 @@ judge() {
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
 judge window $((window - empty_kb)) 4096
-judge sidebar $(($(median with-sidebar) - window)) 1024
+judge sidebar $(($(median with-sidebar-own) - $(median no-sidebar-own))) 512
 judge rows $((rows - window)) 1536
 judge columns $(($(median in-five) - window)) 8192
 judge folder-10k $(($(median in-10k) - rows)) 4096
