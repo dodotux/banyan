@@ -11,6 +11,7 @@
 #include "banyan-file.h"
 #include "banyan-history.h"
 #include "banyan-menu.h"
+#include "banyan-single.h"
 
 #include <string.h>
 
@@ -21,6 +22,8 @@ struct _BanyanPane
   GSettings *settings;
   BanyanPlaces *places;
   GtkWidget *view;
+  BanyanViewKind kind;
+  BanyanPlace *left; /* owned; where the view before this one was; NULL: there was none */
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
   GtkWidget *message_button; /* shows hidden files */
@@ -542,6 +545,7 @@ banyan_pane_dispose (GObject *object)
 static void
 banyan_pane_finalize (GObject *object)
 {
+  g_clear_pointer (&BANYAN_PANE (object)->left, banyan_place_free);
   banyan_history_free (BANYAN_PANE (object)->history);
   G_OBJECT_CLASS (banyan_pane_parent_class)->finalize (object);
 }
@@ -569,8 +573,61 @@ banyan_pane_init (BanyanPane *self)
                                   GTK_ORIENTATION_VERTICAL);
 }
 
+static GtkWidget *
+pane_view_new (BanyanPane *self)
+{
+  GtkWidget *view = self->kind == BANYAN_VIEW_KIND_COLUMNS ? banyan_columns_new (self->settings)
+                                                           : banyan_single_new (self->kind, self->settings);
+
+  gtk_widget_set_vexpand (view, TRUE);
+  gtk_widget_set_hexpand (view, TRUE);
+  g_signal_connect_swapped (view, "changed", G_CALLBACK (pane_changed), self);
+  g_signal_connect_swapped (view, "leaving", G_CALLBACK (pane_leaving), self);
+  g_signal_connect_swapped (view, "moved", G_CALLBACK (pane_moved), self);
+  g_signal_connect_swapped (view, "activate", G_CALLBACK (pane_activate), self);
+  g_signal_connect_swapped (view, "menu", G_CALLBACK (pane_open_menu), self);
+  return view;
+}
+
+/* The same folder in another view, with the same file selected. Who goes back to the view before, and has done
+ * nothing here, finds it as it was. */
+void
+banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
+{
+  g_autoptr (BanyanPlace) place = NULL;
+  g_autoptr (BanyanPlace) back = NULL;
+  GtkWidget *before;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  if (kind == self->kind)
+    return;
+  before = self->view;
+  place = banyan_view_get_place (BANYAN_VIEW (before));
+  back = g_steal_pointer (&self->left);
+  if (place != NULL)
+    {
+      pane_leaving (self);
+      self->left = banyan_place_copy (place);
+      if (back != NULL && back->seen_in == kind && g_file_equal (back->dir, place->dir)
+          && g_strcmp0 (back->selected, place->selected) == 0)
+        {
+          banyan_place_free (place);
+          place = g_steal_pointer (&back);
+        }
+    }
+  self->kind = kind;
+  self->view = pane_view_new (self);
+  gtk_widget_insert_after (self->view, GTK_WIDGET (self), before);
+  g_signal_handlers_disconnect_by_data (before, self);
+  /* It takes the focus before the other one goes. */
+  if (place != NULL)
+    banyan_view_open (BANYAN_VIEW (self->view), place);
+  gtk_widget_unparent (before);
+}
+
 GtkWidget *
-banyan_pane_new (GSettings *settings, BanyanPlaces *places)
+banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanViewKind kind)
 {
   BanyanPane *self = g_object_new (BANYAN_TYPE_PANE, NULL);
 
@@ -579,14 +636,8 @@ banyan_pane_new (GSettings *settings, BanyanPlaces *places)
   g_signal_connect_object (banyan_places_get_disks (places), "named", G_CALLBACK (disk_named), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "gone", G_CALLBACK (disk_gone), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "came", G_CALLBACK (disk_came), self, G_CONNECT_SWAPPED);
-  self->view = banyan_columns_new (settings);
-  gtk_widget_set_vexpand (self->view, TRUE);
-  gtk_widget_set_hexpand (self->view, TRUE);
-  g_signal_connect_swapped (self->view, "changed", G_CALLBACK (pane_changed), self);
-  g_signal_connect_swapped (self->view, "leaving", G_CALLBACK (pane_leaving), self);
-  g_signal_connect_swapped (self->view, "moved", G_CALLBACK (pane_moved), self);
-  g_signal_connect_swapped (self->view, "activate", G_CALLBACK (pane_activate), self);
-  g_signal_connect_swapped (self->view, "menu", G_CALLBACK (pane_open_menu), self);
+  self->kind = kind;
+  self->view = pane_view_new (self);
   gtk_widget_set_parent (self->view, GTK_WIDGET (self));
   self->message = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class (self->message, "message");

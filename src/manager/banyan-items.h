@@ -11,6 +11,7 @@ typedef enum
   BANYAN_ITEM_BUTTON,
   BANYAN_ITEM_TOGGLE, /* its action has a state, on or off */
   BANYAN_ITEM_PATH,
+  BANYAN_ITEM_VIEWS,   /* a button for each view: banyan_items_get_view() */
   BANYAN_ITEM_OPTIONS, /* opens the view options */
   BANYAN_ITEM_SPACE,
   BANYAN_ITEM_FLEXIBLE_SPACE, /* takes the room that is left */
@@ -29,6 +30,7 @@ typedef struct
 } BanyanItem;
 
 const BanyanItem *banyan_items_find (const char *name);
+const BanyanItem *banyan_items_get_view (guint i);
 char *banyan_items_dup_tooltip (const BanyanItem *item);
 void banyan_items_add_accels (GtkApplication *application);
 

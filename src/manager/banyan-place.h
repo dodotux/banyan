@@ -8,6 +8,14 @@
 
 G_BEGIN_DECLS
 
+/* The ways to look at a folder, as they stand in the toolbar. The names are banyan_view_kind_name(). */
+typedef enum
+{
+  BANYAN_VIEW_KIND_LIST,
+  BANYAN_VIEW_KIND_COLUMNS,
+  BANYAN_N_VIEW_KINDS
+} BanyanViewKind;
+
 /* Where the user is in a view, enough to come back there. */
 typedef struct
 {
@@ -15,7 +23,8 @@ typedef struct
   GFile *dir;     /* the folder that is open */
   char *selected; /* the one file selected there; NULL: none, or several */
   guint above;    /* the keys go to the files of the folder so many levels above DIR */
-  double offsets[BANYAN_COLUMNS_MAX]; /* how far each column is scrolled, that of ROOT first */
+  BanyanViewKind seen_in;             /* the view the offsets are of: in another one they mean nothing */
+  double offsets[BANYAN_COLUMNS_MAX]; /* how far each column is scrolled, that of ROOT first; the one listing of others */
   guint n_offsets;
 } BanyanPlace;
 

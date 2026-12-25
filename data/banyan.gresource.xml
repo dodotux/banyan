@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 The Dodotux authors -->
+<!-- Icons for themes that have none of the name; GtkApplication finds them by the application ID. -->
+<gresources>
+  <gresource prefix="/org/dodotux/Banyan/icons/scalable/actions">
+    <file alias="view-column-symbolic.svg">icons/view-column-symbolic.svg</file>
+  </gresource>
+</gresources>

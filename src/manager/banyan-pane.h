@@ -4,6 +4,7 @@
 
 #include <gtk/gtk.h>
 
+#include "banyan-place.h"
 #include "banyan-places.h"
 
 G_BEGIN_DECLS
@@ -11,7 +12,8 @@ G_BEGIN_DECLS
 #define BANYAN_TYPE_PANE (banyan_pane_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanPane, banyan_pane, BANYAN, PANE, GtkWidget)
 
-GtkWidget *banyan_pane_new (GSettings *settings, BanyanPlaces *places);
+GtkWidget *banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanViewKind kind);
+void banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind);
 void banyan_pane_show_location (BanyanPane *self, GFile *location);
 void banyan_pane_show_place (BanyanPane *self, GFile *place);
 void banyan_pane_connect (BanyanPane *self, const char *disk);

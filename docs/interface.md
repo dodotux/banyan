@@ -106,7 +106,8 @@ line for every key from the first day.
   | `folders-first` | `b`, `true` | folders before files |
   | `preview-pane` | `b` | the preview pane is shown |
   | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
-  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'view-options']` | the toolbar's items, in order (below) |
+  | `view` | enum `list`, `columns`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
+  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
   | `sidebar` | `b`, `true` | the sidebar is shown |
   | `sidebar-sections` | `as`, `['places', 'favorites', 'devices']` | the sections of the sidebar, in order; one that is not named is not shown |
@@ -121,7 +122,7 @@ line for every key from the first day.
   `device:…` (`/dev/…`), `name:…`. A copy of a disk has the same number as the first one: whichever is there
   first goes by that, the other by the next of these that no disk has. A place on the net that is connected by `mount:` and its address. A favorite goes by its address.
 - **The toolbar's items**: `back` and `forward`; `path`; `sidebar` and `show-hidden`, buttons that stay down while the
-  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
+  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `views`, a button for each view; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
   Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons
   of the window are no items: they are always there. A window that is open follows both keys at once, and
   without `path` Ctrl+L still brings its text.
@@ -142,13 +143,13 @@ line for every key from the first day.
   by size or time it looks again when the user comes back to the window, and at once for a folder that is open in the
   column after it and for a link to a file beside it.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
-  `/org/dodotux/banyan/views/<view>/`. There is one view now, `columns`:
+  `/org/dodotux/banyan/views/<view>/`, for `list` and `columns`:
 
   | Key | Type | Meaning |
   |---|---|---|
   | `row-height` | `i`, 24–32; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31 |
   | `striped-rows` | `b`, `false` | every other row in another tone |
-  | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed |
+  | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed. The list always has the names of its fields |
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
 - **State** is not settings: the width of the sidebar lives in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised
@@ -194,8 +195,18 @@ line for every key from the first day.
 - **A hidden file that is asked for**, on the command line or in the path, while hidden files are not shown:
   its folder opens, a line under the columns says that the file is hidden, and a button there shows hidden
   files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
-- **The view options**, a button of the toolbar: what folders are sorted by, the height of a row, stripes,
-  headings, the sidebar, hidden files. They show and write the settings below and nothing else.
+- **The view options**, a button of the toolbar: what folders are sorted by, what can be chosen of the view that is
+  shown (the height of a row, stripes, headings of columns), the sidebar, hidden files. They show and write the
+  settings above and nothing else.
+- **The views.** The *columns* show the way to a folder with the folder; the *list* the open folder alone, each file
+  with the time of its last change, its size and what kind of file it is. Another view shows the same folder, with the
+  same file selected: that is no step for "back". Who goes back to the view before and has done nothing meanwhile
+  finds it as it was. Each window has its own view.
+- **The list.** A click selects, a double click goes into a folder or opens a file. A click on the name of a field
+  sorts by it, another one turns the order round. A name gets 160 pixels before the other fields get any: in a
+  narrow window the type goes first, then the time. A time of today or yesterday is given as such, one of this year
+  with the hour, any other with the year; a link shows what it leads to; a folder has no size. The type is what the
+  file turns out to be, the order goes by what its name suggests.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
@@ -210,7 +221,8 @@ Only this table is promised in the first step.
 | Space | preview |
 | Up, Down | the file before, the next one |
 | Right | into the selected folder |
-| Left, Backspace | to the column before; from the first column, to the folder it is in |
+| Left, Backspace | columns: to the column before; from the first column, to the folder it is in. List: to the folder above, where the one left is selected |
+| Ctrl+2, Ctrl+3 | the list, the columns |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application |
 | F2 | rename |
@@ -240,8 +252,9 @@ Only this table is promised in the first step.
   has 200. An edge can be dragged, from 200 to 800 pixels: the columns left of it stay as they are, those
   right of it share what is left; a double click on the edge undoes that. Such widths last until the
   window is closed.
-- **A folder that cannot be shown** says why in its column, and "Try Again" looks once more. One that gets
-  another name while it is open stays open under the new one.
+- **A folder that cannot be shown** says why in its place, and "Try Again" looks once more. One that gets
+  another name while it is open stays open under the new one. One that is deleted closes in the columns; in the list
+  it says that it is no longer there.
 
 ## What it writes
 
@@ -258,7 +271,7 @@ link, which would go on with the old list) it stays as it is and the window says
 ## What the first step does not do
 
 Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash; creating
-folders and files; undo; search; a properties window; renaming many files at once; the list, icon and
+folders and files; undo; search; a properties window; renaming many files at once; the icon and
 gallery views; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
 and the sidebar are built from the keys above and change through `gsettings`, the sidebar with the mouse too); tabs and two panes;
 extensions; the desktop; a file chooser portal backend; unmounting and ejecting (mounting by a click works);

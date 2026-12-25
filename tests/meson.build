@@ -4,6 +4,7 @@
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
 # how wide the columns are, room on who gives way in a narrow window, places on what the sidebar offers,
 # bookmarks on how those of the user are written,
+# look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
@@ -21,6 +22,8 @@ foreach name : ['sort', 'folder']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
     protocol: 'tap', args: ['--tap'], timeout: 180)
 endforeach
+test('look', executable('test-look', 'test-look.c', '../src/ui/banyan-look.c', '../src/ui/banyan-words.c',
+    include_directories: '../src/ui', dependencies: core), protocol: 'tap', args: ['--tap'])
 fuzz_links = executable('fuzz-links', 'fuzz-links.c', dependencies: core)
 foreach seed : ['1', '2', '3']
   test('links-' + seed, fuzz_links, args: [seed, '12'], timeout: 90)
@@ -59,6 +62,9 @@ test('keep', sh, args: [files('keep.sh'), banyan, fake_disks, pointer], timeout:
 test('edge', sh, args: [files('edge.sh'), banyan, pointer], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+test('views', sh, args: [files('views.sh'), banyan, pointer], timeout: 200,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
 test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer, slow_disk], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
@@ -69,7 +75,7 @@ test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style
 test('frame', sh, args: [files('style.sh'), executable('test-frame', 'test-frame.c', '../src/manager/banyan-frame.c',
       '../src/manager/banyan-room.c', include_directories: '../src/manager', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
-test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items.c',
+test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items.c', resources,
       include_directories: '../src/manager', dependencies: gtk)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
@@ -77,7 +83,7 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # tools/ci-build.sh on the plain build only, one program at a time: another one beside it, or a
 # sanitizer, would change the numbers. Not a test() here for that reason.
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
-budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c',
+budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c',
   '../src/manager/banyan-drag.c', '../src/manager/banyan-grip.c',
   '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
   include_directories: '../src/manager', dependencies: ui)

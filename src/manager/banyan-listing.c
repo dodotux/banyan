@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The files of one folder on the screen, or a line that says why there are none; in a column under the name of
- * the folder and how many files it shows. The folder is read when the listing first comes on the screen: of the
+ * The files of one folder on the screen, or a line that says why there are none: in a column, under the name of
+ * the folder and how many files it shows, or in the list, under the names of its fields. The folder is read when the listing first comes on the screen: of the
  * folders above the one that was asked for only those in sight cost anything. The others are watched, for they
  * may get another name.
  *
@@ -13,6 +13,7 @@
  */
 #include "banyan-listing.h"
 #include "banyan-cell.h"
+#include "banyan-header.h"
 #include "banyan-view.h"
 
 #include <string.h>
@@ -32,7 +33,7 @@ struct _BanyanListing
   GtkSelectionModel *selection;
 
   GtkWidget *heading;
-  GtkWidget *title;
+  GtkWidget *title; /* of a column; NULL in any other look */
   GtkWidget *count;
   GtkWidget *stack;
   GtkWidget *view;
@@ -52,7 +53,7 @@ struct _BanyanListing
   gboolean loaded;
   guint load_id;
   guint reading_id;
-  int row_height;
+  BanyanLook *look;
 
   double offset;         /* where the list is to stand, until the user moves it; less than 0: wherever it does */
   gboolean offset_given; /* it is where the user left it once, and no top of a list never seen */
@@ -78,6 +79,12 @@ static guint
 listing_n_files (BanyanListing *self)
 {
   return g_list_model_get_n_items (G_LIST_MODEL (self->folder));
+}
+
+static void
+listing_scroll_to (BanyanListing *self, guint position, GtkListScrollFlags flags)
+{
+  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, flags, NULL);
 }
 
 static gboolean
@@ -150,20 +157,21 @@ listing_update_page (BanyanListing *self)
   const GError *error = banyan_folder_get_error (self->folder);
   gboolean had_focus = listing_has_focus (self), had_note = listing_shows_note (self);
   guint n = listing_n_files (self);
-  g_autofree char *count = error == NULL && self->loaded ? g_strdup_printf ("%u", n) : NULL;
+  g_autofree char *count = error == NULL && self->loaded && self->disk_gone == NULL ? g_strdup_printf ("%u", n) : NULL;
+
+  if (self->count != NULL)
+    gtk_label_set_label (GTK_LABEL (self->count), count != NULL ? count : "");
 
   if (self->disk_gone != NULL)
     {
       g_autofree char *text = g_strdup_printf ("“%s” is not connected", self->disk_gone);
 
       /* Whatever is found in its place now is another folder. */
-      gtk_label_set_label (GTK_LABEL (self->count), "");
       listing_say (self, "drive-harddisk-symbolic", text, TRUE);
       if (had_focus && !had_note)
         banyan_listing_take_focus (self, FALSE);
       return;
     }
-  gtk_label_set_label (GTK_LABEL (self->count), count != NULL ? count : "");
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
     listing_say (self, "changes-prevent-symbolic", "You are not allowed to look into this folder", TRUE);
   else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
@@ -287,7 +295,7 @@ listing_place_at (BanyanListing *self, guint position)
 {
   self->placing = TRUE;
   self->touched = TRUE;
-  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  listing_scroll_to (self, position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT);
   self->placing = FALSE;
 }
 
@@ -314,7 +322,7 @@ listing_place (BanyanListing *self)
       listing_place_at (self, 0);
     }
   else if (!self->touched && listing_n_files (self) > 0)
-    gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), 0, GTK_LIST_SCROLL_FOCUS, NULL);
+    listing_scroll_to (self, 0, GTK_LIST_SCROLL_FOCUS);
 }
 
 static void
@@ -425,10 +433,7 @@ row_numbered (GtkListItem *item)
 static void
 cell_setup (GtkSignalListItemFactory *factory, GtkListItem *item, BanyanListing *self)
 {
-  GtkWidget *cell = banyan_cell_new (item);
-
-  banyan_cell_set_height (BANYAN_CELL (cell), self->row_height);
-  gtk_list_item_set_child (item, cell);
+  gtk_list_item_set_child (item, banyan_cell_new (item, self->look));
   g_signal_connect (item, "notify::position", G_CALLBACK (row_numbered), NULL);
 }
 
@@ -446,16 +451,22 @@ cell_unbind (GtkSignalListItemFactory *factory, GtkListItem *item)
 }
 
 static void
-listing_row_height_changed (BanyanListing *self)
+listing_look_changed (BanyanListing *self)
 {
-  self->row_height = g_settings_get_int (self->view_settings, "row-height");
   for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
     {
       GtkWidget *cell = gtk_widget_get_first_child (row);
 
       if (cell != NULL && BANYAN_IS_CELL (cell))
-        banyan_cell_set_height (BANYAN_CELL (cell), self->row_height);
+        banyan_cell_look_changed (BANYAN_CELL (cell));
     }
+}
+
+static void
+listing_row_height_changed (BanyanListing *self)
+{
+  self->look->row_height = g_settings_get_int (self->view_settings, "row-height");
+  listing_look_changed (self);
 }
 
 /* The listing */
@@ -489,7 +500,8 @@ banyan_listing_update_title (BanyanListing *self)
 {
   g_autofree char *title = banyan_dir_title (self->dir);
 
-  gtk_label_set_label (GTK_LABEL (self->title), title);
+  if (self->title != NULL)
+    gtk_label_set_label (GTK_LABEL (self->title), title);
 }
 
 static void
@@ -519,6 +531,7 @@ banyan_listing_dispose (GObject *object)
 static void
 banyan_listing_finalize (GObject *object)
 {
+  banyan_look_unref (BANYAN_LISTING (object)->look);
   if (BANYAN_LISTING (object)->typed != NULL)
     g_string_free (BANYAN_LISTING (object)->typed, TRUE);
   G_OBJECT_CLASS (banyan_listing_parent_class)->finalize (object);
@@ -548,12 +561,19 @@ banyan_listing_class_init (BanyanListingClass *klass)
 static void
 banyan_listing_init (BanyanListing *self)
 {
-  GtkListItemFactory *factory = gtk_signal_list_item_factory_new ();
-  GtkWidget *scrolled = gtk_scrolled_window_new ();
-  GtkEventController *controller;
+  GtkEventController *controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
 
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
                                   GTK_ORIENTATION_VERTICAL);
+  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+  g_signal_connect_swapped (controller, "scroll", G_CALLBACK (listing_scrolled), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), controller);
+}
+
+/* The name of the folder and the number of its files. */
+static void
+listing_add_title (BanyanListing *self)
+{
   self->heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class (self->heading, "heading");
   self->title = gtk_label_new (NULL);
@@ -564,7 +584,14 @@ banyan_listing_init (BanyanListing *self)
   gtk_widget_add_css_class (self->count, "count");
   gtk_box_append (GTK_BOX (self->heading), self->title);
   gtk_box_append (GTK_BOX (self->heading), self->count);
-  gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
+  g_settings_bind (self->view_settings, "column-headings", self->heading, "visible", G_SETTINGS_BIND_GET);
+}
+
+static void
+listing_add_files (BanyanListing *self)
+{
+  GtkListItemFactory *factory = gtk_signal_list_item_factory_new ();
+  GtkWidget *scrolled = gtk_scrolled_window_new ();
 
   g_signal_connect (factory, "setup", G_CALLBACK (cell_setup), self);
   g_signal_connect (factory, "bind", G_CALLBACK (cell_bind), self);
@@ -572,40 +599,44 @@ banyan_listing_init (BanyanListing *self)
   self->view = gtk_list_view_new (NULL, factory);
   /* Tab goes on to the next part of the window, not through every file. */
   gtk_list_view_set_tab_behavior (GTK_LIST_VIEW (self->view), GTK_LIST_TAB_ITEM);
+  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (listing_activated), self);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->view);
   self->stack = gtk_stack_new ();
   gtk_stack_add_child (GTK_STACK (self->stack), scrolled);
   gtk_widget_set_vexpand (self->stack, TRUE);
-  gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
-
-  controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
-  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
-  g_signal_connect_swapped (controller, "scroll", G_CALLBACK (listing_scrolled), self);
-  gtk_widget_add_controller (GTK_WIDGET (self), controller);
 }
 
-/* SETTINGS are Banyan's, VIEW_SETTINGS those of the columns. */
+/* SETTINGS are Banyan's, VIEW_SETTINGS those of the view it is for. */
 GtkWidget *
-banyan_listing_new (GFile *dir, GSettings *settings, GSettings *view_settings)
+banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSettings *view_settings)
 {
   static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
   BanyanListing *self = g_object_new (BANYAN_TYPE_LISTING, NULL);
 
   self->dir = g_object_ref (dir);
-  banyan_listing_update_title (self);
   self->view_settings = g_object_ref (view_settings);
-  self->row_height = g_settings_get_int (view_settings, "row-height");
+  self->look = banyan_look_new (kind);
+  self->look->row_height = g_settings_get_int (view_settings, "row-height");
   g_signal_connect_object (view_settings, "changed::row-height", G_CALLBACK (listing_row_height_changed), self,
                            G_CONNECT_SWAPPED);
-  g_settings_bind (view_settings, "column-headings", self->heading, "visible", G_SETTINGS_BIND_GET);
 
   self->folder = banyan_folder_new (dir);
+  banyan_folder_set_show_times (self->folder, kind == BANYAN_LOOK_LIST);
   for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
     g_settings_bind (settings, keys[i], self->folder, keys[i], G_SETTINGS_BIND_GET);
   self->selection = GTK_SELECTION_MODEL (gtk_multi_selection_new (g_object_ref (G_LIST_MODEL (self->folder))));
-  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
+
+  if (kind == BANYAN_LOOK_COLUMN)
+    listing_add_title (self);
+  else
+    self->heading = banyan_header_new (settings, self->look);
+  gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
+  listing_add_files (self);
+  gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
+  banyan_listing_update_title (self);
+
   /* After the view's own handlers: by then it knows the new files. */
   g_signal_connect_swapped (self->selection, "selection-changed", G_CALLBACK (listing_selection_changed), self);
   g_signal_connect_data (self->selection, "items-changed", G_CALLBACK (listing_items_changed), self, NULL,
@@ -760,8 +791,8 @@ banyan_listing_select_one (BanyanListing *self, gboolean first)
 
   if (!gtk_bitset_is_empty (selected) || listing_n_files (self) == 0)
     return FALSE;
-  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position < listing_n_files (self) ? position : 0,
-                           GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  listing_scroll_to (self, position < listing_n_files (self) ? position : 0,
+                     GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT);
   return TRUE;
 }
 
@@ -782,7 +813,7 @@ listing_select_prefix (BanyanListing *self, const char *prefix)
     }
   if (!banyan_folder_find_prefix (self->folder, prefix, start, &position))
     return FALSE;
-  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT, NULL);
+  listing_scroll_to (self, position, GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT);
   return TRUE;
 }
 
@@ -844,7 +875,7 @@ banyan_listing_take_focus (BanyanListing *self, gboolean select_first)
   if (gtk_widget_get_focus_child (self->view) == NULL)
     gtk_widget_grab_focus (self->view);
   if (!gtk_bitset_is_empty (selected))
-    gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), gtk_bitset_get_minimum (selected), GTK_LIST_SCROLL_FOCUS, NULL);
+    listing_scroll_to (self, gtk_bitset_get_minimum (selected), GTK_LIST_SCROLL_FOCUS);
   else if (select_first && banyan_listing_is_ready (self))
     listing_place_at (self, 0);
 }

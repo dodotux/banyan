@@ -9,7 +9,7 @@
 
 G_BEGIN_DECLS
 
-/* A way to look at folders: the columns now, a list and icons later. */
+/* A way to look at folders: the columns, the list. */
 #define BANYAN_TYPE_VIEW (banyan_view_get_type ())
 G_DECLARE_INTERFACE (BanyanView, banyan_view, BANYAN, VIEW, GtkWidget)
 
@@ -47,6 +47,8 @@ void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
 void banyan_view_menu (BanyanView *self, GFile *folder, double x, double y);
 
+const char *banyan_view_kind_name (BanyanViewKind kind);
+BanyanViewKind banyan_view_kind_from_name (const char *name);
 GSettings *banyan_view_settings_new (const char *view);
 void banyan_dir_title_use (BanyanDisks *disks);
 char *banyan_dir_title (GFile *dir);

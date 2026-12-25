@@ -679,7 +679,7 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
 static BanyanListing *
 columns_insert (BanyanColumns *self, int i, GFile *dir)
 {
-  GtkWidget *column = banyan_listing_new (dir, self->settings, self->view_settings);
+  GtkWidget *column = banyan_listing_new (dir, BANYAN_LOOK_COLUMN, self->settings, self->view_settings);
   GtkWidget *before = i < (int) self->chain->len ? GTK_WIDGET (column_at (self, i)) : self->scrollbar;
   Link link = { BANYAN_LISTING (column), NULL };
   GtkEventController *focus = gtk_event_controller_focus_new ();
@@ -946,7 +946,7 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
 
       column = i < keep ? column_at (self, (int) i) : columns_append (self, way->pdata[i]);
       banyan_listing_select (column, name);
-      if (i < place->n_offsets)
+      if (i < place->n_offsets && place->seen_in == BANYAN_VIEW_KIND_COLUMNS)
         banyan_listing_set_offset (column, place->offsets[i]);
     }
   self->opening = FALSE;
@@ -986,6 +986,7 @@ banyan_columns_get_place (BanyanView *view)
     selected = banyan_listing_dup_selected_name (last);
   place = banyan_place_new (banyan_listing_get_dir (column_at (self, 0)), banyan_listing_get_dir (last), selected);
   place->above = self->chain->len - 1 - (guint) self->active;
+  place->seen_in = BANYAN_VIEW_KIND_COLUMNS;
   for (guint i = 0; i < self->chain->len; i++)
     place->offsets[place->n_offsets++] = banyan_listing_get_offset (column_at (self, (int) i));
   return place;

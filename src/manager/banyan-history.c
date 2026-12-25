@@ -139,6 +139,7 @@ banyan_history_remember (BanyanHistory *self, const BanyanPlace *place)
     return;
   memcpy (step->offsets, place->offsets, sizeof step->offsets);
   step->n_offsets = place->n_offsets;
+  step->seen_in = place->seen_in;
 }
 
 /* The folder or file FROM is TO now. */

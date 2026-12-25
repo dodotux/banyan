@@ -21,6 +21,7 @@ struct _BanyanWindow
   BanyanPlaces *places;
   BanyanState *state;
   GtkWidget *frame;
+  GtkWidget *toolbar;
   GtkWidget *sidebar; /* NULL until it is shown the first time */
   GtkWidget *pane;
   GtkWidget *path;
@@ -166,6 +167,7 @@ window_show_sidebar (BanyanWindow *self)
     return;
   if (show && self->sidebar == NULL)
     {
+      /* A row is as high as in the columns, whichever view is beside it. */
       g_autoptr (GSettings) view_settings = banyan_view_settings_new ("columns");
       GFile *dir = banyan_pane_get_dir (BANYAN_PANE (self->pane));
 
@@ -243,6 +245,21 @@ side_button_pressed (GtkGestureClick *gesture, int n_press, double x, double y, 
                          button == 8 || button == 9 ? GTK_EVENT_SEQUENCE_CLAIMED : GTK_EVENT_SEQUENCE_DENIED);
 }
 
+/* What is chosen in one window stays with it; the windows to come begin with it. */
+static void
+window_change_view (BanyanWindow *self, GVariant *name, GSimpleAction *action)
+{
+  g_autoptr (GVariant) now = g_action_get_state (G_ACTION (action));
+  BanyanViewKind view = banyan_view_kind_from_name (g_variant_get_string (name, NULL));
+
+  if (self->pane == NULL || g_variant_equal (now, name))
+    return;
+  g_simple_action_set_state (action, name);
+  banyan_toolbar_set_view (BANYAN_TOOLBAR (self->toolbar), view);
+  banyan_pane_set_view (BANYAN_PANE (self->pane), view);
+  g_settings_set_string (self->settings, "view", banyan_view_kind_name (view));
+}
+
 static void
 window_edit_path (BanyanWindow *self)
 {
@@ -279,7 +296,7 @@ banyan_window_dispose (GObject *object)
   for (guint i = 0; i < G_N_ELEMENTS (of_settings); i++)
     g_action_map_remove_action (G_ACTION_MAP (self), of_settings[i]);
   /* They go with the content of the window, and what is said on the way is not for them. */
-  self->pane = self->path = self->status = self->frame = self->sidebar = NULL;
+  self->pane = self->path = self->status = self->frame = self->sidebar = self->toolbar = NULL;
   g_clear_object (&self->places);
   g_clear_object (&self->state);
   g_clear_object (&self->settings);
@@ -329,10 +346,12 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
   g_autoptr (GAction) sidebar = g_settings_create_action (settings, "sidebar");
-  g_autoptr (GSettings) view_settings = banyan_view_settings_new ("columns");
+  g_autofree char *view_name = g_settings_get_string (settings, "view");
+  BanyanViewKind view = banyan_view_kind_from_name (view_name);
+  g_autoptr (GSimpleAction) show_view = g_simple_action_new_stateful ("view", G_VARIANT_TYPE_STRING,
+                                                                      g_variant_new_string (banyan_view_kind_name (view)));
   g_autoptr (GSimpleAction) location = window_add_action (self, "location", NULL, G_CALLBACK (window_edit_path));
   GtkGesture *click = gtk_gesture_click_new ();
-  GtkWidget *toolbar;
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
@@ -348,7 +367,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect (click, "pressed", G_CALLBACK (side_button_pressed), self);
   gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (click));
 
-  self->pane = banyan_pane_new (settings, places);
+  self->pane = banyan_pane_new (settings, places, view);
   self->status = banyan_status_new ();
   self->path = banyan_path_new ();
   window_update_steps (self);
@@ -357,13 +376,15 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);
   g_signal_connect (self, "notify::is-active", G_CALLBACK (window_is_active), NULL);
   g_signal_connect (self, "notify::focus-widget", G_CALLBACK (window_focus_moved), NULL);
-  toolbar = banyan_toolbar_new (self->path, settings, view_settings);
-  g_signal_connect_object (toolbar, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
-  self->frame = banyan_frame_new (toolbar, self->pane, self->status);
+  self->toolbar = banyan_toolbar_new (self->path, settings, view);
+  g_signal_connect_object (self->toolbar, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
+  self->frame = banyan_frame_new (self->toolbar, self->pane, self->status);
   g_signal_connect_object (self->frame, "slide", G_CALLBACK (window_slid), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->frame, "resized", G_CALLBACK (banyan_state_set_sidebar), state, G_CONNECT_SWAPPED);
   g_signal_connect_object (state, "changed", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), self->frame);
+  g_signal_connect_object (show_view, "change-state", G_CALLBACK (window_change_view), self, G_CONNECT_SWAPPED);
+  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (show_view));
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
   g_action_map_add_action (G_ACTION_MAP (self), sidebar);
   g_signal_connect_object (settings, "changed::sidebar", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);

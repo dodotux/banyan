@@ -1,0 +1,176 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# The views that show one folder at a time, against docs/interface.md ("The views", "Keys"): in a session of its
+# own (tests/session.sh), by banyan's debug lines and with a mouse (tests/pointer.c). For each of them: it is
+# chosen by its key and by its button in the toolbar, keeps the open folder and the selected file, and the columns
+# after it are as they were; a click selects, a double click and Enter go into a folder and open a file, Backspace
+# goes to the folder above; "back" goes past a change of the view; a folder that gets another name goes on under
+# it, one that cannot be read says why; hidden files, a link to a folder, a large folder. The view belongs to its
+# window, and the next window begins with it.
+#
+# Usage: tests/views.sh BANYAN POINTER   BANYAN: the program to test
+# Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
+set -eu
+export LC_ALL=C
+[ "$#" = 2 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "views.sh: usage: tests/views.sh BANYAN POINTER (executables)" >&2; exit 2; }
+bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+pointer=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+export pointer
+me=views.sh
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=tests/session.sh
+. "$here/session.sh"
+need_session
+work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-views.XXXXXX") || { echo "views.sh: cannot make a work directory" >&2; exit 2; }
+trap 'chmod -R u+rwx "$work"; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM HUP
+failures=0
+ok() { echo "PASS $*"; }
+bad() { echo "FAIL $*"; failures=$((failures + 1)); }
+
+mkdir -p "$work/home/isles/a/deep" "$work/home/isles/b" "$work/home/shut" "$work/home/many"
+(cd "$work/home/isles" && touch .hidden one.nothing-opens-this two && ln -s b link)
+: >"$work/home/isles/a/f1"
+: >"$work/home/isles/a/f2"
+(cd "$work/home/many" && seq -f 'file %g' 100000 | tr '\n' '\0' | xargs -0 touch)
+chmod 000 "$work/home/shut"
+# The window in the corner of the screen, 1280 by 720 without a compositor's frame.
+mkdir -p "$work/home/.config/labwc"
+cat >"$work/home/.config/labwc/rc.xml" <<'RC'
+<labwc_config><keyboard><default/>
+<keybind key="W-1"><action name="MoveTo" x="0" y="0"/></keybind>
+<keybind key="W-n"><action name="NextWindow"/></keybind>
+</keyboard></labwc_config>
+RC
+
+cat >"$work/session.sh" <<'SESSION'
+set -u
+# shellcheck source=tests/steps.sh
+. "$here/steps.sh"
+h=$w/home
+go() { from_here; ctrl l; wtype -s 80 "$1" -k Return -s 30; }
+back() { wtype -s 50 -M alt -k Left -m alt -s 30; }
+at() { "$pointer" 1280 720 to "$1" "$2" wait 60; }
+one_click() { "$pointer" 1280 720 to "$1" "$2" wait 60 down up wait 60; }
+two_clicks() { "$pointer" 1280 720 to "$1" "$2" wait 60 down up wait 40 down up wait 60; }
+gsettings set org.dodotux.banyan sidebar false
+
+start "$bin" "$h/isles/one.nothing-opens-this"
+expect "the columns to begin with" "columns 'Home/isles'" "selected 'one.nothing-opens-this'" \
+	"toolbar icons back forward path views view-options"
+sleep 0.3; super 1; sleep 0.3
+key Left; sleep 0.2
+expect "with the keys in the first of them" "active 'Home'"
+
+# VIEW KEY: what holds in each of them. Of the second row: where to click, in the window (the third file is "link").
+of_view() {
+	view=$1 number=$2 x=$3 y=$4
+	from_here; ctrl "$number"
+	expect "$view: its key shows it, with the same folder" "$view 'isles'" "folder 'isles' ready: 5 files"
+	sleep 0.4
+	refuse "$view: that is no other place" "path 'Home'"
+	expect "$view: and the same file" "selected 'one.nothing-opens-this'"
+	from_here; ctrl 3
+	expect "$view: the columns after it" "columns 'Home/isles'" "folder 'isles' ready"
+	refuse "$view: with the keys where they were" "active 'isles'"
+	sleep 0.3; ctrl "$number"; sleep 0.5
+	expect "$view: and it again" "$view 'isles'"
+
+	from_here; one_click "$x" "$y"
+	expect "$view: a click selects" "selected 'b'"
+	sleep 0.6
+	refuse "$view: and opens nothing" "path 'Home/isles/b'"
+	from_here; two_clicks "$x" "$y"
+	expect "$view: a double click goes into a folder" "path 'Home/isles/b'" "says 'Folder is empty'"
+	sleep 0.2; from_here; key BackSpace
+	expect "$view: Backspace goes to the one above, where it is selected" "path 'Home/isles'" "selected 'b'"
+	sleep 0.3; from_here; key Home
+	expect "$view: Home selects the first" "selected 'a'"
+	from_here; key Return
+	expect "$view: Enter goes into a folder, to its first file" "path 'Home/isles/a'" "selected 'deep'"
+	sleep 0.2; from_here; type "f2"
+	expect "$view: the letters of a name lead to it" "selected 'f2'"
+	from_here; ctrl 3
+	expect "$view: the columns have the file" "columns 'Home/isles/a'"
+	sleep 0.5; from_here; key Up
+	expect "$view: that was selected" "selected 'f1'"
+	from_here; ctrl "$number"; sleep 0.3; back
+	expect "$view: back goes past the change of the view" "path 'Home/isles'"
+	sleep 0.4; from_here; key Return
+	expect "$view: with what was selected there" "path 'Home/isles/a'"
+	sleep 0.3; from_here; key BackSpace; sleep 0.3; type "li"; sleep 0.1; key Return
+	expect "$view: Enter follows a link to a folder" "path 'Home/isles/link'"
+	sleep 0.3; from_here; key BackSpace; sleep 0.3; type "one"; sleep 0.1; key Return
+	expect "$view: Enter opens a file" "message 'Cannot open “one.nothing-opens-this”"
+	from_here; ctrl h
+	expect "$view: hidden files" "status '6 items'"
+	ctrl h; sleep 0.2
+
+	from_here; key Home; sleep 0.2; key Return
+	expect "$view: into a folder" "path 'Home/isles/a'"
+	from_here; mv "$h/isles" "$h/isles2"
+	expect "$view: the folder above it gets another name" "path 'Home/isles2/a'"
+	from_here; mv "$h/isles2/a" "$h/isles2/z"
+	expect "$view: and it does itself" "path 'Home/isles2/z'"
+	sleep 0.3; from_here; key End
+	expect "$view: it goes on" "selected 'f2'"
+	mv "$h/isles2/z" "$h/isles2/a"; sleep 0.4; mv "$h/isles2" "$h/isles"
+	expect "$view: and back" "path 'Home/isles/a'"
+	sleep 0.3
+	go "~/shut"
+	expect "$view: a folder nobody may look into says so" "says 'You are not allowed to look into this folder'"
+	sleep 0.2; from_here; key BackSpace
+	expect "$view: and can be left" "path 'Home'" "selected 'shut'"
+	go "~/many"
+	expect "$view: a large folder" "folder 'many' ready: 100000 files"
+	from_here; key End
+	expect "$view: to its end" "selected 'file 100000'"
+	from_here; ctrl 3
+	expect "$view: which the columns show" "folder 'many' ready"
+	sleep 0.6; from_here; ctrl "$number"
+	expect "$view: and it does" "$view 'many'" "folder 'many' ready" "selected 'file 100000'"
+	go "~/isles/one.nothing-opens-this"
+	expect "$view: where it began" "path 'Home/isles'" "selected 'one.nothing-opens-this'"
+	sleep 0.3
+}
+
+# The first row is below the bar (33) and the names of the fields (28).
+of_view list 2 60 101
+
+from_here; gsettings set org.dodotux.banyan toolbar-items "['views']"
+expect "a toolbar of the views alone" "toolbar icons views"
+sleep 0.3; from_here; one_click 52 17
+expect "its button shows a view" "columns 'Home/isles'"
+sleep 0.3; from_here; one_click 26 17
+expect "and another one" "list 'isles'"
+sleep 0.3
+
+from_here; one_click 60 47
+expect_file "a click on the name of the field it goes by turns the order round" \
+	"$h/.config/glib-2.0/settings/keyfile" "sort-reversed=true"
+sleep 0.3; from_here; key Home
+expect "the last folder is the first" "selected 'link'"
+one_click 760 47; sleep 0.3
+expect_file "a click on another field sorts by that" "$h/.config/glib-2.0/settings/keyfile" "sort-by='size'"
+from_here; key Home
+expect "from the smallest" "selected 'a'"
+gsettings reset org.dodotux.banyan sort-by
+
+timeout 10 "$bin" "$h/isles/a" >/dev/null 2>&1
+expect "the next window begins with the view chosen last" "list 'a'"
+from_here; ctrl 3
+expect "another one there" "columns 'Home/isles/a'"
+sleep 0.3; super n; sleep 0.4
+from_here; key Home Return
+expect "stays there" "list 'a'"
+finish 2
+SESSION
+
+run_session 170 "$work/session.sh" || true
+report_steps
+report_criticals "$work/out"
+[ "$failures" = 0 ] || { echo "--- the end of banyan's output"; tail -n 12 "$work/out"; }
+echo "== $failures failed"
+[ "$failures" = 0 ]

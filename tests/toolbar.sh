@@ -51,7 +51,7 @@ gsettings set org.dodotux.banyan sidebar false
 h=$w/home
 
 start "$bin" "$h/a/b/c"
-expect "a toolbar at first" "toolbar icons back forward path view-options" "folder 'c' ready"
+expect "a toolbar at first" "toolbar icons back forward path views view-options" "folder 'c' ready"
 super 1; sleep 0.3
 set_bar() { gsettings set org.dodotux.banyan "$@"; }
 from_here; set_bar toolbar-items "['show-hidden', 'later', 'path', 'space', 'path', 'space', 'back']"

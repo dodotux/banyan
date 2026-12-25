@@ -6,3 +6,5 @@ gnome.post_install(glib_compile_schemas: true)
 # The same schema compiled in the build tree: the tests there find it by GSETTINGS_SCHEMA_DIR.
 gnome.compile_schemas(build_by_default: true, depend_files: 'org.dodotux.banyan.gschema.xml')
 schema_dir = meson.current_build_dir()
+# The program's own icons.
+resources = gnome.compile_resources('banyan-resources', 'banyan.gresource.xml', c_name: 'banyan')

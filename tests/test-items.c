@@ -3,7 +3,7 @@
 /*
  * What can stand in the toolbar: each thing has a name of its own and all it needs to be shown, the toolbar
  * that comes with Banyan holds only such things, and the icons of the program, those of the toolbar and the
- * others, are in the icon theme of GTK itself, so that no other one has to be installed. Needs a display:
+ * others, are in the icon theme of GTK itself or in the program, so that no other one has to be installed. Needs a display:
  * tests/style.sh.
  */
 #include "../src/manager/banyan-items.c"
@@ -34,6 +34,16 @@ test_items (void)
         }
     }
   g_assert_null (banyan_items_find ("no such thing"));
+  for (guint i = 0; i < G_N_ELEMENTS (views); i++)
+    {
+      guint key;
+      GdkModifierType mods;
+
+      g_assert_true (banyan_items_get_view (i) == &views[i]);
+      g_assert_true (gtk_accelerator_parse (views[i].accel, &key, &mods));
+      g_assert_cmpstr (views[i].action, ==, "win.view");
+    }
+  g_assert_null (banyan_items_get_view (G_N_ELEMENTS (views)));
 }
 
 static void
@@ -57,6 +67,11 @@ test_icons (void)
 
   g_object_set (gtk_settings_get_default (), "gtk-icon-theme-name", "Adwaita", NULL);
   theme = gtk_icon_theme_get_for_display (gdk_display_get_default ());
+  /* GtkApplication does that for the program. */
+  gtk_icon_theme_add_resource_path (theme, "/org/dodotux/Banyan/icons");
+  for (guint i = 0; i < G_N_ELEMENTS (views); i++)
+    if (!gtk_icon_theme_has_icon (theme, views[i].icon))
+      g_error ("no icon '%s'", views[i].icon);
   for (guint i = 0; i < G_N_ELEMENTS (items); i++)
     if (is_button (&items[i]) && !gtk_icon_theme_has_icon (theme, items[i].icon))
       g_error ("no icon '%s'", items[i].icon);

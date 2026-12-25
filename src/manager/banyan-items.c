@@ -14,10 +14,24 @@ static const BanyanItem items[] = {
   { "sidebar", BANYAN_ITEM_TOGGLE, "win.sidebar", "F9", "sidebar-show-symbolic", "Sidebar", "Sidebar" },
   { "favorite", BANYAN_ITEM_BUTTON, "win.favorite", "<Control>d", "bookmark-new-symbolic", "Favorite", "Add to Favorites" },
   { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files" },
+  { "views", BANYAN_ITEM_VIEWS, "win.view", NULL, NULL, NULL, NULL },
   { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options" },
   { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL },
   { "flexible-space", BANYAN_ITEM_FLEXIBLE_SPACE, NULL, NULL, NULL, NULL, NULL },
 };
+
+/* The views, which "views" shows; their action is given the name. */
+static const BanyanItem views[] = {
+  { "list", BANYAN_ITEM_TOGGLE, "win.view", "<Control>2", "view-list-symbolic", "List", "List" },
+  { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
+};
+
+/* The view that stands at place I, from 0 on; NULL: there are no more. */
+const BanyanItem *
+banyan_items_get_view (guint i)
+{
+  return i < G_N_ELEMENTS (views) ? &views[i] : NULL;
+}
 
 /* NULL: there is no such item. */
 const BanyanItem *
@@ -49,4 +63,10 @@ banyan_items_add_accels (GtkApplication *application)
   for (guint i = 0; i < G_N_ELEMENTS (items); i++)
     if (items[i].accel != NULL)
       gtk_application_set_accels_for_action (application, items[i].action, (const char *[]) { items[i].accel, NULL });
+  for (guint i = 0; i < G_N_ELEMENTS (views); i++)
+    {
+      g_autofree char *action = g_strdup_printf ("%s::%s", views[i].action, views[i].name);
+
+      gtk_application_set_accels_for_action (application, action, (const char *[]) { views[i].accel, NULL });
+    }
 }

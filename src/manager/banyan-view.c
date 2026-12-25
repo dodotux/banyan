@@ -157,6 +157,28 @@ banyan_view_menu (BanyanView *self, GFile *folder, double x, double y)
   g_signal_emit (self, signals[MENU], 0, folder, x, y);
 }
 
+static const char *const kind_names[BANYAN_N_VIEW_KINDS] = {
+  [BANYAN_VIEW_KIND_LIST] = "list",
+  [BANYAN_VIEW_KIND_COLUMNS] = "columns",
+};
+
+/* As the settings and the action of the window call it. */
+const char *
+banyan_view_kind_name (BanyanViewKind kind)
+{
+  return kind_names[kind];
+}
+
+/* The columns for a name nobody knows. */
+BanyanViewKind
+banyan_view_kind_from_name (const char *name)
+{
+  for (int i = 0; i < BANYAN_N_VIEW_KINDS; i++)
+    if (g_strcmp0 (kind_names[i], name) == 0)
+      return i;
+  return BANYAN_VIEW_KIND_COLUMNS;
+}
+
 /* The settings of the view of that name (docs/interface.md, "Settings and state"). */
 GSettings *
 banyan_view_settings_new (const char *view)

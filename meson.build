@@ -22,6 +22,8 @@ gio = [dependency('gio-2.0', version: '>= 2.76'), dependency('gio-unix-2.0', ver
 # 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
 gtk = dependency('gtk4', version: '>= 4.14')
 
+subdir('data')
+
 core_lib = static_library('banyan-core',
   'src/core/banyan-bookmarks.c',
   'src/core/banyan-disks.c',
@@ -39,12 +41,15 @@ ui_lib = static_library('banyan-ui',
   'src/ui/banyan-cell.c',
   'src/ui/banyan-icons.c',
   'src/ui/banyan-logo.c',
+  'src/ui/banyan-look.c',
   'src/ui/banyan-menu.c',
   'src/ui/banyan-style.c',
+  'src/ui/banyan-words.c',
   dependencies: [core, gtk])
 ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', dependencies: [core, gtk])
 
 banyan = executable('banyan',
+  resources,
   'src/manager/banyan-main.c',
   'src/manager/banyan-above.c',
   'src/manager/banyan-application.c',
@@ -52,6 +57,7 @@ banyan = executable('banyan',
   'src/manager/banyan-drag.c',
   'src/manager/banyan-frame.c',
   'src/manager/banyan-grip.c',
+  'src/manager/banyan-header.c',
   'src/manager/banyan-history.c',
   'src/manager/banyan-items.c',
   'src/manager/banyan-listing.c',
@@ -63,6 +69,7 @@ banyan = executable('banyan',
   'src/manager/banyan-side-drop.c',
   'src/manager/banyan-side-row.c',
   'src/manager/banyan-sidebar.c',
+  'src/manager/banyan-single.c',
   'src/manager/banyan-state.c',
   'src/manager/banyan-status.c',
   'src/manager/banyan-toolbar.c',
@@ -72,5 +79,4 @@ banyan = executable('banyan',
   dependencies: ui,
   install: true)
 
-subdir('data')
 subdir('tests')

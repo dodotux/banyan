@@ -14,6 +14,10 @@
     <value nick="text" value="1"/>
     <value nick="both" value="2"/>
   </enum>
+  <enum id="org.dodotux.banyan.view-kind">
+    <value nick="list" value="0"/>
+    <value nick="columns" value="1"/>
+  </enum>
   <schema id="org.dodotux.banyan" path="/org/dodotux/banyan/">
     <key name="show-hidden" type="b">
       <default>false</default>
@@ -35,10 +39,15 @@
       <summary>Folders before files</summary>
       <description>Folders stay first when the order is reversed.</description>
     </key>
+    <key name="view" enum="org.dodotux.banyan.view-kind">
+      <default>'columns'</default>
+      <summary>The view a new window begins with</summary>
+      <description>The one chosen last in any window. Those that are open keep their own.</description>
+    </key>
     <key name="toolbar-items" type="as">
-      <default>['back', 'forward', 'path', 'view-options']</default>
+      <default>['back', 'forward', 'path', 'views', 'view-options']</default>
       <summary>What stands in the toolbar</summary>
-      <description>From left to right. Known are 'back', 'forward', 'path', 'sidebar', 'favorite', 'show-hidden', 'view-options', 'space' and 'flexible-space'; other names are passed over.</description>
+      <description>From left to right. Known are 'back', 'forward', 'path', 'sidebar', 'favorite', 'show-hidden', 'views', 'view-options', 'space' and 'flexible-space'; other names are passed over.</description>
     </key>
     <key name="toolbar-style" enum="org.dodotux.banyan.toolbar-style">
       <default>'icons'</default>

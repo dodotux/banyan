@@ -5,13 +5,14 @@
 #include <gtk/gtk.h>
 
 #include "banyan-folder.h"
+#include "banyan-look.h"
 
 G_BEGIN_DECLS
 
 #define BANYAN_TYPE_LISTING (banyan_listing_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanListing, banyan_listing, BANYAN, LISTING, GtkWidget)
 
-GtkWidget *banyan_listing_new (GFile *dir, GSettings *settings, GSettings *view_settings);
+GtkWidget *banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSettings *view_settings);
 
 GFile *banyan_listing_get_dir (BanyanListing *self);
 void banyan_listing_update_title (BanyanListing *self);

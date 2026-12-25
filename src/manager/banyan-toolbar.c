@@ -13,13 +13,14 @@
 #include "banyan-items.h"
 #include "banyan-options.h"
 #include "banyan-path.h"
+#include "banyan-view.h"
 
 struct _BanyanToolbar
 {
   GtkWidget parent_instance;
 
   GSettings *settings;
-  GSettings *view_settings;
+  BanyanViewKind view; /* that is shown */
   GtkWidget *handle;
   GtkWidget *items;
   GtkWidget *path; /* stays the same, with what is being typed into it */
@@ -58,7 +59,7 @@ options_popup (GtkMenuButton *button, gpointer data)
 
   if (gtk_menu_button_get_popover (button) != NULL)
     return;
-  popover = banyan_options_new (self->settings, self->view_settings);
+  popover = banyan_options_new (self->settings, self->view);
   g_signal_connect_object (popover, "closed", G_CALLBACK (options_closed), self, G_CONNECT_SWAPPED);
   gtk_menu_button_set_popover (button, popover);
 }
@@ -78,10 +79,44 @@ face_new (const BanyanItem *item, const char *style)
   return box;
 }
 
+/* What every button has, whatever it does. */
+static void
+button_finish (GtkWidget *button, const BanyanItem *item)
+{
+  g_autofree char *tooltip = banyan_items_dup_tooltip (item);
+
+  gtk_widget_set_tooltip_text (button, tooltip);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, item->tooltip, -1);
+  /* A click leaves the keys with the files. */
+  gtk_widget_set_focus_on_click (button, FALSE);
+  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+}
+
+/* One choice, so one thing to look at: a button for each view, on a common ground. */
+static GtkWidget *
+views_new (const char *style)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  const BanyanItem *view;
+
+  gtk_widget_add_css_class (box, "views");
+  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
+  for (guint i = 0; (view = banyan_items_get_view (i)) != NULL; i++)
+    {
+      GtkWidget *button = gtk_toggle_button_new ();
+
+      gtk_button_set_child (GTK_BUTTON (button), face_new (view, style));
+      gtk_actionable_set_action_target (GTK_ACTIONABLE (button), "s", view->name);
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (button), view->action);
+      button_finish (button, view);
+      gtk_box_append (GTK_BOX (box), button);
+    }
+  return box;
+}
+
 static GtkWidget *
 item_new (BanyanToolbar *self, const BanyanItem *item, const char *style)
 {
-  g_autofree char *tooltip = NULL;
   GtkWidget *widget;
 
   switch (item->kind)
@@ -94,6 +129,8 @@ item_new (BanyanToolbar *self, const BanyanItem *item, const char *style)
       gtk_widget_add_css_class (widget, "space");
       gtk_widget_set_hexpand (widget, item->kind == BANYAN_ITEM_FLEXIBLE_SPACE);
       return widget;
+    case BANYAN_ITEM_VIEWS:
+      return views_new (style);
     case BANYAN_ITEM_OPTIONS:
       widget = gtk_menu_button_new ();
       gtk_menu_button_set_child (GTK_MENU_BUTTON (widget), face_new (item, style));
@@ -107,12 +144,7 @@ item_new (BanyanToolbar *self, const BanyanItem *item, const char *style)
       gtk_actionable_set_action_name (GTK_ACTIONABLE (widget), item->action);
       break;
     }
-  tooltip = banyan_items_dup_tooltip (item);
-  gtk_widget_set_tooltip_text (widget, tooltip);
-  gtk_accessible_update_property (GTK_ACCESSIBLE (widget), GTK_ACCESSIBLE_PROPERTY_LABEL, item->tooltip, -1);
-  /* A click leaves the keys with the files. */
-  gtk_widget_set_focus_on_click (widget, FALSE);
-  gtk_widget_set_valign (widget, GTK_ALIGN_CENTER);
+  button_finish (widget, item);
   return widget;
 }
 
@@ -165,7 +197,6 @@ banyan_toolbar_dispose (GObject *object)
 
   g_clear_pointer (&self->handle, gtk_widget_unparent);
   g_clear_object (&self->settings);
-  g_clear_object (&self->view_settings);
   G_OBJECT_CLASS (banyan_toolbar_parent_class)->dispose (object);
 }
 
@@ -206,14 +237,14 @@ banyan_toolbar_init (BanyanToolbar *self)
   gtk_widget_set_parent (self->handle, GTK_WIDGET (self));
 }
 
-/* PATH is the window's BanyanPath; SETTINGS are Banyan's, VIEW_SETTINGS those of the view that is shown. */
+/* PATH is the window's BanyanPath; SETTINGS are Banyan's, VIEW is the one that is shown. */
 GtkWidget *
-banyan_toolbar_new (GtkWidget *path, GSettings *settings, GSettings *view_settings)
+banyan_toolbar_new (GtkWidget *path, GSettings *settings, BanyanViewKind view)
 {
   BanyanToolbar *self = g_object_new (BANYAN_TYPE_TOOLBAR, NULL);
 
   self->settings = g_object_ref (settings);
-  self->view_settings = g_object_ref (view_settings);
+  self->view = view;
   self->path = path;
   gtk_widget_set_hexpand (path, TRUE);
   gtk_widget_set_valign (path, GTK_ALIGN_CENTER);
@@ -223,4 +254,19 @@ banyan_toolbar_new (GtkWidget *path, GSettings *settings, GSettings *view_settin
   g_signal_connect_object (settings, "changed::toolbar-style", G_CALLBACK (toolbar_build), self, G_CONNECT_SWAPPED);
   toolbar_build (self);
   return GTK_WIDGET (self);
+}
+
+/* Another view is shown: the view options are those of that one, when they are opened again. */
+void
+banyan_toolbar_set_view (BanyanToolbar *self, BanyanViewKind view)
+{
+  g_return_if_fail (BANYAN_IS_TOOLBAR (self));
+
+  self->view = view;
+  for (GtkWidget *item = gtk_widget_get_first_child (self->items); item != NULL; item = gtk_widget_get_next_sibling (item))
+    if (GTK_IS_MENU_BUTTON (item) && gtk_menu_button_get_popover (GTK_MENU_BUTTON (item)) != NULL)
+      {
+        gtk_menu_button_popdown (GTK_MENU_BUTTON (item));
+        gtk_menu_button_set_popover (GTK_MENU_BUTTON (item), NULL);
+      }
 }

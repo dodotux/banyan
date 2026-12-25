@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The view options: what a folder is sorted by, the height of a row, stripes, headings, the sidebar and hidden files.
+ * The view options: what a folder is sorted by, what can be chosen of the view that is shown (the height of a row,
+ * stripes, headings), the sidebar and hidden files.
  * They hold nothing themselves: each shows a key of the settings and writes it, and the window follows the
  * settings as it does when `gsettings` changes them.
  */
 #include "banyan-options.h"
-#include "banyan-cell.h"
+#include "banyan-look.h"
+#include "banyan-view.h"
 
 static GtkWidget *
 heading_new (const char *text)
@@ -80,10 +82,11 @@ switch_new (GSettings *settings, const char *key)
   return button;
 }
 
-/* SETTINGS are Banyan's, VIEW_SETTINGS those of the view that is shown. */
+/* SETTINGS are Banyan's, VIEW is the one that is shown. */
 GtkWidget *
-banyan_options_new (GSettings *settings, GSettings *view_settings)
+banyan_options_new (GSettings *settings, BanyanViewKind view)
 {
+  g_autoptr (GSettings) view_settings = banyan_view_settings_new (banyan_view_kind_name (view));
   GtkWidget *popover = gtk_popover_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 
   gtk_widget_add_css_class (popover, "options");
@@ -92,7 +95,8 @@ banyan_options_new (GSettings *settings, GSettings *view_settings)
   gtk_box_append (GTK_BOX (box), sort_new (settings));
   add_line (box, "_Row height", height_new (view_settings));
   add_line (box, "_Striped rows", switch_new (view_settings, "striped-rows"));
-  add_line (box, "_Column headings", switch_new (view_settings, "column-headings"));
+  if (view == BANYAN_VIEW_KIND_COLUMNS)
+    add_line (box, "_Column headings", switch_new (view_settings, "column-headings"));
   add_line (box, "Side_bar", switch_new (settings, "sidebar"));
   add_line (box, "_Hidden files", switch_new (settings, "show-hidden"));
   gtk_popover_set_child (GTK_POPOVER (popover), box);
