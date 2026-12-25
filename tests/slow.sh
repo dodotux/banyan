@@ -118,6 +118,13 @@ from_here; wtype -s 50 -M alt -k Left -m alt -s 30
 expect "and is a step of the user" "path 'Home/way'"
 refuse "that leads back" "path 'Home/quick'"
 sleep 0.3; refuse "and stays there" "path 'Home/way/lnk.slowstat'"
+ctrl 1; sleep 0.3; from_here; type "lnk"
+expect "among icons it is selected" "selected 'lnk.slowstat'"
+from_here; ctrl 2; sleep 0.25; key Return
+expect "and opened right after a change of the view" "path 'Home/way/lnk.slowstat'"
+sleep 0.3; from_here; wtype -s 50 -M alt -k Left -m alt -s 30
+expect "is a step of the user too" "path 'Home/way'"
+ctrl 3; sleep 0.3
 go "~/broken"; expect "a link that leads nowhere" "folder 'broken' ready"
 go "~/quick"; expect "a step after it" "path 'Home/quick'"
 sleep 0.3; from_here; wtype -s 50 -M alt -k Left -m alt -s 30

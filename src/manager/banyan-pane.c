@@ -448,9 +448,10 @@ pane_changed (BanyanPane *self, int how)
   g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
   gboolean by_user = how == BANYAN_CHANGE_GO || how == BANYAN_CHANGE_WALK;
 
-  /* The view that was chosen comes to where the user is, now or when the folder is read. */
+  /* The view that was chosen comes to where the user is, now or when the folder is read. What the user opened there
+   * and is known to be a folder only now is another place. */
   if (self->changing
-      || (self->unmoved != NULL && !by_user
+      || (self->unmoved != NULL && !by_user && how != BANYAN_CHANGE_CAME
           && (g_file_equal (place->dir, self->unmoved->dir) || g_file_has_prefix (place->dir, self->unmoved->dir))))
     {
       g_signal_emit (self, signals[CHANGED], 0);
