@@ -15,9 +15,13 @@
 #   after-10k    what is left of it once that column has closed, beyond what the small one left
 #   folder-100k  the same for 100 000 files
 #   after-100k   what is left after the third visit to that folder: a leak would show here
+#   list, icons  what a window on a folder of 250 files adds in these views, as "window" and "rows" do
+#                together in the columns
+#   list-100k, icons-100k   the same with 100 000 files, beyond that
+#   switched     what is left after the view of a window has changed sixty times
 # in KiB of USS, the memory that would come free if the process ended; the median of the three counts.
 # Only what Banyan adds is judged: a new GTK that weighs more is not our growth. Also: CPU ticks in 10 s
-# with nothing happening, how long the window stands still while 100 000 files are read (budget-stall),
+# with nothing happening, how long the window stands still while 100 000 files are read (budget-stall) in each view,
 # and the time to the first folder on the screen.
 #
 # The pictures of the window that GTK hands to the compositor are not judged either, for Banyan or for the
@@ -151,14 +155,30 @@ for run in 1 2 3; do
 	for d in 1 2 3 4; do go Right "$d" 0; done
 	sleep 1.5; uss in-five
 	stop
-	timeout 30 "$stall" "$w/home/100k" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
-	awk '$1 == "stall" { print "stall-ms", $2 / 1000; print "read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
+	for view in columns list icons; do
+		timeout 30 "$stall" "$w/home/100k" "$view" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
+		awk -v v="$view" '$1 == "stall" { print v "-stall-ms", $2 / 1000; print v "-read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
+	done
+	for view in list icons; do
+		gsettings set org.dodotux.banyan view "$view"
+		start "$bin" "$w/home/9"; wait_for "folder '9' ready"; sleep 1.5; uss "in-$view"
+		if [ "$run" = 1 ]; then before=$(ticks); sleep 5; echo "$view-ticks $(($(ticks) - before))" >>"$w/numbers"; fi
+		stop
+		start "$bin" "$w/home/100k"; wait_for "folder '100k' ready"; sleep 1.5; uss "in-$view-100k"
+		stop
+	done
+	start "$bin" "$w/home/9"; wait_for "folder '9' ready"
+	switch() { for i in $1; do for k in 1 2 3; do wtype -M ctrl -k $k -m ctrl -s 20; sleep 0.05; done; done; sleep 1.5; }
+	switch "1 2 3"; uss unswitched
+	switch "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20"; uss switched
+	stop
+	gsettings reset org.dodotux.banyan view
 done
 : >"$w/done"
 labwc --exit
 SESSION
 
-run_session 190 "$work/session.sh" && lrc=0 || lrc=$?
+run_session 300 "$work/session.sh" && lrc=0 || lrc=$?
 if [ ! -f "$work/done" ]; then
 	echo "budget.sh: measured nothing: $(cat "$work/failed" 2>/dev/null || echo "the session did not finish (labwc exit $lrc)")" >&2
 	tail -n 10 "$work/labwc.log" "$work/out" >&2
@@ -205,11 +225,19 @@ judge folder-10k $(($(median in-10k) - rows)) 4096
 judge after-10k $(($(median out-10k) - left)) 1024
 judge folder-100k $(($(median in-100k) - rows)) 35840
 judge after-100k $(($(median out-100k) - left)) 5120
+judge list $(($(median in-list) - empty_kb)) 6144
+judge icons $(($(median in-icons) - empty_kb)) 6144
+judge list-100k $(($(median in-list-100k) - $(median in-list))) 35840
+judge icons-100k $(($(median in-icons-100k) - $(median in-icons))) 35840
+judge switched $(($(median switched) - $(median unswitched))) 1024
 t=$(median ticks)
-if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s"; else bad "$t CPU ticks in 10 s with nothing happening"; fi
-t=$(median stall-ms)
-if [ "$t" -lt "$STALL_MS" ]; then ok "reading 100 000 files ($(median read-ms) ms) holds the window for $t ms at most, goal 50"
-else bad "reading 100 000 files holds the window for $t ms, goal 50, limit $STALL_MS"; fi
+t=$((t + $(median list-ticks) + $(median icons-ticks)))
+if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s, and in 5 s more in each other view"; else bad "$t CPU ticks with nothing happening"; fi
+for view in columns list icons; do
+	t=$(median "$view-stall-ms")
+	if [ "$t" -lt "$STALL_MS" ]; then ok "$view: reading 100 000 files ($(median "$view-read-ms") ms) holds the window for $t ms at most, goal 50"
+	else bad "$view: reading 100 000 files holds the window for $t ms, goal 50, limit $STALL_MS"; fi
+done
 if [ "$failures" -gt 0 ] || [ "$compared" = 0 ]; then
 	echo "--- lines for tests/budget.tsv"
 	cat "$work/record"
