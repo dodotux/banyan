@@ -15,11 +15,13 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BanyanSideRow, banyan_side_row, BANYAN, SIDE_ROW, GtkWidget)
 
 GtkWidget *banyan_side_row_new_heading (BanyanSection section);
+GtkWidget *banyan_side_row_new_top (void);
 GtkWidget *banyan_side_row_new_hint (BanyanSection section, const char *text);
 GtkWidget *banyan_side_row_new_spot (const BanyanSpot *spot);
 
 BanyanSection banyan_side_row_get_section (BanyanSideRow *self);
 gboolean banyan_side_row_is_heading (BanyanSideRow *self);
+gboolean banyan_side_row_is_top (BanyanSideRow *self);
 const BanyanSpot *banyan_side_row_get_spot (BanyanSideRow *self);
 void banyan_side_row_set_spot (BanyanSideRow *self, const BanyanSpot *spot);
 void banyan_side_row_set_heading (BanyanSideRow *self, gboolean first, gboolean folded);

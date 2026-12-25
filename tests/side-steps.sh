@@ -4,7 +4,7 @@
 #
 # Read (with .) after tests/steps.sh by a session script that uses the sidebar of a window that stands in the
 # corner of the screen, 960x600. A row is named as the debug line about them names it: "[places]" for a heading,
-# "[places-]" for one that is folded.
+# "[places-]" for one that is folded; "top" for the name of the whole where that is a row for itself.
 #
 #   row NAME     prints how far down the middle of that row is
 #   on NAME      the pointer goes there
@@ -14,10 +14,10 @@
 # The middle of the row of that name, by the last line about the rows: a heading is 28 high, a place 26.
 # shellcheck disable=SC2154 # w is the test's
 row() {
-	awk -v want="$1" '/ sidebar \[/ { line = $0 }
-		END { sub(/.* sidebar \[/, "[", line); n = split(line, t, " "); y = 4
+	awk -v want="$1" '/ sidebar (top )?\[/ { line = $0 }
+		END { sub(/.* sidebar /, "", line); n = split(line, t, " "); y = 4
 			for (i = 1; i <= n; i++) {
-				high = t[i] ~ /^\[/ ? 28 : 26; sub(/[!%]+$/, "", t[i])
+				high = t[i] ~ /^\[/ || t[i] == "top" ? 28 : 26; sub(/[!%]+$/, "", t[i])
 				if (t[i] == want) { print int(y + high / 2); exit }
 				y += high
 			} }' "$w/out"

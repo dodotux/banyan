@@ -2,11 +2,13 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * One row of the sidebar: the heading of a section, a place, or a line that says what to do with an empty
- * section. It draws itself for the whole width it is told and cut by its own: while the sidebar goes from its
+ * section. The first row is the name of the whole, with the sign of Banyan: it is the heading of the places when
+ * they come first, as the folders below it need no other, and else a row for itself. It draws itself for the whole width it is told and cut by its own: while the sidebar goes from its
  * names to its icons alone and back, the names fade and nothing moves.
  */
 #include "banyan-side-row.h"
 #include "banyan-icons.h"
+#include "banyan-logo.h"
 #include "banyan-style.h"
 
 #define ICON 16
@@ -16,6 +18,10 @@
 #define HEADING_HEIGHT 28
 #define SPOT_HEIGHT_MIN 26
 #define ARROW 12
+/* What all of it is called, places, favorites and devices, and the size of the sign beside that. */
+#define WHOLE_NAME "My Island"
+#define LOGO 20
+#define LOGO_X 6
 /* How full a disk is. */
 #define USED_WIDTH 44
 #define USED_HEIGHT 3
@@ -32,6 +38,7 @@ struct _BanyanSideRow
   BanyanSpot *spot; /* NULL: a heading or a hint */
   char *text;
   gboolean heading;
+  gboolean top;   /* it says the name of the whole */
   gboolean first; /* the heading nothing stands above */
   gboolean folded;
   int height; /* of a list's row */
@@ -49,7 +56,7 @@ banyan_side_row_measure (GtkWidget *widget, GtkOrientation orientation, int for_
   if (orientation == GTK_ORIENTATION_HORIZONTAL)
     *minimum = *natural = BANYAN_SIDE_ROW_ICONS;
   else
-    *minimum = *natural = self->heading ? HEADING_HEIGHT : MAX (SPOT_HEIGHT_MIN, self->height);
+    *minimum = *natural = self->heading || self->top ? HEADING_HEIGHT : MAX (SPOT_HEIGHT_MIN, self->height);
 }
 
 /* How much of the names is seen: 0 with the icons alone. */
@@ -91,7 +98,9 @@ banyan_side_row_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 {
   BanyanSideRow *self = BANYAN_SIDE_ROW (widget);
   int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget), text_height;
-  int name_x = self->spot != NULL ? NAME_X : ICON_X, name_width = self->whole - name_x - NAME_END;
+  /* The heading of a section stands close to its rows, the name of the whole in the middle. */
+  gboolean low = self->heading && !self->top;
+  int name_x = self->spot != NULL || self->top ? NAME_X : ICON_X, name_width = self->whole - name_x - NAME_END;
   double names = names_seen (self);
   gboolean used = shows_used (self);
   gboolean over = (gtk_widget_get_state_flags (widget) & GTK_STATE_FLAG_PRELIGHT) != 0;
@@ -102,7 +111,17 @@ banyan_side_row_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   if (self->spot != NULL && !self->spot->here)
     color.alpha *= (float) AWAY_OPACITY;
   gtk_snapshot_push_clip (snapshot, &GRAPHENE_RECT_INIT (0, 0, (float) width, (float) height));
-  if (self->heading && names < 1 && !self->first)
+  if (self->top)
+    {
+      GdkRGBA mark;
+
+      banyan_style_get_mark (widget, &mark);
+      gtk_snapshot_save (snapshot);
+      gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (LOGO_X, (float) ((height - LOGO) / 2)));
+      banyan_logo_draw (snapshot, LOGO, &mark);
+      gtk_snapshot_restore (snapshot);
+    }
+  else if (self->heading && names < 1 && !self->first)
     {
       GdkRGBA line = color;
 
@@ -132,21 +151,21 @@ banyan_side_row_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
         name_width -= USED_WIDTH + NAME_END;
       if (self->heading)
         name_width -= ARROW + NAME_END;
-      layout = gtk_widget_create_pango_layout (widget, self->spot != NULL ? self->spot->name : self->text);
+      layout = gtk_widget_create_pango_layout (widget, self->spot != NULL ? self->spot->name : self->top ? WHOLE_NAME : self->text);
       pango_layout_set_single_paragraph_mode (layout, TRUE);
       pango_layout_set_ellipsize (layout, self->spot != NULL ? PANGO_ELLIPSIZE_MIDDLE : PANGO_ELLIPSIZE_END);
       pango_layout_set_width (layout, name_width * PANGO_SCALE);
       pango_layout_get_pixel_size (layout, NULL, &text_height);
       gtk_snapshot_save (snapshot);
-      gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT ((float) name_x, (float) (self->heading ? height - text_height - 4
-                                                                                                    : (height - text_height) / 2)));
+      gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT ((float) name_x, (float) (low ? height - text_height - 4
+                                                                                          : (height - text_height) / 2)));
       gtk_snapshot_append_layout (snapshot, layout, &color);
       gtk_snapshot_restore (snapshot);
       if (used)
         draw_used (self, snapshot, height, &color, names);
       if (self->heading && (self->folded || over || gtk_widget_has_visible_focus (widget)))
         banyan_icons_draw_symbolic (widget, snapshot, self->folded ? "pan-end-symbolic" : "pan-down-symbolic", ARROW,
-                                    self->whole - NAME_END - ARROW, height - ARROW - 6, &color);
+                                    self->whole - NAME_END - ARROW, low ? height - ARROW - 6 : (height - ARROW) / 2, &color);
     }
   gtk_snapshot_pop (snapshot);
 }
@@ -229,6 +248,18 @@ banyan_side_row_new_heading (BanyanSection section)
   return GTK_WIDGET (self);
 }
 
+/* The name of the whole where no section has it for its heading: there is nothing to do with it. */
+GtkWidget *
+banyan_side_row_new_top (void)
+{
+  BanyanSideRow *self = row_new (BANYAN_SECTION_PLACES, GTK_ACCESSIBLE_ROLE_LABEL, "heading");
+
+  self->top = TRUE;
+  gtk_widget_add_css_class (GTK_WIDGET (self), "top");
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self), GTK_ACCESSIBLE_PROPERTY_LABEL, WHOLE_NAME, -1);
+  return GTK_WIDGET (self);
+}
+
 GtkWidget *
 banyan_side_row_new_hint (BanyanSection section, const char *text)
 {
@@ -263,6 +294,13 @@ banyan_side_row_is_heading (BanyanSideRow *self)
   return self->heading;
 }
 
+/* It is the one of banyan_side_row_new_top(), of no section. */
+gboolean
+banyan_side_row_is_top (BanyanSideRow *self)
+{
+  return self->top && !self->heading;
+}
+
 /* NULL: a heading or a hint. It belongs to SELF. */
 const BanyanSpot *
 banyan_side_row_get_spot (BanyanSideRow *self)
@@ -279,12 +317,18 @@ banyan_side_row_set_spot (BanyanSideRow *self, const BanyanSpot *spot)
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
-/* FIRST: nothing stands above it. */
+/* FIRST: nothing stands above it. The places have the name of the whole for their heading then. */
 void
 banyan_side_row_set_heading (BanyanSideRow *self, gboolean first, gboolean folded)
 {
   self->first = first;
   self->folded = folded;
+  self->top = first && self->section == BANYAN_SECTION_PLACES;
+  if (self->top)
+    gtk_widget_add_css_class (GTK_WIDGET (self), "top");
+  else
+    gtk_widget_remove_css_class (GTK_WIDGET (self), "top");
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self), GTK_ACCESSIBLE_PROPERTY_LABEL, self->top ? WHOLE_NAME : self->text, -1);
   gtk_accessible_update_state (GTK_ACCESSIBLE (self), GTK_ACCESSIBLE_STATE_EXPANDED, !folded, -1);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }

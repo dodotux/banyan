@@ -38,6 +38,7 @@ core = declare_dependency(link_with: core_lib, include_directories: 'src/core', 
 ui_lib = static_library('banyan-ui',
   'src/ui/banyan-cell.c',
   'src/ui/banyan-icons.c',
+  'src/ui/banyan-logo.c',
   'src/ui/banyan-menu.c',
   'src/ui/banyan-style.c',
   dependencies: [core, gtk])

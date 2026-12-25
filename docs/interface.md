@@ -162,13 +162,15 @@ line for every key from the first day.
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
 - **A disk goes by its name** in the title, the path and the headings of the columns, as in the sidebar: the folder it
   is connected at is often called by a number. So it does while a folder of it is open and the disk is gone.
-- **The sidebar** has three sections. *Places* are the folders everybody has, as far as they are there, and
+- **The sidebar** begins with the name of the whole, *My Island*, beside the sign of Banyan; below it are its parts,
+  three sections. *Places* are the folders everybody has, as far as they are there, and
   any other the user puts among them; *Favorites* the GTK bookmarks, shared with other file managers and the
   file chooser; *Devices* the disks, those not connected too, and what is connected over the net. A click on a
   row goes there, and the way to it begins there; the row of the nearest place above the open folder is
   marked. A device that is not connected is dimmed: a click connects it and goes there, or the window says why not; without the
   password that is asked for, only that it was not connected.
-  A click on a heading folds its section. The right button on a row, or Shift+F10, has what can be done with
+  A click on a heading folds its section. The places have no heading but the name of the whole, which does all
+  that a heading does; when they are moved below another section they have one of their own. The right button on a row, or Shift+F10, has what can be done with
   it; on a heading, what of its section is shown, with a mark at each, and beside the rows, which sections are.
   A device not seen before is shown.
 - **The width of the sidebar** is 190 pixels until its edge is dragged: from 140 to 400, and further in its icons

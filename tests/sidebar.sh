@@ -115,7 +115,12 @@ menu "[places]"
 from_here; key Tab Tab Tab Return
 expect "a section is moved" "[favorites] Deep [places]"
 gsettings set org.dodotux.banyan sidebar-sections "['devices', 'places']"
-expect "the settings are followed while the window is open" "[devices] System% Data% Away! Mute! No! [places]"
+expect "the settings are followed while the window is open" "sidebar top [devices] System% Data% Away! Mute! No! [places]"
+from_here; on top; click; sleep 0.3
+refuse "the name of the whole is no heading then" "sidebar "
+from_here; wlrctl pointer click right
+expect "and has the menu of the sections" "sidebar menu of 'all'"
+key Escape; sleep 0.2
 gsettings reset org.dodotux.banyan sidebar-sections; gsettings reset org.dodotux.banyan sidebar-devices; sleep 0.3
 point 60 580; from_here; wlrctl pointer click right
 expect "beside the rows there is a menu of the sections" "sidebar menu of 'all'"

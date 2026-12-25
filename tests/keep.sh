@@ -112,7 +112,7 @@ sleep 0.3
 refuse "a folder let go over the files goes nowhere" "sidebar ["
 cmp -s "$marks" "$w/marks" || fail "nor were the bookmarks written"
 drag 60 "$(row "[devices]")" 6
-expect "a heading takes its section along" "sidebar [devices] Data% System% No! [places]"
+expect "a heading takes its section along" "sidebar top [devices] Data% System% No! [places]"
 expect_file "which is remembered" "$keys" "sidebar-sections=['devices', 'places', 'favorites']"
 
 menu Usr
@@ -131,7 +131,7 @@ chmod 700 "$h/.config/gtk-3.0"; chmod 600 "$marks"
 ctrl d; sleep 0.3
 wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null
 start env LD_PRELOAD="$fake" ASAN_OPTIONS=verify_asan_link_order=0 "$bin"
-expect "a new window has it all" "sidebar [devices] Data% System% No! [places] two Home [favorites] odd# two one"
+expect "a new window has it all" "sidebar top [devices] Data% System% No! [places] two Home [favorites] odd# two one"
 finish 1
 SESSION
 

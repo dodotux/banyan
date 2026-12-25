@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The sidebar: places, favorites and devices, as banyan-places.c has them. A click goes there, one on a
- * heading folds its section; the right button has what else can be done: on a row about that row, on a
+ * The sidebar: the name of the whole, and below it places, favorites and devices, as banyan-places.c has them. A
+ * click goes there, one on a heading folds its section; the right button has what else can be done: on a row about that row, on a
  * heading what of its section is shown, beside them which sections are. It changes nothing itself: it says
  * what the user wants to the places, and shows what they are by then. Rows and headings are dragged to where
  * they are to stand, and a folder from a column to where it is to be kept (banyan-side-drop.c).
@@ -180,11 +180,13 @@ row_released (GtkGestureClick *gesture, int n_press, double x, double y, BanyanS
     row_visit (self, BANYAN_SIDE_ROW (row));
 }
 
-/* What stands in the sidebar, in order: a heading, then the spots of its section, or a hint. */
+/* What stands in the sidebar, in order: the name of the whole, unless the places come first and have it for their
+ * heading; then a heading, then the spots of its section, or a hint. */
 typedef struct
 {
   BanyanSection section;
-  const BanyanSpot *spot; /* NULL: a heading, or a hint */
+  const BanyanSpot *spot; /* NULL: a heading, a hint or the name of the whole */
+  gboolean top;           /* that name */
   gboolean heading;
   gboolean folded;
 } Line;
@@ -194,7 +196,7 @@ line_fits (const Line *line, BanyanSideRow *row)
 {
   const BanyanSpot *spot = banyan_side_row_get_spot (row);
 
-  return line->section == banyan_side_row_get_section (row) && line->heading == banyan_side_row_is_heading (row)
+  return line->top == banyan_side_row_is_top (row) && line->section == banyan_side_row_get_section (row) && line->heading == banyan_side_row_is_heading (row)
          && (line->spot != NULL) == (spot != NULL) && (spot == NULL || g_str_equal (line->spot->id, spot->id));
 }
 
@@ -204,6 +206,12 @@ sidebar_lines (BanyanSidebar *self)
   GArray *lines = g_array_new (FALSE, FALSE, sizeof (Line));
   g_autoptr (GArray) sections = banyan_places_get_sections (self->places);
 
+  if (sections->len == 0 || g_array_index (sections, BanyanSection, 0) != BANYAN_SECTION_PLACES)
+    {
+      Line top = { .section = BANYAN_SECTION_PLACES, .top = TRUE };
+
+      g_array_append_val (lines, top);
+    }
   for (guint i = 0; i < sections->len; i++)
     {
       Line line = { .section = g_array_index (sections, BanyanSection, i), .heading = TRUE };
@@ -237,6 +245,8 @@ row_for (BanyanSidebar *self, const Line *line)
   GtkGesture *click;
   GtkWidget *row;
 
+  if (line->top)
+    return banyan_side_row_new_top ();
   if (line->heading)
     row = banyan_side_row_new_heading (line->section);
   else if (line->spot == NULL)
@@ -258,7 +268,9 @@ sidebar_say (BanyanSidebar *self, GArray *lines)
     {
       const Line *line = &g_array_index (lines, Line, i);
 
-      if (line->heading)
+      if (line->top)
+        g_string_append (text, " top");
+      else if (line->heading)
         g_string_append_printf (text, " [%s%s]", banyan_section_id (line->section), line->folded ? "-" : "");
       else if (line->spot == NULL)
         g_string_append (text, " hint");
@@ -591,12 +603,14 @@ sidebar_open_menu (BanyanSidebar *self, BanyanSideRow *row, double x, double y)
                                        ? banyan_side_row_get_spot (row)->name : banyan_section_id (banyan_side_row_get_section (row)));
 }
 
+/* NULL: beside them, or on the name of the whole. */
 static BanyanSideRow *
 row_at (BanyanSidebar *self, double x, double y)
 {
   GtkWidget *widget = gtk_widget_pick (GTK_WIDGET (self), x, y, GTK_PICK_DEFAULT);
+  GtkWidget *row = widget != NULL ? gtk_widget_get_ancestor (widget, BANYAN_TYPE_SIDE_ROW) : NULL;
 
-  return widget != NULL ? BANYAN_SIDE_ROW (gtk_widget_get_ancestor (widget, BANYAN_TYPE_SIDE_ROW)) : NULL;
+  return row != NULL && !banyan_side_row_is_top (BANYAN_SIDE_ROW (row)) ? BANYAN_SIDE_ROW (row) : NULL;
 }
 
 static void
@@ -640,11 +654,16 @@ sidebar_find_drop (BanyanSidebar *self, const BanyanDrag *drag, double x, double
 {
   g_autoptr (GArray) lines = g_array_new (FALSE, FALSE, sizeof (BanyanSideLine));
   graphene_point_t point = GRAPHENE_POINT_INIT (0, 0);
+  BanyanSideRow *first = first_row (self);
   int i = 0;
+
+  /* Nothing goes above the name of the whole. */
+  if (first != NULL && banyan_side_row_is_top (first))
+    first = next_row (first);
 
   if (!gtk_widget_compute_point (GTK_WIDGET (self), self->box, &GRAPHENE_POINT_INIT ((float) x, (float) y), &point))
     point.y = (float) y;
-  for (BanyanSideRow *row = first_row (self); row != NULL; row = next_row (row))
+  for (BanyanSideRow *row = first; row != NULL; row = next_row (row))
     {
       const BanyanSpot *spot = banyan_side_row_get_spot (row);
       graphene_rect_t place;
@@ -663,7 +682,7 @@ sidebar_find_drop (BanyanSidebar *self, const BanyanDrag *drag, double x, double
   if (!drop->fits)
     return;
   self->mark = drop->y;
-  for (BanyanSideRow *row = first_row (self); row != NULL && drop->into >= 0; row = next_row (row), i++)
+  for (BanyanSideRow *row = first; row != NULL && drop->into >= 0; row = next_row (row), i++)
     if (i == drop->into)
       {
         self->drop_row = GTK_WIDGET (row);
@@ -781,8 +800,9 @@ banyan_sidebar_focus (GtkWidget *widget, GtkDirectionType direction)
     return gtk_widget_child_focus (self->popover, direction);
   if (sidebar_get_focus (self) != NULL || (direction != GTK_DIR_TAB_FORWARD && direction != GTK_DIR_TAB_BACKWARD))
     return FALSE;
-  if (row == NULL)
-    row = first_row (self);
+  for (BanyanSideRow *r = first_row (self); r != NULL && row == NULL; r = next_row (r))
+    if (gtk_widget_get_focusable (GTK_WIDGET (r)))
+      row = r;
   return row != NULL && gtk_widget_grab_focus (GTK_WIDGET (row));
 }
 

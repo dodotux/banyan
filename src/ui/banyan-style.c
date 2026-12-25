@@ -73,6 +73,7 @@ static const char rules[] =
   "place:hover { background: @chamarel_hover; }"
   "place.heading { font-size: 9pt; font-weight: 600; color: @chamarel_muted; }"
   "place.heading:hover { background: none; color: @window_fg_color; }"
+  "place.top, place.top:hover { font-size: 11pt; color: @window_fg_color; }"
   "place.hint { font-size: 9pt; color: @chamarel_muted; }"
   "place.hint:hover { background: none; }"
   "place.here, place.here:hover { background: @theme_selected_bg_color; color: @theme_selected_fg_color;"
