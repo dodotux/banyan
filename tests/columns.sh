@@ -93,8 +93,8 @@ from_here; key Down
 expect "so does one with hidden files alone" "says 'Only hidden files here'"
 
 from_here; key Home Right Right
-expect "back on the way" "active 'a'" "active 'b'" "selected 'c'"
-from_here
+expect "back on the way" "active 'a'" "active 'b'" "selected 'c'" "folder 'c' ready"
+sleep 0.3; from_here
 mv "$w/home/t/a" "$w/home/t/z"
 expect "a folder with another name stays open under it, with those in it" "/Home/t/z/b/c'"
 sleep 0.6
