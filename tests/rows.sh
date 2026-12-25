@@ -58,6 +58,8 @@ set -u
 . "$here/side-steps.sh"
 h=$w/home
 marks=$h/.config/gtk-3.0/bookmarks
+# As other programs write them: a file that is written over is empty for a moment, and may be read just then.
+new_marks() { cat >"$marks.new" && mv "$marks.new" "$marks"; }
 hand() { "$hand" 1280 720 "$@" || fail "the pointer"; }
 back_tab() { wtype -s 50 -M shift -k ISO_Left_Tab -m shift -s 30; sleep 0.1; }
 said_times() { tail -n "+$((mark + 1))" "$w/out" | grep -cF -- "$1"; }
@@ -114,25 +116,25 @@ expect "gives them to the files it was for" "selected '"
 # The focus is on a favorite, and one comes above it.
 visit two; expect "a favorite with the focus" "here is 'two' [places]"
 visit one; expect "of the open folder" "here is 'one' [favorites]"
-back_tab; from_here; printf 'file://%s/many\nfile://%s/two\nfile://%s/one\n' "$h" "$h" "$h" >"$marks"
+back_tab; from_here; printf 'file://%s/many\nfile://%s/two\nfile://%s/one\n' "$h" "$h" "$h" | new_marks
 expect "while another one comes" "[favorites] many two one [devices]"
 from_here; key Up Return
 expect "stays on it" "columns 'two'"
 visit one; expect "the last one" "here is 'one' [favorites]"
-back_tab; from_here; printf 'file://%s/many\nfile://%s/two\n' "$h" "$h" >"$marks"
+back_tab; from_here; printf 'file://%s/many\nfile://%s/two\n' "$h" "$h" | new_marks
 expect "is taken out" "[favorites] many two [devices]"
 from_here; key Return
 expect "and the row in its place has the focus" "sidebar [places] Home two [favorites] many two [devices-]"
 key Return; sleep 0.3
 
-i=1; while [ $i -le 40 ]; do echo "file://$h/many/f$i"; i=$((i + 1)); done >"$marks"
+i=1; while [ $i -le 40 ]; do echo "file://$h/many/f$i"; i=$((i + 1)); done | new_marks
 expect "more than there is room for" "f39 f40 [devices]"
 go "~/many/f30"; expect "one that is not in sight" "here is 'f30' [favorites]"
 # Column by column, and then the sidebar.
 back_tab; back_tab; back_tab; sleep 0.4; point 60 300; from_here; click; sleep 0.5
 seen=$(tail -n "+$((mark + 1))" "$w/out" | sed -n "s/.*columns 'f\([0-9]*\)'.*/\1/p")
 [ -n "$seen" ] && [ "$seen" -gt 10 ] || fail "the sidebar is scrolled: '$seen'"
-back_tab; from_here; echo "file:///usr Usr" >>"$marks"
+back_tab; from_here; { cat "$marks"; echo "file:///usr Usr"; } | new_marks
 expect "one more" "f39 f40 Usr [devices]"
 sleep 0.3; point 60 326; from_here; click
 expect "and it is where it was" "columns 'f$((seen + 1))'"
