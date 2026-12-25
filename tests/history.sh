@@ -128,8 +128,8 @@ sleep 0.5
 from_here; alt Left
 expect "a folder with another name is found under it" "path 'Home/zoo'"
 go "~/walk/3"
-expect "a folder is open" "path 'Home/walk/3'"
-from_here; rmdir "$h/walk/3"
+expect "a folder is open" "path 'Home/walk/3'" "folder 'walk' ready" "folder '3' ready"
+sleep 0.3; from_here; rmdir "$h/walk/3"
 expect "and is deleted" "path 'Home/walk'"
 from_here; alt Left
 expect "that is no step" "path 'Home/zoo'"
