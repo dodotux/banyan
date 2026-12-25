@@ -158,7 +158,7 @@ of_view() {
 case $view in list) of_view 2 60 101 ;; icons) of_view 1 180 90 ;; esac
 
 of_list() {
-grep -qF "fields 562 150 76 150" "$w/out" || fail "widths that make no sense are not taken"
+grep -qF "fields 550 150 88 150" "$w/out" || fail "widths that make no sense are not taken"
 
 from_here; gsettings set org.dodotux.banyan toolbar-items "['views']"
 expect "a toolbar of the views alone" "toolbar icons views"
@@ -180,14 +180,14 @@ expect "from the smallest" "selected 'a'"
 gsettings reset org.dodotux.banyan sort-by
 sleep 0.3
 
-# The fields are at 562 (the name before them), 712 and 788, from 10 on.
+# The fields are at 550 (the name before them), 700 and 788, from 10 on.
 drag() { from_here; "$pointer" 1280 720 to "$1" 47 wait 60 down wait 60 to "$2" 47 wait 60 up wait 100; }
 state=$h/.local/state/dodo/banyan/state
-drag 573 473
-expect "the edge of a field is dragged" "fields 462 250 76 150"
+drag 561 461
+expect "the edge of a field is dragged" "fields 450 250 88 150"
 expect_file "which is remembered" "$state" "modified-width=250"
 [ "$(gsettings get org.dodotux.banyan sort-by)" = "'name'" ] || fail "and sorts nothing"
-drag 723 900
+drag 711 900
 expect "one between two others: that before it goes along" "fields 482 250 56 150"
 drag 799 100
 expect "no wider than 400" "fields 232 250 56 400"

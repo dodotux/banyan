@@ -8,7 +8,7 @@
 
 #include <string.h>
 
-static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 76, [BANYAN_FIELD_TYPE] = 150 };
+static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 88, [BANYAN_FIELD_TYPE] = 150 };
 
 /* Beside a large icon, for the words below it. */
 #define TILE_SIDES 48
