@@ -210,6 +210,14 @@ sleep 0.3; step Left; sleep 0.3
 mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.5; step Right
 expect "which is no deleted folder: once it is there it is a step as before" "path 'Away'"
 sleep 0.3
+from_here; ctrl 2; sleep 0.3; key Home Return
+expect "a folder of it in the list" "path 'Away/a'"
+sleep 0.3; from_here; rm -r "$w/away/a"
+expect "deleted while the disk is there" "says 'This folder is no longer here'"
+step Left
+expect "back once more" "path 'Away'"
+sleep 0.3; refuse "that one is no step" "steps: back, forward"
+mkdir -p "$w/away/a/b"; ctrl 3; sleep 0.3
 
 # The system tells of a disk a moment after it is connected, and the folder is open by then.
 { cat "$w/disks.back"; printf 'e Slow u5 late %s\nf Locked u6 denied /z\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
