@@ -135,6 +135,13 @@ of_view() {
 	mv "$h/isles2/z" "$h/isles2/a"; sleep 0.4; mv "$h/isles2" "$h/isles"
 	expect "$view: and back" "path 'Home/isles/a'"
 	sleep 0.3
+	mkdir "$h/brief"; go "~/brief"
+	expect "$view: one more folder" "path 'Home/brief'" "says 'Folder is empty'"
+	sleep 0.3; from_here; rmdir "$h/brief"
+	expect "$view: which is deleted" "says 'This folder is no longer here'"
+	from_here; back
+	expect "$view: back leads to the one before" "path 'Home/isles/a'"
+	sleep 0.3; refuse "$view: and the deleted one is no step" "steps: back, forward"
 	go "~/shut"
 	# Nothing is closed to root, who runs this in CI.
 	if [ -r "$h/shut" ]; then expect "$view: a folder with nothing in it says so" "says 'Folder is empty'"

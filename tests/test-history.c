@@ -178,6 +178,65 @@ test_remember (void)
 }
 
 static void
+visit_deleted (BanyanHistory *history, const char *path, BanyanChange how)
+{
+  g_autoptr (GFile) dir = g_file_new_for_path (path);
+  g_autoptr (BanyanPlace) place = banyan_place_new (NULL, dir, NULL);
+
+  place->gone = TRUE;
+  if (how == DISK)
+    banyan_history_visit (history, place, how);
+  else
+    banyan_history_remember (history, place);
+}
+
+/* A folder that is deleted while it is open is a step until the user leaves it. */
+static void
+test_deleted (void)
+{
+  g_autoptr (BanyanHistory) history = banyan_history_new ();
+
+  visit (history, "/h", 0, GO);
+  visit (history, "/h/a", 0, GO);
+  visit (history, "/h/b", 0, GO);
+  banyan_history_step (history, -1);
+  visit_deleted (history, "/h/a", DISK);
+  g_assert_true (banyan_history_can_step (history, 1));
+  banyan_history_step (history, 1);
+  ASSERT_STEPS (history, "/h [/h/b]");
+
+  /* Said only when it is left; the steps beside it are to one folder. */
+  visit (history, "/h/a", 0, GO);
+  visit (history, "/h/b", 0, GO);
+  banyan_history_step (history, -1);
+  visit_deleted (history, "/h/a", GO);
+  banyan_history_step (history, -1);
+  ASSERT_STEPS (history, "/h [/h/b]");
+
+  visit (history, "/h/a", 0, GO);
+  visit_deleted (history, "/h/a", DISK);
+  visit (history, "/h/c", 0, GO);
+  ASSERT_STEPS (history, "/h /h/b [/h/c]");
+  visit_deleted (history, "/h/c", DISK);
+  visit (history, "/h/b", 0, GO);
+  ASSERT_STEPS (history, "/h [/h/b]");
+
+  /* It is there again before the user leaves. */
+  visit (history, "/h/c", 0, GO);
+  visit_deleted (history, "/h/c", DISK);
+  visit (history, "/h/c", 0, DISK);
+  visit (history, "/h/d", 0, GO);
+  ASSERT_STEPS (history, "/h /h/b /h/c [/h/d]");
+
+  /* The first of all. */
+  while (banyan_history_step (history, -1) != NULL)
+    ;
+  visit_deleted (history, "/h", DISK);
+  visit (history, "/h/e", 0, GO);
+  ASSERT_STEPS (history, "[/h/e]");
+}
+
+static void
 test_ceiling (void)
 {
   g_autoptr (BanyanHistory) history = banyan_history_new ();
@@ -202,6 +261,7 @@ main (int argc, char **argv)
   g_test_add_func ("/history/walk-ends", test_walk_ends);
   g_test_add_func ("/history/disk", test_disk);
   g_test_add_func ("/history/remember", test_remember);
+  g_test_add_func ("/history/deleted", test_deleted);
   g_test_add_func ("/history/ceiling", test_ceiling);
   return g_test_run ();
 }

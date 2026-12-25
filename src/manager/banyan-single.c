@@ -333,6 +333,7 @@ banyan_single_get_place (BanyanView *view)
   place = banyan_place_new (self->root, banyan_listing_get_dir (self->listing), selected);
   place->selected_opens = file != NULL && (banyan_file_is_folder (file) || banyan_file_get_kind (file) == BANYAN_KIND_LINK);
   place->seen_in = self->kind;
+  place->gone = banyan_listing_is_gone (self->listing);
   place->offsets[place->n_offsets++] = banyan_listing_get_offset (self->listing);
   return place;
 }

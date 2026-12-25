@@ -7,7 +7,8 @@
  * Going through the files of one folder with the keys opens and closes a folder at every other row: all of
  * that is one step, the last folder of it. And what the disk does is no step of the user: a folder that is
  * deleted while it is open is replaced by the one the user finds himself in, one that gets another name is
- * found under it.
+ * found under it. A view that goes on showing a deleted folder says so in the place: that one is a step until
+ * the user leaves it.
  */
 #include "banyan-history.h"
 
@@ -82,6 +83,21 @@ join (BanyanHistory *self)
     }
 }
 
+/* The step the user is leaving goes when its folder is deleted. FALSE: it stays. */
+static gboolean
+drop_gone (BanyanHistory *self, int left)
+{
+  BanyanPlace *step = step_at (self, left);
+
+  if (step == NULL || !step->gone)
+    return FALSE;
+  g_ptr_array_remove_index (self->steps, (guint) left);
+  if (left <= self->at)
+    self->at--;
+  self->walk_step = FALSE;
+  return TRUE;
+}
+
 /* The view shows PLACE now. */
 void
 banyan_history_visit (BanyanHistory *self, const BanyanPlace *place, BanyanChange how)
@@ -116,6 +132,12 @@ banyan_history_visit (BanyanHistory *self, const BanyanPlace *place, BanyanChang
           return;
         }
     }
+  else if (drop_gone (self, self->at) && is_at (self, self->at, place))
+    {
+      g_ptr_array_set_size (self->steps, self->at + 1);
+      put (self, self->at, place);
+      return;
+    }
   g_ptr_array_set_size (self->steps, self->at + 1);
   g_ptr_array_add (self->steps, banyan_place_copy (place));
   self->at++;
@@ -127,9 +149,9 @@ banyan_history_visit (BanyanHistory *self, const BanyanPlace *place, BanyanChang
     }
 }
 
-/* How far the columns of PLACE are scrolled when the user leaves it. Nothing else of it is taken: what is
- * selected by then may be the folder the user is leaving for. Of another folder than the one the history
- * is at it tells nothing. */
+/* How far the columns of PLACE are scrolled when the user leaves it, and whether it is still there. Nothing else
+ * of it is taken: what is selected by then may be the folder the user is leaving for. Of another folder than the
+ * one the history is at it tells nothing. */
 void
 banyan_history_remember (BanyanHistory *self, const BanyanPlace *place)
 {
@@ -140,6 +162,7 @@ banyan_history_remember (BanyanHistory *self, const BanyanPlace *place)
   memcpy (step->offsets, place->offsets, sizeof step->offsets);
   step->n_offsets = place->n_offsets;
   step->seen_in = place->seen_in;
+  step->gone = place->gone;
 }
 
 /* The folder or file FROM is TO now. */
@@ -161,9 +184,13 @@ banyan_history_can_step (const BanyanHistory *self, int by)
 const BanyanPlace *
 banyan_history_step (BanyanHistory *self, int by)
 {
+  int left = self->at;
+
   if (!banyan_history_can_step (self, by))
     return NULL;
   self->at += by;
+  if (by != 0 && drop_gone (self, left))
+    join (self);
   self->walk_step = FALSE;
   g_clear_object (&self->walked);
   return step_at (self, self->at);
