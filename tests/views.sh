@@ -126,7 +126,9 @@ of_view() {
 	expect "$view: and back" "path 'Home/isles/a'"
 	sleep 0.3
 	go "~/shut"
-	expect "$view: a folder nobody may look into says so" "says 'You are not allowed to look into this folder'"
+	# Nothing is closed to root, who runs this in CI.
+	if [ -r "$h/shut" ]; then expect "$view: a folder with nothing in it says so" "says 'Folder is empty'"
+	else expect "$view: a folder nobody may look into says so" "says 'You are not allowed to look into this folder'"; fi
 	sleep 0.2; from_here; key BackSpace
 	expect "$view: and can be left" "path 'Home'" "selected 'shut'"
 	go "~/many"
