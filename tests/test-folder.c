@@ -1223,26 +1223,41 @@ test_hung_many (Fixture *f, gconstpointer data)
   teardown (&other, NULL);
 }
 
-/* As many as there may be hang on a disk that is connected anew: none of them takes the room of the new questions. */
+/* As many as there may be hang on a disk that is connected anew, or goes: none of them takes the room of others. */
 static void
 test_new_disk_many (Fixture *f, gconstpointer data)
 {
   g_autofree char *old = g_strdup_printf ("900 1 0:9 / %s rw - x x x\n", f->disk);
   g_autofree char *new = g_strdup_printf ("901 1 0:9 / %s rw - x x x\n", f->disk);
-  int n;
 
-  tell_mounts (old);
   make_hung_links (f, 70);
-  g_atomic_int_set (&n_hung, 0);
-  g_atomic_int_set (&hung, TRUE);
-  load (f);
-  WAIT_FOR (g_atomic_int_get (&n_hanging) >= 64);
-  settle (300);
-  n = g_atomic_int_get (&n_hung);
-  g_atomic_int_set (&hung_until, n);
-  tell_mounts (new);
-  WAIT_FOR (all_folders (f));
-  g_assert_cmpint (g_atomic_int_get (&n_hanging), ==, n);
+  for (int goes = 0; goes < 2; goes++)
+    {
+      g_autoptr (GFile) dir = g_file_new_for_path (f->path);
+      int n;
+
+      g_clear_object (&f->folder);
+      f->folder = banyan_folder_new (dir);
+      tell_mounts (old);
+      g_atomic_int_set (&n_hung, 0);
+      g_atomic_int_set (&hung_until, G_MAXINT);
+      g_atomic_int_set (&hung, TRUE);
+      banyan_folder_load (f->folder);
+      WAIT_FOR (g_atomic_int_get (&n_hanging) >= 64);
+      settle (300);
+      n = g_atomic_int_get (&n_hung);
+      g_atomic_int_set (&hung_until, n);
+      tell_mounts (goes ? NULL : new);
+      for (int i = 0; i < 70; i++)
+        {
+          g_autofree char *name = g_strdup_printf ("hung%d", i);
+
+          WAIT_FOR (kind_in (f->folder, name) == BANYAN_KIND_LINK_FOLDER);
+        }
+      g_assert_cmpint (g_atomic_int_get (&n_hanging), ==, n);
+      g_atomic_int_set (&hung, FALSE);
+      WAIT_FOR (g_atomic_int_get (&n_hanging) == 0);
+    }
 }
 
 /* The folder is opened by way of a link: it is the disk behind that which hangs and is connected anew. */
@@ -1280,7 +1295,6 @@ test_disk_comes (Fixture *f, gconstpointer data)
 
   tell_mounts (NULL);
   make_link (f, target, "a");
-  make_link_to (f, "mute", "none", "b");
   load_with_links (f);
   g_assert_cmpint (kind_of (f, "a"), ==, BANYAN_KIND_LINK_BROKEN);
   g_assert_no_errno (g_mkdir (target, 0755));
@@ -1289,21 +1303,30 @@ test_disk_comes (Fixture *f, gconstpointer data)
   tell_mounts (mounts);
   WAIT_FOR (kind_of (f, "a") == BANYAN_KIND_LINK_FOLDER);
 
-  /* It is known to lead nowhere, though not yet told, for another link of that reading hangs. */
-  g_assert_no_errno (g_rmdir (target));
-  tell_mounts (NULL);
-  delete (f, "a");
-  make_link (f, target, "a");
-  WAIT_FOR (kind_of (f, "a") == BANYAN_KIND_LINK_BROKEN && !banyan_folder_awaits_links (f->folder));
-  g_atomic_int_set (&n_hung, 0);
-  g_atomic_int_set (&hung, TRUE);
-  banyan_folder_reload (f->folder);
-  for (int i = 0; i < 2000 && g_atomic_int_get (&n_hung) == 0; i++)
-    g_usleep (1000);
-  g_usleep (50 * 1000);
-  g_assert_no_errno (g_mkdir (target, 0755));
-  tell_mounts (mounts);
-  WAIT_FOR (kind_of (f, "a") == BANYAN_KIND_LINK_FOLDER);
+  /* It has been found to lead nowhere, and only the main loop does not know yet: when its icon was wanted, and when
+   * the folder has just been read. */
+  for (int read = 0; read < 2; read++)
+    {
+      WAIT_FOR (!banyan_folder_awaits_links (f->folder) && banyan_folder_is_settled (f->folder));
+      settle (300);
+      g_assert_no_errno (g_rmdir (target));
+      tell_mounts (NULL);
+      if (read)
+        g_object_set (f->folder, "sort-reversed", TRUE, NULL);
+      else
+        {
+          banyan_folder_want_details (f->folder, get (f, "a"));
+          WAIT_FOR (banyan_folder_awaits_links (f->folder));
+        }
+      g_usleep (300 * 1000);
+      g_assert_no_errno (g_mkdir (target, 0755));
+      tell_mounts (mounts);
+      WAIT_FOR (banyan_folder_is_settled (f->folder) && !banyan_folder_awaits_links (f->folder));
+      g_assert_cmpint (kind_of (f, "a"), ==, BANYAN_KIND_LINK_FOLDER);
+      g_assert_true (banyan_file_has_details (get (f, "a")) || read);
+      if (!read)
+        banyan_folder_drop_details (f->folder, get (f, "a"));
+    }
 }
 
 static void
@@ -1326,7 +1349,7 @@ walk_to (Fixture *f, const char *name)
 static void
 test_slow_beside (Fixture *f, gconstpointer data)
 {
-  BanyanWalk *slow, *good;
+  BanyanWalk *slow, *good, *many[10];
 
   make_folder (f, "c");
   make_link (f, "c", "good");
@@ -1345,6 +1368,26 @@ test_slow_beside (Fixture *f, gconstpointer data)
   g_assert_nonnull (banyan_walk_take (slow));
   banyan_walk_drop (slow);
   banyan_walk_drop (good);
+
+  /* But not one for each. */
+  make_hung_links (f, 10);
+  g_atomic_int_set (&n_hung, 0);
+  g_atomic_int_set (&hung, TRUE);
+  for (int i = 0; i < 10; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("hung%d", i);
+
+      many[i] = walk_to (f, name);
+    }
+  g_usleep (300 * 1000);
+  g_assert_cmpint (g_atomic_int_get (&n_hung), ==, 4);
+  g_atomic_int_set (&hung, FALSE);
+  for (int i = 0; i < 10; i++)
+    {
+      banyan_walk_wait (many[i], 5 * G_USEC_PER_SEC);
+      g_assert_true (banyan_walk_take (many[i]) != NULL);
+      banyan_walk_drop (many[i]);
+    }
 }
 
 /* A file of another machine, with a path on this one: what is asked of it is answered over there. */
