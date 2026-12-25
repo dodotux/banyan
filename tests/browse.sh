@@ -96,7 +96,9 @@ expect_file "Enter opens a file with the default application" "$w/opened" "$w/ho
 gsettings reset org.dodotux.banyan sort-by
 n=0
 from_here
-until said "selected 'run.sh'" || [ "$n" -gt 20 ]; do n=$((n + 1)); key End Up; sleep 0.2; done
+# While the old order is still there run.sh is only come by: the last one selected counts.
+selected() { tail -n "+$((mark + 1))" "$w/out" | grep -F "selected '" | tail -n 1 | grep -qF -- "selected '$1'"; }
+until selected run.sh || [ "$n" -gt 20 ]; do n=$((n + 1)); key End Up; sleep 0.2; done
 key Return
 expect_file "Enter on a script opens it" "$w/opened" "$w/home/tree/run.sh"
 
