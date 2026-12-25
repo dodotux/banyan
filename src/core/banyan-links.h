@@ -20,8 +20,8 @@ typedef struct
     BANYAN_LINK_FAILED, /* it is not there, or cannot be looked at */
   } state;
   BanyanFacts facts; /* all of them but the type: banyan_facts_fit() */
-  gboolean icon_asked; /* ICON is all there is to know */
-  GIcon *icon;
+  gboolean icon_asked; /* DETAILS are all there is to know */
+  BanyanDetails details; /* without an icon: not known */
 } BanyanLink;
 
 typedef struct _BanyanWalk BanyanWalk;

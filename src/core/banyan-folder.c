@@ -7,7 +7,7 @@
  * At most one job touches the list at a time: a reading (the whole folder) or a probe (a few names that
  * changed). Changes seen while a job runs wait for its end. What the disk says about a name is asked anew
  * after each change, so the order in which changes are reported does not matter. Two more jobs, each on
- * its own, wait for what may take long and must not hold the list: one reads the icons of the files shown
+ * its own, wait for what may take long and must not hold the list: one reads the details of the files shown
  * by rows, and one begins to watch the folder, before it is first read.
  *
  * What the links lead to, and how that looks, is asked apart (banyan-links.c), for it may be on another disk.
@@ -74,7 +74,7 @@ typedef struct
   GArray *probes;      /* a probe: BanyanProbe */
   GHashTable *renamed; /* a probe: new name -> old name */
   GPtrArray *links;    /* a probe: names of the links in the folder, NULL: they stay as they are */
-  GArray *details;     /* icons: BanyanDetail */
+  GArray *details;     /* BanyanDetail */
   GFileMonitor *monitor; /* a watch; NULL: the folder cannot be watched */
   guint64 stamp;       /* a reading, a check: banyan_folder_stamp() */
   BanyanWalk *walk;      /* a reading: over the links, from its thread on */
@@ -117,6 +117,8 @@ struct _BanyanFolder
   gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
   guint64 stamp;       /* from before the last reading; 0: not known */
   gboolean check;      /* the stamp is to be compared once there is no other job */
+
+  gboolean show_times; /* the rows show size and time, too */
 
   Job *details_job;
   GPtrArray *details_queue;
@@ -758,8 +760,13 @@ folder_take_links (BanyanFolder *self, GHashTable *answers)
         }
       if (!banyan_file_is_wanted (file))
         continue;
-      if (link->icon != NULL)
-        banyan_file_take_icon (file, g_object_ref (link->icon));
+      if (link->details.icon != NULL)
+        {
+          BanyanDetails details = link->details;
+
+          g_object_ref (details.icon);
+          banyan_file_take_details (file, &details);
+        }
       else if (!link->icon_asked)
         folder_want_link (self, file);
       g_ptr_array_add (changed, g_object_ref (file));
@@ -1037,7 +1044,7 @@ folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileM
   self->n_events++;
   /* For a link that leads there it is another size and time, too. */
   if ((event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
-      || banyan_order_needs_facts (&self->order))
+      || self->show_times || banyan_order_needs_facts (&self->order))
     self->came_or_left = TRUE;
   folder_note_change (self, file);
   folder_note_change (self, other);
@@ -1046,7 +1053,7 @@ folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileM
   folder_schedule_changes (self);
 }
 
-/* Icons for the rows on the screen */
+/* Details for the rows on the screen */
 
 static gboolean folder_start_details (gpointer data);
 
@@ -1056,7 +1063,7 @@ folder_schedule_details (BanyanFolder *self)
   if (self->details_job != NULL || self->details_id != 0 || self->details_queue->len == 0)
     return;
   self->details_id = g_idle_add (folder_start_details, self);
-  g_source_set_name_by_id (self->details_id, "[banyan] folder icons");
+  g_source_set_name_by_id (self->details_id, "[banyan] folder details");
 }
 
 static gboolean
@@ -1075,9 +1082,9 @@ details_delivered (gpointer data)
     {
       BanyanDetail *detail = &g_array_index (job->details, BanyanDetail, i);
 
-      if (detail->icon == NULL || !banyan_file_is_wanted (detail->file))
+      if (detail->details.icon == NULL || !banyan_file_is_wanted (detail->file))
         continue;
-      banyan_file_take_icon (detail->file, g_steal_pointer (&detail->icon));
+      banyan_file_take_details (detail->file, &detail->details);
       banyan_file_changed (detail->file);
     }
   folder_schedule_details (self);
@@ -1140,7 +1147,7 @@ folder_queue_details (BanyanFolder *self, BanyanFile *file)
   folder_schedule_details (self);
 }
 
-/* A row shows FILE: its icon is read, and kept until the last such row lets it go. */
+/* A row shows FILE: its details are read, and kept until the last such row lets it go. */
 void
 banyan_folder_want_details (BanyanFolder *self, BanyanFile *file)
 {
@@ -1157,7 +1164,7 @@ banyan_folder_drop_details (BanyanFolder *self, BanyanFile *file)
   g_return_if_fail (BANYAN_IS_FOLDER (self));
 
   if (banyan_file_unwant (file) == 0)
-    banyan_file_take_icon (file, NULL);
+    banyan_file_take_details (file, NULL);
 }
 
 /* The object */
@@ -1493,15 +1500,26 @@ banyan_folder_reload (BanyanFolder *self)
   folder_watch_and_read (self);
 }
 
-/* NAME, a folder in here or a link, may have another size or time by now, and this folder is not told of
- * that; NULL: any of them may. The disk is asked, when the order goes by it. */
+/* Whether the rows show the size and the time of a file: then those are to be right in any order. */
 void
-banyan_folder_look_again (BanyanFolder *self, const char *name)
+banyan_folder_set_show_times (BanyanFolder *self, gboolean show_times)
 {
   g_return_if_fail (BANYAN_IS_FOLDER (self));
 
+  self->show_times = show_times;
+}
+
+/* NAME, a folder in here or a link, may have another size or time by now, and this folder is not told of
+ * that; NULL: any of them may. The disk is asked, when the order goes by it, or about those whose rows show it. */
+void
+banyan_folder_look_again (BanyanFolder *self, const char *name)
+{
+  gboolean ordered = banyan_order_needs_facts (&self->order);
+
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
   /* What is being read is read as it is now. */
-  if (self->state != BANYAN_FOLDER_READY || !banyan_order_needs_facts (&self->order))
+  if (self->state != BANYAN_FOLDER_READY || !(ordered || self->show_times))
     return;
   for (guint i = 0; i < self->all->len; i++)
     {
@@ -1510,7 +1528,12 @@ banyan_folder_look_again (BanyanFolder *self, const char *name)
 
       if ((!link && !banyan_file_is_folder (file)) || (name != NULL && strcmp (banyan_file_get_name (file), name) != 0))
         continue;
-      if (link)
+      if (!ordered)
+        {
+          if (banyan_file_is_wanted (file))
+            folder_queue_details (self, file);
+        }
+      else if (link)
         g_hash_table_replace (self->links_queue, g_strdup (banyan_file_get_name (file)), GINT_TO_POINTER (banyan_file_is_wanted (file)));
       else
         {

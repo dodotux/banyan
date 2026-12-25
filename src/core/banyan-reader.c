@@ -54,20 +54,49 @@ kind_of_type (GFileType type)
     }
 }
 
+static gint64
+modified_from_info (GFileInfo *info)
+{
+  /* Times before 1970 are negative in there. */
+  gint64 seconds = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
+
+  return CLAMP (seconds, -LAST_SECOND, LAST_SECOND) * G_USEC_PER_SEC
+         + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
+}
+
+/* What INFO, asked for with BANYAN_DETAILS (NULL: there is none), says; the caller owns the icon. FALSE: nothing.
+ * Reads what the type is called from the system's files, once for each type: not for the main thread. */
+gboolean
+banyan_details_from_info (BanyanDetails *details, GFileInfo *info)
+{
+  GObject *icon = info != NULL ? g_file_info_get_attribute_object (info, G_FILE_ATTRIBUTE_STANDARD_ICON) : NULL;
+  const char *type;
+
+  if (icon == NULL)
+    return FALSE;
+  details->icon = G_ICON (g_object_ref (icon));
+  type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE);
+  details->type = NULL;
+  if (type != NULL)
+    {
+      g_autofree char *words = g_content_type_get_description (type);
+
+      details->type = g_intern_string (words);
+    }
+  details->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
+  details->modified = modified_from_info (info);
+  return TRUE;
+}
+
 /* What ORDER compares, and no more: what it does not look at is not read by everyone. */
 void
 banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order)
 {
-  gint64 seconds;
-
   facts->kind = kind_of_type (g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE));
   if (!banyan_order_needs_facts (order))
     return;
   facts->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  /* Times before 1970 are negative in there. */
-  seconds = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-  facts->modified = CLAMP (seconds, -LAST_SECOND, LAST_SECOND) * G_USEC_PER_SEC
-                    + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
+  facts->modified = modified_from_info (info);
 }
 
 /* All the FACTS of NAME become those ORDER compares. */
@@ -359,7 +388,7 @@ detail_clear (gpointer data)
   BanyanDetail *detail = data;
 
   g_clear_object (&detail->file);
-  g_clear_object (&detail->icon);
+  g_clear_object (&detail->details.icon);
   g_free (detail->name);
 }
 
@@ -379,13 +408,8 @@ banyan_read_details (GFile *dir, GArray *details, GCancellable *cancellable)
     {
       BanyanDetail *detail = &g_array_index (details, BanyanDetail, i);
       g_autoptr (GFile) file = g_file_get_child (dir, detail->name);
-      g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_ICON,
-                                                      G_FILE_QUERY_INFO_NONE, cancellable, NULL);
-      GIcon *icon = info != NULL
-                        ? G_ICON (g_file_info_get_attribute_object (info, G_FILE_ATTRIBUTE_STANDARD_ICON))
-                        : NULL;
+      g_autoptr (GFileInfo) info = g_file_query_info (file, BANYAN_DETAILS, G_FILE_QUERY_INFO_NONE, cancellable, NULL);
 
-      if (icon != NULL)
-        detail->icon = g_object_ref (icon);
+      banyan_details_from_info (&detail->details, info);
     }
 }

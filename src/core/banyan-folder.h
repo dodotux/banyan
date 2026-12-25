@@ -25,6 +25,7 @@ void banyan_folder_watch (BanyanFolder *self);
 void banyan_folder_load (BanyanFolder *self);
 void banyan_folder_reload (BanyanFolder *self);
 void banyan_folder_move (BanyanFolder *self, GFile *dir);
+void banyan_folder_set_show_times (BanyanFolder *self, gboolean show_times);
 void banyan_folder_look_again (BanyanFolder *self, const char *name);
 
 GFile *banyan_folder_get_dir (BanyanFolder *self);

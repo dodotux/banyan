@@ -111,7 +111,7 @@ typedef struct
   GFileInfo *info;
   char *text; /* of the link; NULL: it is none */
   gboolean fine;
-  GFileInfo *icon; /* only for the one it was made for */
+  BanyanDetails details; /* only for the one it was made for; without an icon: not known */
 } Result;
 
 static GMutex lock;
@@ -176,7 +176,7 @@ item_clear (gpointer data)
 
   item_forget_way (item);
   g_free (item->link.name);
-  g_clear_object (&item->link.icon);
+  g_clear_object (&item->link.details.icon);
 }
 
 static gboolean
@@ -417,11 +417,10 @@ walk_take_step (BanyanWalk *self, guint index, const Result *result)
     case STEP_ASK:
     default:
       item_answer (&item->link, result->info);
-      if (result->icon != NULL)
+      if (result->details.icon != NULL)
         {
-          GObject *icon = g_file_info_get_attribute_object (result->icon, G_FILE_ATTRIBUTE_STANDARD_ICON);
-
-          item->link.icon = icon != NULL ? G_ICON (g_object_ref (icon)) : NULL;
+          item->link.details = result->details;
+          g_object_ref (item->link.details.icon);
         }
       walk_settle (self, index, BANYAN_LINK_FOUND);
       return;
@@ -480,7 +479,11 @@ step_make (const Step *step, GFile *file, gboolean want_icon, Result *result)
     }
   /* By the name of the link, which says what kind of file it is as much as that of its target. */
   if (want_icon && (step->kind == STEP_END || step->kind == STEP_ASK))
-    result->icon = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_ICON, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+    {
+      g_autoptr (GFileInfo) info = g_file_query_info (file, BANYAN_DETAILS, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+
+      banyan_details_from_info (&result->details, info);
+    }
 }
 
 /* The one that is being made there, by whatever thread. */
@@ -598,13 +601,13 @@ thread_go (BanyanWalk *walk, guint index)
           const Waiter *who = &g_array_index (step->wait, Waiter, i);
           Item *its = walk_item (who->walk, who->index);
           gboolean mine = who->walk == walk && who->index == index;
-          GFileInfo *icon = result.icon;
+          GIcon *icon = result.details.icon;
 
           if (!mine)
-            result.icon = NULL;
+            result.details.icon = NULL;
           its->link.icon_asked = mine && item->link.want_icon;
           walk_take_step (who->walk, who->index, &result);
-          result.icon = icon;
+          result.details.icon = icon;
           if ((hung || !mine) && its->link.state == BANYAN_LINK_OPEN)
             walk_go_on (who->walk, who->index);
         }
@@ -613,7 +616,7 @@ thread_go (BanyanWalk *walk, guint index)
       g_cond_broadcast (&changed);
       step_free (step);
       g_clear_object (&result.info);
-      g_clear_object (&result.icon);
+      g_clear_object (&result.details.icon);
       g_free (result.text);
       if (hung)
         return FALSE;

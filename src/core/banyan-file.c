@@ -2,8 +2,8 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * One entry of a folder. A folder may hold a hundred thousand of them, so the record is small: its name,
- * its kind and the facts an order needs. The icon, which costs reading the file, is there only while a
- * row on the screen wants it.
+ * its kind and the facts an order needs. The details, of which the icon costs reading the file, are there only
+ * while a row on the screen wants them.
  *
  * Threads: the reader makes records in a thread of its own; once a record is in a BanyanFolder only the
  * main thread changes it.
@@ -15,7 +15,7 @@ struct _BanyanFile
   GObject parent_instance;
 
   char *name; /* as the file system has it: bytes, maybe not UTF-8 */
-  GIcon *icon;
+  BanyanDetails *details; /* NULL: not read */
   BanyanFacts facts;
   guint wanted; /* rows that show this file now */
 };
@@ -36,7 +36,7 @@ banyan_file_finalize (GObject *object)
   BanyanFile *self = BANYAN_FILE (object);
 
   g_free (self->name);
-  g_clear_object (&self->icon);
+  banyan_file_take_details (self, NULL);
   G_OBJECT_CLASS (banyan_file_parent_class)->finalize (object);
 }
 
@@ -148,15 +148,22 @@ banyan_type_of_name (const char *name, BanyanKind kind)
 GIcon *
 banyan_file_dup_icon (BanyanFile *self)
 {
-  if (self->icon != NULL)
-    return g_object_ref (self->icon);
+  if (self->details != NULL)
+    return g_object_ref (self->details->icon);
   return g_content_type_get_icon (banyan_type_of_name (self->name, self->facts.kind));
 }
 
 gboolean
 banyan_file_has_details (BanyanFile *self)
 {
-  return self->icon != NULL;
+  return self->details != NULL;
+}
+
+/* NULL: they are not read yet, or cannot be. */
+const BanyanDetails *
+banyan_file_get_details (BanyanFile *self)
+{
+  return self->details;
 }
 
 void
@@ -172,11 +179,21 @@ banyan_file_set_facts (BanyanFile *self, const BanyanFacts *facts)
   self->facts = *facts;
 }
 
+/* The icon of DETAILS is taken out of there; NULL: the file is not on the screen any more. */
 void
-banyan_file_take_icon (BanyanFile *self, GIcon *icon)
+banyan_file_take_details (BanyanFile *self, BanyanDetails *details)
 {
-  g_clear_object (&self->icon);
-  self->icon = icon;
+  if (self->details != NULL)
+    g_object_unref (self->details->icon);
+  if (details == NULL)
+    {
+      g_clear_pointer (&self->details, g_free);
+      return;
+    }
+  if (self->details == NULL)
+    self->details = g_new (BanyanDetails, 1);
+  *self->details = *details;
+  details->icon = NULL;
 }
 
 void

@@ -26,6 +26,15 @@ typedef struct
   BanyanKind kind;
 } BanyanFacts;
 
+/* What is read of a file only while a row on the screen shows it. A link is what it leads to. */
+typedef struct
+{
+  GIcon *icon;
+  const char *type; /* in words, "PNG image"; interned; NULL: not known */
+  gint64 size;
+  gint64 modified; /* microseconds since the epoch */
+} BanyanDetails;
+
 #define BANYAN_TYPE_FILE (banyan_file_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanFile, banyan_file, BANYAN, FILE, GObject)
 
@@ -39,6 +48,7 @@ gboolean banyan_file_is_folder (BanyanFile *self);
 gboolean banyan_file_is_hidden (BanyanFile *self);
 GIcon *banyan_file_dup_icon (BanyanFile *self);
 gboolean banyan_file_has_details (BanyanFile *self);
+const BanyanDetails *banyan_file_get_details (BanyanFile *self);
 
 gboolean banyan_kind_is_folder (BanyanKind kind);
 gboolean banyan_kind_is_link (BanyanKind kind);
@@ -48,7 +58,7 @@ const char *banyan_type_of_name (const char *name, BanyanKind kind);
 /* For BanyanFolder, which owns the records: no one else changes them. */
 void banyan_file_set_name (BanyanFile *self, const char *name);
 void banyan_file_set_facts (BanyanFile *self, const BanyanFacts *facts);
-void banyan_file_take_icon (BanyanFile *self, GIcon *icon);
+void banyan_file_take_details (BanyanFile *self, BanyanDetails *details);
 void banyan_file_changed (BanyanFile *self);
 guint banyan_file_want (BanyanFile *self);
 guint banyan_file_unwant (BanyanFile *self);

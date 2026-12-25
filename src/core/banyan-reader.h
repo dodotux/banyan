@@ -11,6 +11,12 @@ G_BEGIN_DECLS
   G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
   G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC
 
+/* And BanyanDetails, for which a link is followed. */
+#define BANYAN_DETAILS \
+  G_FILE_ATTRIBUTE_STANDARD_ICON "," G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
+  G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC
+
+gboolean banyan_details_from_info (BanyanDetails *details, GFileInfo *info);
 void banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order);
 void banyan_facts_fit (BanyanFacts *facts, const char *name, const BanyanOrder *order);
 
@@ -22,12 +28,12 @@ typedef struct
   BanyanFacts facts;
 } BanyanProbe;
 
-/* The icon of one file, for a row on the screen. */
+/* The details of one file, for a row on the screen. */
 typedef struct
 {
   BanyanFile *file; /* owned; the reading thread does not look into it */
   char *name;
-  GIcon *icon; /* NULL: could not be read */
+  BanyanDetails details; /* without an icon: they could not be read */
 } BanyanDetail;
 
 /* The records a folder has before it is read again, with their names as they were then: the main thread

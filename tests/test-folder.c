@@ -2307,6 +2307,52 @@ test_icons (Fixture *f, gconstpointer data)
   g_assert_false (banyan_file_has_details (file));
 }
 
+/* What a row shows beside the icon, in an order that has no use for it: a link shows what it leads to. When one that
+ * nobody hears of changes, whoever shows it asks again. */
+static void
+test_details (Fixture *f, gconstpointer data)
+{
+  static const char *const all[] = { "a.png", "sub", "in", "out", "broken" };
+  const BanyanDetails *details;
+
+  touch (f, "a.png", 300);
+  set_time (f, "a.png", 1000);
+  make_folder (f, "sub");
+  make_link (f, "a.png", "in");
+  make_link_to (f, "one", "a", "out");
+  make_link (f, "nowhere", "broken");
+  load_with_links (f);
+  banyan_folder_set_show_times (f->folder, TRUE);
+  for (guint i = 0; i < G_N_ELEMENTS (all); i++)
+    banyan_folder_want_details (f->folder, get (f, all[i]));
+  for (guint i = 0; i < G_N_ELEMENTS (all) - 1; i++)
+    WAIT_FOR (banyan_file_has_details (get (f, all[i])));
+  details = banyan_file_get_details (get (f, "a.png"));
+  g_assert_cmpint (details->size, ==, 300);
+  g_assert_cmpint (details->modified, ==, 1000 * G_USEC_PER_SEC);
+  g_assert_cmpstr (details->type, ==, "PNG image");
+  g_assert_cmpint (banyan_file_get_details (get (f, "in"))->size, ==, 300);
+  g_assert_cmpint (banyan_file_get_details (get (f, "out"))->size, ==, 1);
+  g_assert_cmpstr (banyan_file_get_details (get (f, "sub"))->type, ==, "Folder");
+  g_assert_null (banyan_file_get_details (get (f, "broken")));
+
+  touch (f, "a.png", 700);
+  WAIT_FOR (banyan_file_get_details (get (f, "a.png"))->size == 700 && banyan_file_get_details (get (f, "in"))->size == 700);
+  touch_on_disk (f, "one/a", 50);
+  settle (300);
+  g_assert_cmpint (banyan_file_get_details (get (f, "out"))->size, ==, 1);
+  banyan_folder_look_again (f->folder, NULL);
+  WAIT_FOR (banyan_file_get_details (get (f, "out"))->size == 50);
+  set_time (f, "sub", 2000);
+  WAIT_FOR (banyan_file_get_details (get (f, "sub"))->modified == 2000 * G_USEC_PER_SEC);
+  touch (f, "sub/new", 1);
+  banyan_folder_look_again (f->folder, "sub");
+  WAIT_FOR (banyan_file_get_details (get (f, "sub"))->modified > 2000 * G_USEC_PER_SEC);
+  for (guint i = 0; i < G_N_ELEMENTS (all); i++)
+    banyan_folder_drop_details (f->folder, get (f, all[i]));
+  g_assert_null (banyan_file_get_details (get (f, "a.png")));
+}
+
 #define ADD(name_, func_) g_test_add ("/folder/" name_, Fixture, NULL, setup, func_, teardown)
 
 int
@@ -2353,6 +2399,7 @@ main (int argc, char **argv)
   ADD ("asleep", test_asleep);
   ADD ("abandoned", test_abandoned);
   ADD ("icons", test_icons);
+  ADD ("details", test_details);
   ADD ("renamed-under-reading", test_renamed_under_reading);
   ADD ("renamed-while-reading", test_renamed_while_reading);
   ADD ("unreadable", test_unreadable);
