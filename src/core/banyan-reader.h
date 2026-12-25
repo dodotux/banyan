@@ -12,6 +12,7 @@ G_BEGIN_DECLS
   G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC
 
 void banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order);
+void banyan_facts_fit (BanyanFacts *facts, const char *name, const BanyanOrder *order);
 
 /* What a name in a folder turned out to be now. */
 typedef struct

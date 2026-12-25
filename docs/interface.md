@@ -133,8 +133,10 @@ line for every key from the first day.
   folder waits for the answers for a moment (0.15 s) before it is shown; a link whose disk takes longer finds its
   place when the answer comes, however late, and neither what is selected nor a list that was not touched moves for
   it. A disk that does not answer holds neither the window nor the folder a link to it is in, nor any link
-  that does not lead there; when it answers, or is connected anew, the links to it are followed. A file that cannot be
-  looked at (its disk went away) is listed all the same, with no size and no time.
+  that does not lead there; when it answers, or is connected anew, the links to it are followed. Each link that waits
+  has a thread of its own: with 64 of them waiting, a folder has no more than four at a time, and its other links are
+  files until one of those has its answer or the folder is read again. A file that cannot be looked at (its disk went
+  away) is listed all the same, with no size and no time.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
   `/org/dodotux/banyan/views/<view>/`. There is one view now, `columns`:
 

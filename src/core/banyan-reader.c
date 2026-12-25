@@ -76,6 +76,15 @@ banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *
                     + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
 }
 
+/* All the FACTS of NAME become those ORDER compares. */
+void
+banyan_facts_fit (BanyanFacts *facts, const char *name, const BanyanOrder *order)
+{
+  if (!needs_facts (order))
+    facts->size = facts->modified = 0;
+  facts->type = order->by == BANYAN_SORT_TYPE ? banyan_type_of_name (name, facts->kind) : NULL;
+}
+
 /* Asks the disk about NAME itself: a link is a link. FACTS stay as they are when it cannot be looked at. */
 static gboolean
 look_at (GFile *dir, const char *name, const BanyanOrder *order, BanyanFacts *facts, GCancellable *cancellable,
