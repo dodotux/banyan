@@ -173,6 +173,27 @@ from_here; key Left; sleep 0.8
 refuse "and is not opened from the folder above" "/Away/a'"
 cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.3
 
+visit Away
+expect "the disk once more" "columns 'Away'"
+sleep 0.3; from_here; ctrl 2; sleep 0.4; key Home
+expect "in the list" "list 'Away'" "selected 'a'"
+from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "it goes" "says '“Away” is not connected'"
+from_here; ctrl 1
+expect "another view says so too" "icons 'Away'" "says '“Away” is not connected'"
+from_here; ctrl 3
+expect "and the columns" "columns 'Away'" "says '“Away” is not connected'"
+from_here; ctrl 2
+expect "and the first one" "list 'Away'" "says '“Away” is not connected'"
+sleep 0.5; refuse "nothing is read in its place" "folder 'away' ready"
+from_here; cp "$w/disks.back" "$FAKE_DISKS"
+expect "back again, with what was selected there" "folder 'away' ready: 1 files" "selected 'a'"
+from_here; ctrl 1; sleep 0.4; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "gone among the icons" "says '“Away” is not connected'"
+from_here; ctrl 3; sleep 0.5; point 320 347; click
+expect "trying again in a view that has read nothing yet" "folder 'away' ready: 1 files"
+cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.5
+
 # The system tells of a disk a moment after it is connected, and the folder is open by then.
 { cat "$w/disks.back"; printf 'e Slow u5 late %s\nf Locked u6 denied /z\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
 expect "two more disks" "Mute! Slow! Locked!"

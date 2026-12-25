@@ -24,6 +24,7 @@ void banyan_listing_move (BanyanListing *self, GFile *dir);
 gboolean banyan_listing_is_ready (BanyanListing *self);
 gboolean banyan_listing_is_settled (BanyanListing *self);
 gboolean banyan_listing_is_gone (BanyanListing *self);
+gboolean banyan_listing_is_disk_gone (BanyanListing *self);
 void banyan_listing_set_disk_gone (BanyanListing *self, const char *name);
 gboolean banyan_listing_failed (BanyanListing *self);
 gboolean banyan_listing_lists (BanyanListing *self, const char *name);

@@ -108,6 +108,7 @@ listing_shows_note (BanyanListing *self)
 /* What the listing shows */
 
 static gboolean listing_reading_long (gpointer data);
+static void listing_read (BanyanListing *self);
 
 static void
 listing_expect_reading (BanyanListing *self)
@@ -121,8 +122,7 @@ listing_try_again (BanyanListing *self)
 {
   gtk_widget_set_visible (self->note_button, FALSE);
   g_clear_pointer (&self->disk_gone, g_free);
-  listing_expect_reading (self);
-  banyan_folder_reload (self->folder);
+  listing_read (self);
 }
 
 static void
@@ -493,10 +493,25 @@ listing_load (gpointer data)
   BanyanListing *self = data;
 
   self->load_id = 0;
+  /* What is found in the place of its disk is not read for it. */
+  if (self->disk_gone == NULL)
+    listing_read (self);
+  return G_SOURCE_REMOVE;
+}
+
+/* For the first time or once more. */
+static void
+listing_read (BanyanListing *self)
+{
+  gboolean again = self->loaded;
+
+  g_clear_handle_id (&self->load_id, g_source_remove);
   self->loaded = TRUE;
   listing_expect_reading (self);
-  banyan_folder_load (self->folder);
-  return G_SOURCE_REMOVE;
+  if (again)
+    banyan_folder_reload (self->folder);
+  else
+    banyan_folder_load (self->folder);
 }
 
 static void
@@ -726,6 +741,13 @@ banyan_listing_is_gone (BanyanListing *self)
          && g_error_matches (banyan_folder_get_error (self->folder), G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
 }
 
+/* The disk of the folder is not connected, and that is what the listing says. */
+gboolean
+banyan_listing_is_disk_gone (BanyanListing *self)
+{
+  return self->disk_gone != NULL;
+}
+
 /* The disk of the folder, NAME, is not connected any more; NULL: it is again, and the folder is read, whatever
  * was found in its place meanwhile. */
 void
@@ -733,11 +755,9 @@ banyan_listing_set_disk_gone (BanyanListing *self, const char *name)
 {
   g_free (self->disk_gone);
   self->disk_gone = g_strdup (name);
-  if (name == NULL && self->loaded)
-    {
-      listing_expect_reading (self);
-      banyan_folder_reload (self->folder);
-    }
+  /* One that was to be read when the disk went is read now, if it is in sight. */
+  if (name == NULL && (self->loaded || gtk_widget_get_mapped (GTK_WIDGET (self))))
+    listing_read (self);
   if (name != NULL || self->loaded)
     listing_update_page (self);
 }
@@ -789,23 +809,29 @@ banyan_listing_get_selection (BanyanListing *self)
   return self->selection;
 }
 
-/* The one file that is selected; NULL when there is none or more. The caller owns a reference. */
-BanyanFile *
-banyan_listing_get_selected (BanyanListing *self)
+static BanyanFile *
+listing_dup_selected (BanyanListing *self)
 {
   g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
 
-  /* What was selected on a disk that is gone waits for it to come back. */
-  if (gtk_bitset_get_size (selected) != 1 || self->disk_gone != NULL)
+  if (gtk_bitset_get_size (selected) != 1)
     return NULL;
   return g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
 }
 
-/* The name of that file, or of the one that is waited for. */
+/* The one file that is selected; NULL when there is none or more. The caller owns a reference. */
+BanyanFile *
+banyan_listing_get_selected (BanyanListing *self)
+{
+  /* What was selected on a disk that is gone waits for it to come back. */
+  return self->disk_gone == NULL ? listing_dup_selected (self) : NULL;
+}
+
+/* The name of that file, on a disk that is gone too, or of the one that is waited for. */
 char *
 banyan_listing_dup_selected_name (BanyanListing *self)
 {
-  g_autoptr (BanyanFile) file = banyan_listing_get_selected (self);
+  g_autoptr (BanyanFile) file = listing_dup_selected (self);
 
   return g_strdup (self->select != NULL || file == NULL ? self->select : banyan_file_get_name (file));
 }

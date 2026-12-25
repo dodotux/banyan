@@ -25,6 +25,7 @@ typedef struct
   char *selected; /* the one file selected there; NULL: none, or several */
   gboolean selected_opens; /* and that is a folder, or a link that may lead to one: columns would open it */
   gboolean gone;      /* DIR was found to be deleted */
+  gboolean disk_gone; /* the disk of the last folder in sight is not connected, and the view says so */
   guint above;    /* the keys go to the files of the folder so many levels above DIR */
   BanyanViewKind seen_in;             /* the view the offsets are of: in another one they mean nothing */
   double offsets[BANYAN_COLUMNS_MAX]; /* how far each column is scrolled, that of ROOT first; the one listing of others */

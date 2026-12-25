@@ -988,6 +988,7 @@ banyan_columns_get_place (BanyanView *view)
   place->above = self->chain->len - 1 - (guint) self->active;
   place->seen_in = BANYAN_VIEW_KIND_COLUMNS;
   place->gone = banyan_listing_is_gone (last);
+  place->disk_gone = banyan_listing_is_disk_gone (last);
   for (guint i = 0; i < self->chain->len; i++)
     place->offsets[place->n_offsets++] = banyan_listing_get_offset (column_at (self, (int) i));
   return place;

@@ -29,6 +29,8 @@ struct _BanyanPane
    * knows nothing of it. Owned; NULL: the user has gone on. */
   BanyanPlace *unmoved;
   gboolean changing; /* the view */
+  GFile *gone_root;  /* the disk that went from under the view the last time, by its top folder; NULL: none has */
+  char *gone_name;
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
   GtkWidget *message_button; /* shows hidden files */
@@ -291,8 +293,17 @@ banyan_pane_connect (BanyanPane *self, const char *id)
 static void
 disk_gone (BanyanPane *self, const char *name, GFile *root)
 {
-  if (self->view != NULL)
-    banyan_view_disk (BANYAN_VIEW (self->view), root, name);
+  GFile *dir = self->view != NULL ? banyan_view_get_dir (BANYAN_VIEW (self->view)) : NULL;
+
+  if (dir == NULL)
+    return;
+  /* For the next view, which has not been there. */
+  if (g_file_equal (dir, root) || g_file_has_prefix (dir, root))
+    {
+      g_set_object (&self->gone_root, root);
+      g_set_str (&self->gone_name, name);
+    }
+  banyan_view_disk (BANYAN_VIEW (self->view), root, name);
 }
 
 static void
@@ -558,6 +569,8 @@ banyan_pane_dispose (GObject *object)
   while ((menu = gtk_widget_get_first_child (GTK_WIDGET (self))) != NULL)
     gtk_widget_unparent (menu);
   g_clear_object (&self->hidden);
+  g_clear_object (&self->gone_root);
+  g_clear_pointer (&self->gone_name, g_free);
   g_clear_object (&self->places);
   g_clear_object (&self->state);
   g_clear_object (&self->settings);
@@ -617,16 +630,18 @@ void
 banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
 {
   GtkWidget *before;
+  g_autoptr (BanyanPlace) place = NULL;
 
   g_return_if_fail (BANYAN_IS_PANE (self));
 
   if (kind == self->kind)
     return;
   before = self->view;
-  if (self->unmoved == NULL)
+  place = banyan_view_get_place (BANYAN_VIEW (before));
+  if (self->unmoved == NULL && place != NULL)
     {
       pane_leaving (self);
-      self->unmoved = banyan_view_get_place (BANYAN_VIEW (before));
+      self->unmoved = banyan_place_copy (place);
     }
   self->kind = kind;
   self->view = pane_view_new (self);
@@ -637,6 +652,8 @@ banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
     {
       self->changing = TRUE;
       banyan_view_open (BANYAN_VIEW (self->view), self->unmoved);
+      if (place->disk_gone && self->gone_root != NULL)
+        banyan_view_disk (BANYAN_VIEW (self->view), self->gone_root, self->gone_name);
       self->changing = FALSE;
     }
   gtk_widget_unparent (before);
