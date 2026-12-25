@@ -196,6 +196,9 @@ expect "and the name keeps 160" "fields 160 322 56 400"
 from_here; "$pointer" 1280 720 to 171 47 wait 60 down up down up wait 100
 expect "a double click: as it was at first" "fields 332 150 56 400"
 expect_file "from now on" "$state" "modified-width=150"
+sleep 0.5; from_here; "$pointer" 1280 720 to 548 47 wait 60 down up wait 40 down to 549 47 up wait 100
+expect "a hand that is not quite still does it too" "fields 582 150 56 150"
+sleep 0.3; refuse "and it stays so" "fields 332 150 56 400"
 
 }
 

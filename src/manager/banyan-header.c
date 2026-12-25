@@ -187,8 +187,11 @@ edge_pressed (GtkGestureClick *gesture, int n_press, double x, double y, BanyanH
 {
   BanyanField field = edge_at (self, x);
 
-  if (field != BANYAN_FIELD_NAME && n_press == 2)
-    banyan_state_set_field (self->state, field, banyan_field_width (field));
+  if (field == BANYAN_FIELD_NAME || n_press != 2)
+    return;
+  /* The second press has taken the edge as well: a hand that moves a little would put it back. */
+  self->dragged = BANYAN_FIELD_NAME;
+  banyan_state_set_field (self->state, field, banyan_field_width (field));
 }
 
 static void
