@@ -6,8 +6,9 @@
 # own (tests/session.sh), with tests/fake-disks.c in place of the disks of the machine, and what banyan did
 # read from its debug lines. A place is a click away and the way begins there; the row of the nearest one is
 # marked; sections fold and rows are hidden, shown again and moved, and the settings remember it; bookmarks
-# are followed; a disk is connected by a click, or the window says why not; one that goes away is said to
-# be gone, and is there again when it comes back; the sidebar goes and comes with F9.
+# are followed; a disk is connected by a click, or the window says why not; it goes by its name
+# everywhere, not by the folder it is connected at; one that goes away is said to be gone, and is there again
+# when it comes back; the sidebar goes and comes with F9.
 #
 # Not seen here: how it looks.
 #
@@ -36,7 +37,7 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 home=$work/home
 export FAKE_DISKS="$work/disks"
 mkdir -p "$home/Documents/deep/er" "$home/Downloads/in" "$home/late/one" "$home/.config/labwc" "$home/.config/gtk-3.0" \
-	"$work/away/a/b" "$work/data/x/y"
+	"$work/away/a/b" "$work/data/x/y" "$work/1f3d5-code/in"
 # shellcheck disable=SC2016 # $HOME is xdg-user-dirs' own
 printf 'XDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_MUSIC_DIR="$HOME/Music"\n' >"$home/.config/user-dirs.dirs"
 printf 'file://%s/Documents/deep Deep\n' "$home" >"$home/.config/gtk-3.0/bookmarks"
@@ -79,7 +80,7 @@ key Escape; mv "$h/Papers" "$h/Documents"; sleep 0.3
 visit Downloads
 expect "places that were not there for a while are back" "[places] Home Documents Downloads [favorites] Deep [devices]"
 go "$w/data/x/y"
-expect "on another disk the way begins at its top" "path 'data/x/y'" "here is 'Data'"
+expect "on another disk the way begins at its top" "path 'Data/x/y'" "here is 'Data'"
 go "~/Downloads/in"
 expect "at home it begins at home" "path 'Home/Downloads/in'" "here is 'Downloads'"
 
@@ -137,14 +138,14 @@ expect "one that does not answer" "message 'Connecting “Mute”…'"
 visit Downloads
 expect "holds nobody" "columns 'Downloads'" "message gone"
 visit Away
-expect "a click connects a disk and goes there" "message 'Connecting “Away”…'" "columns 'away'" "here is 'Away'"
+expect "a click connects a disk and goes there" "message 'Connecting “Away”…'" "columns 'Away'" "here is 'Away'"
 from_here; key Down Right
-expect "into it" "columns 'away/a/b'"
+expect "into it" "columns 'Away/a/b'"
 cp "$FAKE_DISKS" "$w/disks.all"
 from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
-expect "a disk that goes away is said to be gone" "says '“Away” is not connected'" "columns 'away'"
+expect "a disk that goes away is said to be gone" "says '“Away” is not connected'" "columns 'Away'"
 from_here; sed 's/apart/connected/' "$w/disks.all" >"$FAKE_DISKS"
-expect "and when it is back it is as it was" "here is 'Away'" "columns 'away/a'"
+expect "and when it is back it is as it was" "here is 'Away'" "columns 'Away/a'"
 # "Try Again" stands at 320, 347: what is found by then is not the disk.
 sed 's/apart/connected/' "$w/disks.all" >"$w/disks.back"
 from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
@@ -160,12 +161,21 @@ rm -r "$w/away"; from_here; point 320 347; click
 expect "which is said too" "says 'This folder is no longer here'"
 from_here; mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"
 expect "and that it is back is seen after all" "here is 'Away'" "folder 'away' ready: 1 files"
-key Home; expect "what is in it" "columns 'away/a'"
+key Home; expect "what is in it" "columns 'Away/a'"
 grep -v Away "$w/disks.all" >"$FAKE_DISKS"
 expect "goes with it" "says '“Away” is not connected'"
 from_here; key Left; sleep 0.8
-refuse "and is not opened from the folder above" "/away/a'"
+refuse "and is not opened from the folder above" "/Away/a'"
 cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.3
+
+# The system tells of a disk a moment after it is connected, and the folder is open by then.
+{ cat "$w/disks.back"; printf 'e Slow u5 late %s\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
+expect "one more disk" "Mute! Slow!"
+visit Slow
+expect "a disk whose name comes late" "columns '1f3d5-code'" "columns 'Slow'" "path 'Slow'" "here is 'Slow'"
+wlrctl toplevel find title:Slow || fail "the window is called by it too"
+from_here; key Down Right
+expect "and so is the way on" "path 'Slow/in'"
 
 from_here; key F9
 expect "F9 takes the sidebar away" "panels stand: 0 0 0"

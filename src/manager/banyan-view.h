@@ -4,6 +4,7 @@
 
 #include <gtk/gtk.h>
 
+#include "banyan-disks.h"
 #include "banyan-place.h"
 
 G_BEGIN_DECLS
@@ -24,6 +25,7 @@ struct _BanyanViewInterface
   void (*take_focus) (BanyanView *self);
   void (*slide) (BanyanView *self, int from, int to, double done);
   void (*disk) (BanyanView *self, GFile *root, const char *gone);
+  void (*retitle) (BanyanView *self);
 };
 
 void banyan_view_open (BanyanView *self, const BanyanPlace *place);
@@ -34,6 +36,7 @@ GtkSelectionModel *banyan_view_get_selection (BanyanView *self);
 void banyan_view_take_focus (BanyanView *self);
 void banyan_view_slide (BanyanView *self, int from, int to, double done);
 void banyan_view_disk (BanyanView *self, GFile *root, const char *gone);
+void banyan_view_retitle (BanyanView *self);
 
 /* For the views. */
 void banyan_view_changed (BanyanView *self, BanyanChange how);
@@ -43,6 +46,7 @@ void banyan_view_activate (BanyanView *self, GFile *file);
 void banyan_view_menu (BanyanView *self, GFile *folder, double x, double y);
 
 GSettings *banyan_view_settings_new (const char *view);
+void banyan_dir_title_use (BanyanDisks *disks);
 char *banyan_dir_title (GFile *dir);
 
 G_END_DECLS

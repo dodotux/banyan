@@ -3,7 +3,8 @@
 /*
  * One place the user is in: a folder, the view that shows it, what is selected there and where the user has
  * been before. All of that belongs to the pane and nothing of it to the window, so that a second pane can
- * stand beside the first one day. Signal: "changed", another folder, another selection or other files the keys go to.
+ * stand beside the first one day. Signal: "changed", another folder or another name for it, another
+ * selection or other files the keys go to.
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
@@ -286,6 +287,16 @@ disk_came (BanyanPane *self, GFile *root)
     banyan_view_disk (BANYAN_VIEW (self->view), root, NULL);
 }
 
+/* The folder may have been opened before it was known to be the top of a disk. */
+static void
+disk_named (BanyanPane *self)
+{
+  if (self->view == NULL || banyan_view_get_dir (BANYAN_VIEW (self->view)) == NULL)
+    return;
+  banyan_view_retitle (BANYAN_VIEW (self->view));
+  g_signal_emit (self, signals[CHANGED], 0);
+}
+
 /* Where the way to the folder the user is in begins; NULL before the first. */
 GFile *
 banyan_pane_get_root (BanyanPane *self)
@@ -549,6 +560,7 @@ banyan_pane_new (GSettings *settings, BanyanPlaces *places)
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
+  g_signal_connect_object (banyan_places_get_disks (places), "named", G_CALLBACK (disk_named), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "gone", G_CALLBACK (disk_gone), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "came", G_CALLBACK (disk_came), self, G_CONNECT_SWAPPED);
   self->view = banyan_columns_new (settings);

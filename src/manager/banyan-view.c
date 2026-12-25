@@ -109,6 +109,15 @@ banyan_view_disk (BanyanView *self, GFile *root, const char *gone)
   BANYAN_VIEW_GET_IFACE (self)->disk (self, root, gone);
 }
 
+/* banyan_dir_title() may give other names than before. */
+void
+banyan_view_retitle (BanyanView *self)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->retitle (self);
+}
+
 void
 banyan_view_changed (BanyanView *self, BanyanChange how)
 {
@@ -148,17 +157,30 @@ banyan_view_settings_new (const char *view)
   return g_settings_new_with_path ("org.dodotux.banyan.view", path);
 }
 
+/* Not owned; NULL: none are known. */
+static BanyanDisks *title_disks;
+
+/* From now on the top folder of a disk is called as DISKS call that: once, for all windows. */
+void
+banyan_dir_title_use (BanyanDisks *disks)
+{
+  g_set_weak_pointer (&title_disks, disks);
+}
+
 /* What a folder is called on the screen. */
 char *
 banyan_dir_title (GFile *dir)
 {
   g_autofree char *path = g_file_get_path (dir);
   g_autofree char *name = g_file_get_basename (dir);
+  const char *of_disk = title_disks != NULL ? banyan_disks_get_name (title_disks, dir) : NULL;
 
   if (g_strcmp0 (path, "/") == 0)
     return g_strdup ("System");
   if (g_strcmp0 (path, g_get_home_dir ()) == 0)
     return g_strdup ("Home");
+  if (of_disk != NULL)
+    return g_strdup (of_disk);
   if (path == NULL && g_file_has_uri_scheme (dir, "trash") && g_strcmp0 (name, "/") == 0)
     return g_strdup ("Trash");
   /* The top of a place on the net goes by its machine. */

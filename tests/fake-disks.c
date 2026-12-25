@@ -3,10 +3,10 @@
 /*
  * Disks that are not there, for the tests. fake_disks_set() says which there are, a line each:
  *
- *     KEY NAME UUID connected|apart|refused|silent FOLDER
+ *     KEY NAME UUID connected|apart|late|refused|silent FOLDER
  *
- * KEY gives the order of the system, UUID may be "-"; "apart" is connected when it is asked for, "refused" says no and "silent"
- * nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk; with
+ * KEY gives the order of the system, UUID may be "-"; "apart" is connected when it is asked for, "late" too, but the
+ * monitor tells of it a moment after that; "refused" says no and "silent" nothing at all. A line "net NAME - connected ADDRESS" is a place on the net, which has no disk; with
  * "shadowed" another mount stands for it.
  *
  * As a library loaded before GIO (LD_PRELOAD) it stands in for the monitor of the system, and reads those
@@ -137,6 +137,16 @@ silence_ended (GCancellable *cancellable, GTask *task)
   g_object_unref (task);
 }
 
+static gboolean
+tell_late (gpointer data)
+{
+  FakeVolume *self = data;
+
+  if (self->mount != NULL)
+    g_signal_emit_by_name (self->monitor, "mount-added", self->mount);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 volume_mount_it (GVolume *v, GMountMountFlags flags, GMountOperation *operation, GCancellable *cancellable,
                  GAsyncReadyCallback callback, gpointer data)
@@ -154,7 +164,10 @@ volume_mount_it (GVolume *v, GMountMountFlags flags, GMountOperation *operation,
   else
     {
       self->mount = fake_mount_new (self->name, self->root, v);
-      g_signal_emit_by_name (self->monitor, "mount-added", self->mount);
+      if (g_str_equal (self->how, "late"))
+        g_timeout_add_full (G_PRIORITY_DEFAULT, 300, tell_late, g_object_ref (self), g_object_unref);
+      else
+        g_signal_emit_by_name (self->monitor, "mount-added", self->mount);
       g_task_return_boolean (task, TRUE);
     }
   g_object_unref (task);

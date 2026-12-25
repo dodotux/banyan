@@ -108,6 +108,14 @@ came (BanyanDisks *disks, GFile *root, Fixture *f)
 }
 
 static void
+named (BanyanDisks *disks, GFile *root, Fixture *f)
+{
+  g_autofree char *uri = g_file_get_uri (root);
+
+  g_string_append_printf (f->told, "%s=%s ", uri, banyan_disks_get_name (disks, root));
+}
+
+static void
 setup (Fixture *f, gconstpointer data)
 {
   static const char *const keys[] = { "sections", "places", "devices", "folded", "hidden" };
@@ -357,6 +365,35 @@ test_devices (Fixture *f, gconstpointer data)
   assert_spots (BANYAN_SECTION_DEVICES, "Stick System Data (Backup!) Data mac");
 }
 
+/* The top folder of a disk goes by its name, and still does when the disk is gone; that is told of when it is
+ * another name, and only then. */
+static void
+test_disk_names (Fixture *f, gconstpointer data)
+{
+  g_autoptr (GFile) system = g_file_new_for_path ("/");
+  g_autoptr (GFile) top = g_file_new_for_path ("/media/1f3d5");
+  g_autoptr (GFile) in = g_file_new_for_path ("/media/1f3d5/in");
+
+  g_assert_cmpstr (banyan_disks_get_name (f->disks, system), ==, "System");
+  g_assert_null (banyan_disks_get_name (f->disks, top));
+  g_signal_connect (f->disks, "named", G_CALLBACK (named), f);
+  fake_disks_set (f->monitor, "a Stick u1 apart /media/1f3d5\n");
+  banyan_disks_start (f->disks, f->monitor);
+  g_assert_null (banyan_disks_get_name (f->disks, top));
+  fake_disks_set (f->monitor, "a Stick u1 connected /media/1f3d5\nnet mac - connected sftp://mac/\n");
+  g_assert_cmpstr (f->told->str, ==, "file:///media/1f3d5=Stick sftp://mac/=mac +/media/1f3d5 +(null) ");
+  g_assert_null (banyan_disks_get_name (f->disks, in));
+  g_string_truncate (f->told, 0);
+  fake_disks_set (f->monitor, "a Stick u1 connected /media/1f3d5\n");
+  fake_disks_set (f->monitor, "a Stick u1 apart /media/1f3d5\n");
+  g_assert_cmpstr (banyan_disks_get_name (f->disks, top), ==, "Stick");
+  fake_disks_set (f->monitor, "a Stick u1 connected /media/1f3d5\n");
+  g_assert_cmpstr (f->told->str, ==, "-mac (null) -Stick /media/1f3d5 +/media/1f3d5 ");
+  g_string_truncate (f->told, 0);
+  fake_disks_set (f->monitor, "a Photos u1 connected /media/1f3d5\n");
+  g_assert_cmpstr (f->told->str, ==, "file:///media/1f3d5=Photos ");
+}
+
 /* A copy of a disk that is there: the one that is known stays what it is, whichever comes first, and neither
  * hides the other. */
 static void
@@ -536,6 +573,7 @@ main (int argc, char **argv)
   ADD ("standard", test_places);
   ADD ("favorites", test_favorites);
   ADD ("devices", test_devices);
+  ADD ("disk-names", test_disk_names);
   ADD ("twins", test_twins);
   ADD ("used", test_used);
   ADD ("top", test_top);

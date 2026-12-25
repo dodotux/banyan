@@ -28,5 +28,6 @@ gboolean banyan_disks_started (BanyanDisks *self);
 void banyan_disks_refresh (BanyanDisks *self);
 GPtrArray *banyan_disks_get (BanyanDisks *self);
 const BanyanDisk *banyan_disks_find (BanyanDisks *self, const char *id);
+const char *banyan_disks_get_name (BanyanDisks *self, GFile *root);
 
 G_END_DECLS

@@ -5,7 +5,8 @@
  * system is on before them. A disk is known by what does not change when it is plugged in elsewhere or
  * gets another name. How full each is, is asked of the disk itself, in its own time.
  *
- * Signals: "changed", what banyan_disks_get() gives is another list; "gone", with the name of a disk and
+ * Signals: "named", with the top folder of a disk: banyan_disks_get_name() calls it something else than before;
+ * "changed", what banyan_disks_get() gives is another list; "gone", with the name of a disk and
  * the folder that was its top: it is not there any more; "came", with the top folder of one that is.
  */
 #include "banyan-disks.h"
@@ -16,11 +17,13 @@ struct _BanyanDisks
 
   GVolumeMonitor *monitor; /* NULL until banyan_disks_start() */
   GPtrArray *list;         /* BanyanDisk */
+  GHashTable *names;       /* GFile, the top folder of a disk that is or was there -> what that is called */
   GHashTable *asked;       /* addresses of the top folders of disks that have not said yet how full they are */
 };
 
 enum
 {
+  NAMED,
   CHANGED,
   GONE,
   CAME,
@@ -320,6 +323,20 @@ banyan_disks_refresh (BanyanDisks *self)
 }
 
 static void
+disks_name (BanyanDisks *self)
+{
+  for (guint i = 0; i < self->list->len; i++)
+    {
+      BanyanDisk *disk = self->list->pdata[i];
+
+      if (disk->root == NULL || g_strcmp0 (g_hash_table_lookup (self->names, disk->root), disk->name) == 0)
+        continue;
+      g_hash_table_insert (self->names, g_object_ref (disk->root), g_strdup (disk->name));
+      g_signal_emit (self, signals[NAMED], 0, disk->root);
+    }
+}
+
+static void
 disks_changed (BanyanDisks *self)
 {
   g_autoptr (GPtrArray) before = self->list;
@@ -332,6 +349,7 @@ disks_changed (BanyanDisks *self)
       if (old != NULL && same_root (old, disk))
         disk->used = old->used;
     }
+  disks_name (self);
   g_signal_emit (self, signals[CHANGED], 0);
   for (guint i = 0; i < before->len; i++)
     {
@@ -393,6 +411,16 @@ banyan_disks_find (BanyanDisks *self, const char *id)
   return find (self->list, id);
 }
 
+/* What the disk is called whose top folder is ROOT, or was: one that is gone keeps its name, for what still
+ * shows it. NULL: there has been none. */
+const char *
+banyan_disks_get_name (BanyanDisks *self, GFile *root)
+{
+  g_return_val_if_fail (BANYAN_IS_DISKS (self), NULL);
+
+  return g_hash_table_lookup (self->names, root);
+}
+
 static void
 banyan_disks_dispose (GObject *object)
 {
@@ -404,6 +432,7 @@ static void
 banyan_disks_finalize (GObject *object)
 {
   g_ptr_array_unref (BANYAN_DISKS (object)->list);
+  g_hash_table_unref (BANYAN_DISKS (object)->names);
   g_hash_table_unref (BANYAN_DISKS (object)->asked);
   G_OBJECT_CLASS (banyan_disks_parent_class)->finalize (object);
 }
@@ -413,6 +442,8 @@ banyan_disks_class_init (BanyanDisksClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = banyan_disks_dispose;
   G_OBJECT_CLASS (klass)->finalize = banyan_disks_finalize;
+  signals[NAMED] = g_signal_new ("named", BANYAN_TYPE_DISKS, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                 G_TYPE_NONE, 1, G_TYPE_FILE);
   signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_DISKS, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   signals[GONE] = g_signal_new ("gone", BANYAN_TYPE_DISKS, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                 G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_FILE);
@@ -424,7 +455,9 @@ static void
 banyan_disks_init (BanyanDisks *self)
 {
   self->asked = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  self->names = g_hash_table_new_full (g_file_hash, (GEqualFunc) g_file_equal, g_object_unref, g_free);
   self->list = disks_look (self);
+  disks_name (self);
 }
 
 BanyanDisks *

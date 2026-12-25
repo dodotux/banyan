@@ -77,6 +77,21 @@ crumb_file (GtkWidget *crumb)
   return g_object_get_data (G_OBJECT (crumb), "file");
 }
 
+static GtkLabel *
+crumb_label (GtkWidget *crumb)
+{
+  return GTK_LABEL (gtk_button_get_child (GTK_BUTTON (crumb)));
+}
+
+/* It stands for FILE already, by the name that has now. */
+static gboolean
+crumb_fits (GtkWidget *crumb, GFile *file)
+{
+  g_autofree char *title = banyan_dir_title (file);
+
+  return g_file_equal (file, crumb_file (crumb)) && g_str_equal (title, gtk_label_get_label (crumb_label (crumb)));
+}
+
 static void
 crumb_clicked (GtkWidget *crumb, BanyanPath *self)
 {
@@ -119,8 +134,8 @@ more_popup (GtkMenuButton *button, gpointer data)
     {
       GtkWidget *crumb = crumb_new (self, crumb_file (self->crumbs->pdata[i]));
 
-      gtk_label_set_max_width_chars (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (crumb))), 40);
-      gtk_widget_set_halign (gtk_button_get_child (GTK_BUTTON (crumb)), GTK_ALIGN_START);
+      gtk_label_set_max_width_chars (crumb_label (crumb), 40);
+      gtk_widget_set_halign (GTK_WIDGET (crumb_label (crumb)), GTK_ALIGN_START);
       gtk_box_append (GTK_BOX (box), crumb);
     }
   gtk_popover_set_child (GTK_POPOVER (popover), box);
@@ -138,8 +153,6 @@ banyan_path_set (BanyanPath *self, GFile *root, GFile *dir)
 
   g_return_if_fail (BANYAN_IS_PATH (self));
 
-  if (self->dir != NULL && g_file_equal (dir, self->dir) && g_file_equal (root, self->root))
-    return;
   g_set_object (&self->root, root);
   g_set_object (&self->dir, dir);
   for (GFile *at = g_object_ref (dir); at != NULL;)
@@ -149,8 +162,10 @@ banyan_path_set (BanyanPath *self, GFile *root, GFile *dir)
       g_ptr_array_insert (way, 0, at);
       at = up;
     }
-  while (keep < way->len && keep < self->crumbs->len && g_file_equal (way->pdata[keep], crumb_file (self->crumbs->pdata[keep])))
+  while (keep < way->len && keep < self->crumbs->len && crumb_fits (self->crumbs->pdata[keep], way->pdata[keep]))
     keep++;
+  if (keep == way->len && keep == self->crumbs->len)
+    return;
   g_ptr_array_set_size (self->crumbs, (int) keep);
   for (guint i = keep; i < way->len; i++)
     {
@@ -166,7 +181,7 @@ banyan_path_set (BanyanPath *self, GFile *root, GFile *dir)
       else
         gtk_widget_remove_css_class (self->crumbs->pdata[i], "last");
       g_string_append_printf (text, "%s%s", i > 0 ? "/" : "",
-                              gtk_label_get_label (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (self->crumbs->pdata[i])))));
+                              gtk_label_get_label (crumb_label (self->crumbs->pdata[i])));
     }
   g_debug ("path '%s'", text->str);
   gtk_menu_button_popdown (GTK_MENU_BUTTON (self->more));

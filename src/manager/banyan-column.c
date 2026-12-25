@@ -478,8 +478,9 @@ banyan_column_map (GtkWidget *widget)
     self->load_id = g_idle_add_full (G_PRIORITY_DEFAULT, column_load, self, NULL);
 }
 
-static void
-column_update_title (BanyanColumn *self)
+/* The heading says what banyan_dir_title() calls the folder by now. */
+void
+banyan_column_update_title (BanyanColumn *self)
 {
   g_autofree char *title = banyan_dir_title (self->dir);
 
@@ -579,7 +580,7 @@ banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_settings)
   BanyanColumn *self = g_object_new (BANYAN_TYPE_COLUMN, NULL);
 
   self->dir = g_object_ref (dir);
-  column_update_title (self);
+  banyan_column_update_title (self);
   self->view_settings = g_object_ref (view_settings);
   self->row_height = g_settings_get_int (view_settings, "row-height");
   g_signal_connect_object (view_settings, "changed::row-height", G_CALLBACK (column_row_height_changed), self,
@@ -614,7 +615,7 @@ banyan_column_move (BanyanColumn *self, GFile *dir)
 {
   g_set_object (&self->dir, dir);
   banyan_folder_move (self->folder, dir);
-  column_update_title (self);
+  banyan_column_update_title (self);
 }
 
 /* The files are all there. */

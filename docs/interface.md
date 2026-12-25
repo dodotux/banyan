@@ -160,6 +160,8 @@ line for every key from the first day.
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+- **A disk goes by its name** in the title, the path and the headings of the columns, as in the sidebar: the folder it
+  is connected at is often called by a number. So it does while a folder of it is open and the disk is gone.
 - **The sidebar** has three sections. *Places* are the folders everybody has, as far as they are there, and
   any other the user puts among them; *Favorites* the GTK bookmarks, shared with other file managers and the
   file chooser; *Devices* the disks, those not connected too, and what is connected over the net. A click on a

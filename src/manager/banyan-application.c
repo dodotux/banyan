@@ -8,6 +8,7 @@
 #include "banyan-application.h"
 #include "banyan-items.h"
 #include "banyan-style.h"
+#include "banyan-view.h"
 #include "banyan-window.h"
 
 struct _BanyanApplication
@@ -77,6 +78,7 @@ banyan_application_startup (GApplication *application)
   self->settings = g_settings_new ("org.dodotux.banyan");
   bookmarks = banyan_bookmarks_new (NULL);
   disks = banyan_disks_new ();
+  banyan_dir_title_use (disks);
   self->places = banyan_places_new (self->settings, bookmarks, disks);
   banyan_items_add_accels (GTK_APPLICATION (self));
 }

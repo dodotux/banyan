@@ -14,6 +14,7 @@ G_DECLARE_FINAL_TYPE (BanyanColumn, banyan_column, BANYAN, COLUMN, GtkWidget)
 GtkWidget *banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_settings);
 
 GFile *banyan_column_get_dir (BanyanColumn *self);
+void banyan_column_update_title (BanyanColumn *self);
 void banyan_column_move (BanyanColumn *self, GFile *dir);
 gboolean banyan_column_is_ready (BanyanColumn *self);
 gboolean banyan_column_is_settled (BanyanColumn *self);

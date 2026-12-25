@@ -122,11 +122,10 @@ columns_how (BanyanColumns *self, BanyanFile *file)
 }
 
 static void
-columns_changed (BanyanColumns *self, BanyanChange how)
+columns_say (BanyanColumns *self)
 {
   g_autoptr (GString) way = g_string_new (NULL);
 
-  banyan_above_set (self->above, banyan_column_get_dir (column_at (self, 0)));
   for (guint i = 0; i < self->chain->len; i++)
     {
       g_autofree char *title = banyan_dir_title (banyan_column_get_dir (column_at (self, (int) i)));
@@ -134,6 +133,13 @@ columns_changed (BanyanColumns *self, BanyanChange how)
       g_string_append_printf (way, "%s%s", i > 0 ? "/" : "", title);
     }
   g_debug ("columns '%s'", way->str);
+}
+
+static void
+columns_changed (BanyanColumns *self, BanyanChange how)
+{
+  banyan_above_set (self->above, banyan_column_get_dir (column_at (self, 0)));
+  columns_say (self);
   banyan_view_changed (BANYAN_VIEW (self), how);
 }
 
@@ -1168,8 +1174,19 @@ banyan_columns_disk (BanyanView *view, GFile *root, const char *gone)
 }
 
 static void
+banyan_columns_retitle (BanyanView *view)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  for (guint i = 0; i < self->chain->len; i++)
+    banyan_column_update_title (column_at (self, (int) i));
+  columns_say (self);
+}
+
+static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
+  iface->retitle = banyan_columns_retitle;
   iface->disk = banyan_columns_disk;
   iface->open = banyan_columns_open;
   iface->get_place = banyan_columns_get_place;
