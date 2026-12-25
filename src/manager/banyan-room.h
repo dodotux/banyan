@@ -6,10 +6,17 @@
 
 G_BEGIN_DECLS
 
+/* The width of the sidebar, in logical pixels: as it is at first, with its icons alone, the least with names
+ * and the most. */
+#define BANYAN_SIDEBAR_WIDTH 190
+#define BANYAN_SIDEBAR_ICONS 44
+#define BANYAN_SIDEBAR_MIN 140
+#define BANYAN_SIDEBAR_MAX 400
+
 /* What is asked for beside the columns. */
 typedef struct
 {
-  gboolean sidebar;
+  int sidebar;           /* the width it was given: less than BANYAN_SIDEBAR_MIN, its icons; 0: it is not shown */
   gboolean preview;      /* where there is room for it */
   gboolean preview_over; /* over the columns, where there is none */
 } BanyanPanels;
@@ -18,6 +25,7 @@ typedef struct
 typedef struct
 {
   int sidebar;
+  int sidebar_most; /* so wide it may be made in this window */
   int preview;
   int preview_over;
   int columns;
@@ -25,5 +33,6 @@ typedef struct
 } BanyanRoom;
 
 void banyan_room_share (int width, const BanyanPanels *panels, BanyanRoom *room);
+int banyan_room_drag (int width, int most);
 
 G_END_DECLS

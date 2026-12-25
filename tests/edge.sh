@@ -1,0 +1,138 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# The width of the sidebar, against docs/interface.md ("The window", "Settings and state"): in a session of its
+# own (tests/session.sh), with a mouse that holds its button (tests/pointer.c), and what banyan did read from its
+# debug lines. Its edge is dragged between the least and the most, to its icons and back; a double click undoes
+# that; a narrow window only borrows the width; it is kept for other windows and the next time, and a file that
+# makes no sense or cannot be written harms nothing.
+#
+# Not seen here: how it looks, and the pointer over the edge.
+#
+# Usage: tests/edge.sh BANYAN POINTER   BANYAN: the program to test; POINTER: the one built from tests/pointer.c
+# Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
+set -eu
+export LC_ALL=C
+[ "$#" = 2 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "edge.sh: usage: tests/edge.sh BANYAN POINTER" >&2; exit 2; }
+bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+hand=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+export hand
+me=edge.sh
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=tests/session.sh
+. "$here/session.sh"
+also=wlrctl
+need_session
+work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-edge.XXXXXX") || { echo "edge.sh: cannot make a work directory" >&2; exit 2; }
+trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM HUP
+failures=0
+ok() { echo "PASS $*"; }
+bad() { echo "FAIL $*"; failures=$((failures + 1)); }
+
+home=$work/home
+mkdir -p "$home/one" "$home/.config/labwc"
+# Super+1: the window in the corner of the screen; Super+2: beside it; Super+3, Super+4: narrow, and wide again.
+cat >"$home/.config/labwc/rc.xml" <<'XML'
+<labwc_config>
+  <keyboard>
+    <default/>
+    <keybind key="W-1"><action name="ResizeTo" width="960" height="600"/><action name="MoveTo" x="0" y="0"/></keybind>
+    <keybind key="W-2"><action name="ResizeTo" width="960" height="600"/><action name="MoveTo" x="300" y="110"/></keybind>
+    <keybind key="W-3"><action name="ResizeTo" width="500" height="600"/></keybind>
+    <keybind key="W-4"><action name="ResizeTo" width="960" height="600"/></keybind>
+  </keyboard>
+</labwc_config>
+XML
+
+cat >"$work/session.sh" <<'SESSION'
+set -u
+# shellcheck source=tests/steps.sh
+. "$here/steps.sh"
+state=$w/home/.local/state/dodo/banyan/state
+hand() { "$hand" 1280 720 "$@" || fail "the pointer"; }
+# FROM TO: the edge that is at FROM is dragged to TO, over the files.
+drag() { from_here; hand to "$1" 300 wait 60 down wait 60 to "$2" 300 wait 100 up wait 100; }
+
+start "$bin"
+expect "the usual width" "folder 'home' ready"
+super 1; sleep 0.4
+# The frame of the window takes a pixel on each side: 958 for the sidebar and the columns.
+[ ! -e "$state" ] || fail "nothing is written before it is asked for"
+drag 191 291
+expect "the edge is dragged" "sidebar is 290 wide" "room 668:"
+expect_file "which is remembered" "$state" "sidebar-width=290"
+refuse "it goes with the pointer, and does not slide after it" "panels stand"
+drag 300 400
+sleep 0.3; refuse "beside the edge there is nothing to drag" "sidebar is"
+drag 291 292
+sleep 0.3; refuse "a click on it is no drag" "sidebar is"
+drag 291 170
+expect "narrower than usual" "sidebar is 169 wide"
+drag 170 100
+expect "with names it has 140 at least" "sidebar is 140 wide"
+drag 141 900
+expect "three columns of 200 stay" "sidebar is 358 wide" "room 600:"
+
+from_here; super 3
+expect "in a narrow window it has its icons" "panels stand: 44 0 0"
+drag 45 300
+sleep 0.3; refuse "and no room for more" "sidebar is"
+from_here; super 4
+expect "but is as wide as before once there is room" "panels stand: 358 0 0"
+from_here; key F9
+expect "F9 takes it away" "panels stand: 0 0 0"
+from_here; key F9
+expect "and brings it back as it was" "panels stand: 358 0 0"
+
+drag 359 60
+expect "it is dragged to its icons" "sidebar is 44 wide" "room 914:"
+expect_file "which is remembered too" "$state" "sidebar-width=44"
+drag 45 241
+expect "and out of them" "sidebar is 240 wide"
+from_here; hand to 241 300 wait 60 down up down up wait 100
+expect "a double click on the edge: as it was at first" "sidebar is 190 wide" "panels stand: 190 0 0"
+expect_file "from now on" "$state" "sidebar-width=190"
+
+# The other window stands at 300, 110.
+"$bin"; sleep 0.8; super 2; sleep 0.4
+from_here; hand to 491 400 wait 60 down wait 60 to 541 400 wait 100 up wait 100
+expect "in another window" "sidebar is 240 wide"
+expect "the first one follows" "panels stand: 240 0 0"
+from_here; "$bin"
+expect "and a third one begins so" "room 718:"
+finish 3
+SESSION
+cat >"$work/again.sh" <<'SESSION'
+set -u
+# shellcheck source=tests/steps.sh
+. "$here/steps.sh"
+state=$w/home/.local/state/dodo/banyan/state
+start "$bin"
+expect "the next time it is as wide" "room $first:"
+super 1; sleep 0.4
+from_here; chmod 500 "$(dirname "$state")"; "$hand" 1280 720 to "$edge" 300 wait 60 down wait 60 to 261 300 wait 100 up wait 100
+expect "with a file that cannot be written it is dragged all the same" "sidebar is 260 wide" "room 698:"
+chmod 700 "$(dirname "$state")"
+finish 1
+SESSION
+
+run_session 100 "$work/session.sh" || true
+report_steps
+cp "$work/out" "$work/all"
+# ROOM EDGE: another session, in which the columns have ROOM at first and the edge of the sidebar is at EDGE.
+again() {
+	export first="$1" edge="$2"
+	rm -rf "$work/run" "$work/done"
+	run_session 60 "$work/again.sh" || true
+	report_steps
+	cat "$work/out" >>"$work/all"
+}
+again 718 241
+printf '[window\n\377 sidebar-width=nonsense' >"$home/.local/state/dodo/banyan/state"
+again 768 191
+report_criticals "$work/all"
+[ "$failures" = 0 ] || { echo "--- the end of banyan's output"; tail -n 12 "$work/out"; }
+echo "== $failures failed"
+[ "$failures" = 0 ]

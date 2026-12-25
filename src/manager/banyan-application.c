@@ -16,7 +16,8 @@ struct _BanyanApplication
   GtkApplication parent_instance;
 
   GSettings *settings;
-  BanyanPlaces *places; /* of all windows */
+  BanyanPlaces *places; /* of all windows, and so is the state */
+  BanyanState *state;
   guint disks_id;
 };
 
@@ -43,7 +44,7 @@ window_mapped (BanyanApplication *self)
 static void
 application_open_window (BanyanApplication *self, GFile *location)
 {
-  BanyanWindow *window = banyan_window_new (GTK_APPLICATION (self), self->settings, self->places);
+  BanyanWindow *window = banyan_window_new (GTK_APPLICATION (self), self->settings, self->places, self->state);
 
   g_signal_connect_object (window, "map", G_CALLBACK (window_mapped), self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
   banyan_window_show_location (window, location);
@@ -76,6 +77,7 @@ banyan_application_startup (GApplication *application)
   G_APPLICATION_CLASS (banyan_application_parent_class)->startup (application);
   banyan_style_add (gdk_display_get_default ());
   self->settings = g_settings_new ("org.dodotux.banyan");
+  self->state = banyan_state_new ();
   bookmarks = banyan_bookmarks_new (NULL);
   disks = banyan_disks_new ();
   banyan_dir_title_use (disks);
@@ -98,6 +100,7 @@ banyan_application_dispose (GObject *object)
 {
   g_clear_handle_id (&BANYAN_APPLICATION (object)->disks_id, g_source_remove);
   g_clear_object (&BANYAN_APPLICATION (object)->places);
+  g_clear_object (&BANYAN_APPLICATION (object)->state);
   g_clear_object (&BANYAN_APPLICATION (object)->settings);
   G_OBJECT_CLASS (banyan_application_parent_class)->dispose (object);
 }

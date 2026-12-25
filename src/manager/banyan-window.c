@@ -19,6 +19,7 @@ struct _BanyanWindow
 
   GSettings *settings;
   BanyanPlaces *places;
+  BanyanState *state;
   GtkWidget *frame;
   GtkWidget *sidebar; /* NULL until it is shown the first time */
   GtkWidget *pane;
@@ -183,7 +184,19 @@ window_show_sidebar (BanyanWindow *self)
   focus = gtk_window_get_focus (GTK_WINDOW (self));
   if (!show && self->sidebar != NULL && focus != NULL && gtk_widget_is_ancestor (focus, self->sidebar))
     gtk_widget_grab_focus (self->pane);
-  banyan_frame_show_panels (BANYAN_FRAME (self->frame), &(BanyanPanels) { .sidebar = show });
+  banyan_frame_show_panels (BANYAN_FRAME (self->frame),
+                            &(BanyanPanels) { .sidebar = show ? banyan_state_get_sidebar (self->state) : 0 });
+}
+
+/* The panels are on their way, or the window has another width. */
+static void
+window_slid (BanyanWindow *self, int from, int to, double done)
+{
+  if (self->pane == NULL)
+    return;
+  banyan_pane_slide (BANYAN_PANE (self->pane), from, to, done);
+  if (self->sidebar != NULL)
+    banyan_sidebar_set_whole (BANYAN_SIDEBAR (self->sidebar), banyan_frame_get_sidebar_whole (BANYAN_FRAME (self->frame)));
 }
 
 /* The text of the path or a list was closed. GTK gives the focus to the button of a list after it has said
@@ -267,6 +280,7 @@ banyan_window_dispose (GObject *object)
   /* They go with the content of the window, and what is said on the way is not for them. */
   self->pane = self->path = self->status = self->frame = self->sidebar = NULL;
   g_clear_object (&self->places);
+  g_clear_object (&self->state);
   g_clear_object (&self->settings);
   g_clear_handle_id (&self->focus_id, g_source_remove);
   g_clear_object (&self->back);
@@ -309,7 +323,7 @@ window_add_action (BanyanWindow *self, const char *name, const GVariantType *typ
 }
 
 BanyanWindow *
-banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlaces *places)
+banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlaces *places, BanyanState *state)
 {
   BanyanWindow *self = g_object_new (BANYAN_TYPE_WINDOW, "application", application, NULL);
   g_autoptr (GAction) show_hidden = g_settings_create_action (settings, "show-hidden");
@@ -321,6 +335,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
+  self->state = g_object_ref (state);
   self->back = window_add_action (self, "back", NULL, G_CALLBACK (window_back));
   self->forward = window_add_action (self, "forward", NULL, G_CALLBACK (window_forward));
   g_object_unref (window_add_action (self, "favorite", NULL, G_CALLBACK (window_favorite)));
@@ -344,7 +359,9 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   toolbar = banyan_toolbar_new (self->path, settings, view_settings);
   g_signal_connect_object (toolbar, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
   self->frame = banyan_frame_new (toolbar, self->pane, self->status);
-  g_signal_connect_object (self->frame, "slide", G_CALLBACK (banyan_pane_slide), self->pane, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->frame, "slide", G_CALLBACK (window_slid), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->frame, "resized", G_CALLBACK (banyan_state_set_sidebar), state, G_CONNECT_SWAPPED);
+  g_signal_connect_object (state, "changed", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), self->frame);
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
   g_action_map_add_action (G_ACTION_MAP (self), sidebar);

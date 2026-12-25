@@ -15,5 +15,6 @@ GtkWidget *banyan_frame_new (GtkWidget *bar, GtkWidget *middle, GtkWidget *statu
 void banyan_frame_set_sidebar (BanyanFrame *self, GtkWidget *sidebar);
 void banyan_frame_set_preview (BanyanFrame *self, GtkWidget *preview);
 void banyan_frame_show_panels (BanyanFrame *self, const BanyanPanels *panels);
+int banyan_frame_get_sidebar_whole (BanyanFrame *self);
 
 G_END_DECLS

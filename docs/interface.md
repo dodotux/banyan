@@ -148,8 +148,8 @@ line for every key from the first day.
   | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed |
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
-- **State** is not settings: the size of a window, the widths of the columns, the sidebar and the
-  preview pane will live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one.
+- **State** is not settings: the width of the sidebar lives in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised
+  to no one, and the size of a window, the widths of the columns and of the preview pane will.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
   see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
@@ -170,7 +170,11 @@ line for every key from the first day.
   password that is asked for, only that it was not connected.
   A click on a heading folds its section. The right button on a row, or Shift+F10, has what can be done with
   it; on a heading, what of its section is shown, with a mark at each, and beside the rows, which sections are.
-  A device not seen before is shown. In a narrow window the sidebar has its icons alone.
+  A device not seen before is shown.
+- **The width of the sidebar** is 190 pixels until its edge is dragged: from 140 to 400, and further in its icons
+  alone; a double click on the edge brings the 190 back. It is kept, for the windows that are open and for those to
+  come. Three columns of 200 pixels go before it: in a narrow window a wide sidebar gives way down to 190, then it
+  has its icons alone, and it is as wide as before once there is room.
 - **What is kept in the sidebar**: a folder is added to Favorites or to Places by the right button on it, by
   dragging it there from a column, and with Ctrl+D to Favorites. One that is there already stays where it is,
   unless it is dragged elsewhere. Rows and headings are dragged to where they are to stand. To hide

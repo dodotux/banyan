@@ -58,7 +58,7 @@ show (gboolean with_sidebar, gboolean with_preview)
 {
   g_array_set_size (widths, 0);
   told_done = 0;
-  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { with_sidebar, with_preview, FALSE });
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { with_sidebar ? 190 : 0, with_preview, FALSE });
 }
 
 static void

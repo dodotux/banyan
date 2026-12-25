@@ -19,6 +19,9 @@
 
 #include <stdlib.h>
 
+/* The edge of the sidebar and what is left free on both sides of the rows (banyan-style.c). */
+#define BESIDE_ROWS 13
+
 struct _BanyanSidebar
 {
   GtkWidget parent_instance;
@@ -29,6 +32,7 @@ struct _BanyanSidebar
   GtkWidget *box; /* of BanyanSideRow */
   GtkWidget *popover; /* NULL: none is open */
   char *said;     /* the last line for the tests */
+  int whole;      /* the width the rows are drawn for */
 
   GFile *root, *dir; /* where the user is; NULL: nowhere yet */
   char *visited;     /* the id of the row that was clicked last, and its section: one folder may be in two */
@@ -305,6 +309,7 @@ sidebar_update (BanyanSidebar *self)
 
       row = row_put (self, line, row);
       banyan_side_row_set_height (row, height);
+      banyan_side_row_set_whole (row, self->whole);
       if (line->heading)
         banyan_side_row_set_heading (row, i == 0, line->folded);
       if (line->spot != NULL)
@@ -327,6 +332,20 @@ sidebar_update (BanyanSidebar *self)
     gtk_box_remove (GTK_BOX (self->box), GTK_WIDGET (left));
   sidebar_say (self, lines);
   sidebar_mark (self);
+}
+
+/* WHOLE is the width of the sidebar with its names, or without when it has none, whatever there is of it now. */
+void
+banyan_sidebar_set_whole (BanyanSidebar *self, int whole)
+{
+  g_return_if_fail (BANYAN_IS_SIDEBAR (self));
+
+  whole -= BESIDE_ROWS;
+  if (whole == self->whole)
+    return;
+  self->whole = whole;
+  for (BanyanSideRow *row = first_row (self); row != NULL; row = next_row (row))
+    banyan_side_row_set_whole (row, whole);
 }
 
 /* The menus */

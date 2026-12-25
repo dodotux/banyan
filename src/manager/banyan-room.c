@@ -1,15 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * Who gives way when the window is narrow. Three columns of 200 pixels stay as long as they can: first the
- * sidebar loses its names and the preview pane some of its width, then the pane goes, and is shown over the
- * columns when it is asked for.
+ * Who gives way when the window is narrow. Three columns of 200 pixels stay as long as they can: first a
+ * sidebar that was made wider goes back to its usual width, then it loses its names and the preview pane some of
+ * its width, then the pane goes, and is shown over the columns when it is asked for.
  */
 #include "banyan-room.h"
 #include "banyan-widths.h"
 
-#define SIDEBAR 190
-#define SIDEBAR_ICONS 44
 #define PREVIEW 260
 #define PREVIEW_NARROW 230
 #define THREE_COLUMNS (3 * BANYAN_COLUMN_MIN)
@@ -19,18 +17,31 @@
 void
 banyan_room_share (int width, const BanyanPanels *panels, BanyanRoom *room)
 {
-  int sidebar = panels->sidebar ? SIDEBAR : 0, preview = panels->preview ? PREVIEW : 0;
-  int icons = panels->sidebar ? SIDEBAR_ICONS : 0;
+  int icons = panels->sidebar > 0 ? BANYAN_SIDEBAR_ICONS : 0, preview = panels->preview ? PREVIEW : 0;
+  int most = MIN (width - THREE_COLUMNS - preview, BANYAN_SIDEBAR_MAX);
+  gboolean names = panels->sidebar >= BANYAN_SIDEBAR_MIN;
   gboolean fits = width >= icons + THREE_COLUMNS + PREVIEW_NARROW;
+  int sidebar = names ? MIN (panels->sidebar, most) : icons;
 
-  if (width < sidebar + THREE_COLUMNS + preview)
+  if (most < (names ? MIN (panels->sidebar, BANYAN_SIDEBAR_WIDTH) : icons))
     {
       sidebar = icons;
       preview = panels->preview && fits ? PREVIEW_NARROW : 0;
     }
   room->sidebar = sidebar;
+  room->sidebar_most = most;
   room->preview = preview;
   room->preview_over = panels->preview_over && !fits ? PREVIEW : 0;
   room->columns = width - sidebar - preview;
   room->narrow_bar = width - sidebar < BAR_NARROW;
+}
+
+/* The width the sidebar takes when its edge is dragged to WIDTH and it may have MOST, which has room for its
+ * names: between those and the icons there is nothing. */
+int
+banyan_room_drag (int width, int most)
+{
+  if (width < (BANYAN_SIDEBAR_ICONS + BANYAN_SIDEBAR_MIN) / 2)
+    return BANYAN_SIDEBAR_ICONS;
+  return CLAMP (width, BANYAN_SIDEBAR_MIN, most);
 }

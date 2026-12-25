@@ -45,11 +45,12 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	tests="cli window browse columns follow above bar history toolbar sidebar keep rows"
+	tests="cli window browse columns follow above bar history toolbar sidebar keep rows edge"
 	for t in $tests; do
 		with=
 		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;
 		keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
+		edge) with=/tmp/build/tests/pointer ;;
 		rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
 		(sh "/src/tests/$t.sh" /usr/bin/banyan $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done

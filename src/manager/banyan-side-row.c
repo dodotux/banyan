@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * One row of the sidebar: the heading of a section, a place, or a line that says what to do with an empty
- * section. It draws itself, always for the full width and cut by its own: while the sidebar goes from its
+ * section. It draws itself for the whole width it is told and cut by its own: while the sidebar goes from its
  * names to its icons alone and back, the names fade and nothing moves.
  */
 #include "banyan-side-row.h"
@@ -19,6 +19,8 @@
 /* How full a disk is. */
 #define USED_WIDTH 44
 #define USED_HEIGHT 3
+/* In a narrower row the name needs the room more. */
+#define USED_ROW_MIN 157
 /* A disk that is not connected, a folder that is not there. */
 #define AWAY_OPACITY 0.5
 
@@ -33,6 +35,7 @@ struct _BanyanSideRow
   gboolean first; /* the heading nothing stands above */
   gboolean folded;
   int height; /* of a list's row */
+  int whole;  /* the width it is drawn for */
 };
 
 G_DEFINE_FINAL_TYPE (BanyanSideRow, banyan_side_row, GTK_TYPE_WIDGET)
@@ -51,9 +54,17 @@ banyan_side_row_measure (GtkWidget *widget, GtkOrientation orientation, int for_
 
 /* How much of the names is seen: 0 with the icons alone. */
 static double
-names_seen (int width)
+names_seen (BanyanSideRow *self)
 {
-  return CLAMP ((double) (width - BANYAN_SIDE_ROW_ICONS) / (BANYAN_SIDE_ROW_WIDTH - BANYAN_SIDE_ROW_ICONS), 0, 1);
+  int all = self->whole - BANYAN_SIDE_ROW_ICONS, now = gtk_widget_get_width (GTK_WIDGET (self)) - BANYAN_SIDE_ROW_ICONS;
+
+  return all > 0 ? CLAMP ((double) now / all, 0, 1) : 0;
+}
+
+static gboolean
+shows_used (BanyanSideRow *self)
+{
+  return self->spot != NULL && self->spot->used >= 0 && self->whole >= USED_ROW_MIN;
 }
 
 static void
@@ -66,7 +77,7 @@ static void
 draw_used (BanyanSideRow *self, GtkSnapshot *snapshot, int height, const GdkRGBA *color, double names)
 {
   GdkRGBA back = *color, full;
-  double x = BANYAN_SIDE_ROW_WIDTH - NAME_END - USED_WIDTH, y = (height - USED_HEIGHT) / 2;
+  double x = self->whole - NAME_END - USED_WIDTH, y = (height - USED_HEIGHT) / 2;
 
   back.alpha *= 0.18F;
   banyan_style_get_mark (GTK_WIDGET (self), &full);
@@ -80,9 +91,9 @@ banyan_side_row_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 {
   BanyanSideRow *self = BANYAN_SIDE_ROW (widget);
   int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget), text_height;
-  int name_x = self->spot != NULL ? NAME_X : ICON_X, name_width = BANYAN_SIDE_ROW_WIDTH - name_x - NAME_END;
-  double names = names_seen (width);
-  gboolean used = self->spot != NULL && self->spot->used >= 0;
+  int name_x = self->spot != NULL ? NAME_X : ICON_X, name_width = self->whole - name_x - NAME_END;
+  double names = names_seen (self);
+  gboolean used = shows_used (self);
   gboolean over = (gtk_widget_get_state_flags (widget) & GTK_STATE_FLAG_PRELIGHT) != 0;
   g_autoptr (PangoLayout) layout = NULL;
   GdkRGBA color;
@@ -135,7 +146,7 @@ banyan_side_row_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
         draw_used (self, snapshot, height, &color, names);
       if (self->heading && (self->folded || over || gtk_widget_has_visible_focus (widget)))
         banyan_icons_draw_symbolic (widget, snapshot, self->folded ? "pan-end-symbolic" : "pan-down-symbolic", ARROW,
-                                    BANYAN_SIDE_ROW_WIDTH - NAME_END - ARROW, height - ARROW - 6, &color);
+                                    self->whole - NAME_END - ARROW, height - ARROW - 6, &color);
     }
   gtk_snapshot_pop (snapshot);
 }
@@ -145,15 +156,15 @@ static gboolean
 side_row_tooltip (BanyanSideRow *self, int x, int y, gboolean keyboard, GtkTooltip *tooltip)
 {
   g_autoptr (PangoLayout) layout = NULL;
-  int text_width, room = BANYAN_SIDE_ROW_WIDTH - NAME_X - NAME_END;
+  int text_width, room = self->whole - NAME_X - NAME_END;
 
   if (self->spot == NULL)
     return FALSE;
   layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), self->spot->name);
   pango_layout_get_pixel_size (layout, &text_width, NULL);
-  if (self->spot->used >= 0)
+  if (shows_used (self))
     room -= USED_WIDTH + NAME_END;
-  if (names_seen (gtk_widget_get_width (GTK_WIDGET (self))) >= 1 && text_width <= room)
+  if (names_seen (self) >= 1 && text_width <= room)
     return FALSE;
   gtk_tooltip_set_text (tooltip, self->spot->name);
   return TRUE;
@@ -286,4 +297,14 @@ banyan_side_row_set_height (BanyanSideRow *self, int height)
     return;
   self->height = height;
   gtk_widget_queue_resize (GTK_WIDGET (self));
+}
+
+/* WHOLE is the width of a row with all of its name: it has less of it while the sidebar goes to its icons. */
+void
+banyan_side_row_set_whole (BanyanSideRow *self, int whole)
+{
+  if (self->whole == whole)
+    return;
+  self->whole = whole;
+  gtk_widget_queue_draw (GTK_WIDGET (self));
 }
