@@ -21,6 +21,7 @@ struct _BanyanPane
 
   GSettings *settings;
   BanyanPlaces *places;
+  BanyanState *state;
   GtkWidget *view;
   BanyanViewKind kind;
   BanyanPlace *left; /* owned; where the view before this one was; NULL: there was none */
@@ -538,6 +539,7 @@ banyan_pane_dispose (GObject *object)
     gtk_widget_unparent (menu);
   g_clear_object (&self->hidden);
   g_clear_object (&self->places);
+  g_clear_object (&self->state);
   g_clear_object (&self->settings);
   G_OBJECT_CLASS (banyan_pane_parent_class)->dispose (object);
 }
@@ -577,7 +579,7 @@ static GtkWidget *
 pane_view_new (BanyanPane *self)
 {
   GtkWidget *view = self->kind == BANYAN_VIEW_KIND_COLUMNS ? banyan_columns_new (self->settings)
-                                                           : banyan_single_new (self->kind, self->settings);
+                                                           : banyan_single_new (self->kind, self->settings, self->state);
 
   gtk_widget_set_vexpand (view, TRUE);
   gtk_widget_set_hexpand (view, TRUE);
@@ -627,12 +629,13 @@ banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
 }
 
 GtkWidget *
-banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanViewKind kind)
+banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanState *state, BanyanViewKind kind)
 {
   BanyanPane *self = g_object_new (BANYAN_TYPE_PANE, NULL);
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
+  self->state = g_object_ref (state);
   g_signal_connect_object (banyan_places_get_disks (places), "named", G_CALLBACK (disk_named), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "gone", G_CALLBACK (disk_gone), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (banyan_places_get_disks (places), "came", G_CALLBACK (disk_came), self, G_CONNECT_SWAPPED);

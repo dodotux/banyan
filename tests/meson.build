@@ -83,7 +83,7 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # tools/ci-build.sh on the plain build only, one program at a time: another one beside it, or a
 # sanitizer, would change the numbers. Not a test() here for that reason.
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
-budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c',
+budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c', '../src/manager/banyan-state.c',
   '../src/manager/banyan-drag.c', '../src/manager/banyan-grip.c',
   '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',
   include_directories: '../src/manager', dependencies: ui)

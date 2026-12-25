@@ -8,18 +8,23 @@
 
 #include <string.h>
 
-/* A name gets at least so much before another field does. */
-#define NAME_MIN 160
+static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 76, [BANYAN_FIELD_TYPE] = 150 };
+
+/* As it is until the user drags its edge. */
+int
+banyan_field_width (BanyanField field)
+{
+  return usual[field];
+}
 
 BanyanLook *
 banyan_look_new (BanyanLookKind kind)
 {
-  static const int own[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 76, [BANYAN_FIELD_TYPE] = 150 };
   BanyanLook *self = g_rc_box_new0 (BanyanLook);
 
   self->kind = kind;
   self->row_height = BANYAN_ROW_HEIGHT_MIN;
-  memcpy (self->own, own, sizeof own);
+  memcpy (self->own, usual, sizeof usual);
   return self;
 }
 
@@ -55,7 +60,7 @@ banyan_fields_fill (const int *own, int room, int *widths)
       widths[i] = own[i];
       name -= own[i];
     }
-  for (guint i = 0; i < G_N_ELEMENTS (leaving) && name < NAME_MIN; i++)
+  for (guint i = 0; i < G_N_ELEMENTS (leaving) && name < BANYAN_FIELD_NAME_MIN; i++)
     {
       name += widths[leaving[i]];
       widths[leaving[i]] = 0;

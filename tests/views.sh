@@ -36,6 +36,9 @@ mkdir -p "$work/home/isles/a/deep" "$work/home/isles/b" "$work/home/shut" "$work
 : >"$work/home/isles/a/f2"
 (cd "$work/home/many" && seq -f 'file %g' 100000 | tr '\n' '\0' | xargs -0 touch)
 chmod 000 "$work/home/shut"
+# Widths nobody can have chosen.
+mkdir -p "$work/home/.local/state/dodo/banyan"
+printf '[list]\nmodified-width=99999\nsize-width=nonsense\ntype-width=-1\n' >"$work/home/.local/state/dodo/banyan/state"
 # The window in the corner of the screen, 1280 by 720 without a compositor's frame.
 mkdir -p "$work/home/.config/labwc"
 cat >"$work/home/.config/labwc/rc.xml" <<'RC'
@@ -138,6 +141,7 @@ of_view() {
 
 # The first row is below the bar (33) and the names of the fields (28).
 of_view list 2 60 101
+grep -qF "fields 562 150 76 150" "$w/out" || fail "widths that make no sense are not taken"
 
 from_here; gsettings set org.dodotux.banyan toolbar-items "['views']"
 expect "a toolbar of the views alone" "toolbar icons views"
@@ -157,6 +161,24 @@ expect_file "a click on another field sorts by that" "$h/.config/glib-2.0/settin
 from_here; key Home
 expect "from the smallest" "selected 'a'"
 gsettings reset org.dodotux.banyan sort-by
+sleep 0.3
+
+# The fields are at 562 (the name before them), 712 and 788, from 10 on.
+drag() { from_here; "$pointer" 1280 720 to "$1" 47 wait 60 down wait 60 to "$2" 47 wait 60 up wait 100; }
+state=$h/.local/state/dodo/banyan/state
+drag 573 473
+expect "the edge of a field is dragged" "fields 462 250 76 150"
+expect_file "which is remembered" "$state" "modified-width=250"
+[ "$(gsettings get org.dodotux.banyan sort-by)" = "'name'" ] || fail "and sorts nothing"
+drag 723 900
+expect "one between two others: that before it goes along" "fields 482 250 56 150"
+drag 799 100
+expect "no wider than 400" "fields 232 250 56 400"
+drag 243 20
+expect "and the name keeps 160" "fields 160 322 56 400"
+from_here; "$pointer" 1280 720 to 171 47 wait 60 down up down up wait 100
+expect "a double click: as it was at first" "fields 332 150 56 400"
+expect_file "from now on" "$state" "modified-width=150"
 
 timeout 10 "$bin" "$h/isles/a" >/dev/null 2>&1
 expect "the next window begins with the view chosen last" "list 'a'"

@@ -608,9 +608,11 @@ listing_add_files (BanyanListing *self)
   gtk_widget_set_vexpand (self->stack, TRUE);
 }
 
-/* SETTINGS are Banyan's, VIEW_SETTINGS those of the view it is for. */
+/* SETTINGS are Banyan's, VIEW_SETTINGS those of the view it is for; STATE has the widths of the fields of the list (NULL: it
+ * is no list). */
 GtkWidget *
-banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSettings *view_settings)
+banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSettings *view_settings,
+                    BanyanState *state)
 {
   static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
   BanyanListing *self = g_object_new (BANYAN_TYPE_LISTING, NULL);
@@ -631,7 +633,10 @@ banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSetti
   if (kind == BANYAN_LOOK_COLUMN)
     listing_add_title (self);
   else
-    self->heading = banyan_header_new (settings, self->look);
+    {
+      self->heading = banyan_header_new (settings, self->look, state);
+      g_signal_connect_object (self->heading, "resized", G_CALLBACK (listing_look_changed), self, G_CONNECT_SWAPPED);
+    }
   gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
   listing_add_files (self);
   gtk_widget_set_parent (self->stack, GTK_WIDGET (self));

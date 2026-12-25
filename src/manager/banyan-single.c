@@ -23,6 +23,7 @@ struct _BanyanSingle
   BanyanViewKind kind;
   GSettings *settings;
   GSettings *view_settings;
+  BanyanState *state;
   GFile *root;
   BanyanListing *listing; /* a child; NULL before the first folder */
   GtkWidget *gone;        /* the one before, still a child; NULL: none is */
@@ -196,7 +197,7 @@ static void
 single_replace (BanyanSingle *self, GFile *dir)
 {
   GtkWidget *before = self->listing != NULL ? GTK_WIDGET (self->listing) : NULL;
-  GtkWidget *listing = banyan_listing_new (dir, BANYAN_LOOK_LIST, self->settings, self->view_settings);
+  GtkWidget *listing = banyan_listing_new (dir, BANYAN_LOOK_LIST, self->settings, self->view_settings, self->state);
 
   gtk_widget_add_css_class (listing, "active");
   g_signal_connect_swapped (listing, "selected", G_CALLBACK (listing_selected), self);
@@ -469,6 +470,7 @@ banyan_single_dispose (GObject *object)
   g_clear_object (&self->root);
   g_clear_object (&self->settings);
   g_clear_object (&self->view_settings);
+  g_clear_object (&self->state);
   G_OBJECT_CLASS (banyan_single_parent_class)->dispose (object);
 }
 
@@ -515,12 +517,13 @@ banyan_single_init (BanyanSingle *self)
 
 /* KIND is not that of the columns; SETTINGS are Banyan's. */
 GtkWidget *
-banyan_single_new (BanyanViewKind kind, GSettings *settings)
+banyan_single_new (BanyanViewKind kind, GSettings *settings, BanyanState *state)
 {
   BanyanSingle *self = g_object_new (BANYAN_TYPE_SINGLE, NULL);
 
   self->kind = kind;
   self->settings = g_object_ref (settings);
+  self->state = g_object_ref (state);
   self->view_settings = banyan_view_settings_new (banyan_view_kind_name (kind));
   g_signal_connect_object (self->view_settings, "changed::striped-rows", G_CALLBACK (single_stripes_changed), self,
                            G_CONNECT_SWAPPED);

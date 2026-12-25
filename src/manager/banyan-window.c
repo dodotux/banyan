@@ -367,7 +367,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect (click, "pressed", G_CALLBACK (side_button_pressed), self);
   gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (click));
 
-  self->pane = banyan_pane_new (settings, places, view);
+  self->pane = banyan_pane_new (settings, places, state, view);
   self->status = banyan_status_new ();
   self->path = banyan_path_new ();
   window_update_steps (self);

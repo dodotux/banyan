@@ -22,6 +22,11 @@ typedef enum
 
 /* Between the edge of a field and its text. */
 #define BANYAN_FIELD_PAD 10
+/* How wide a field beside the name may be made. */
+#define BANYAN_FIELD_MIN 56
+#define BANYAN_FIELD_MAX 400
+/* The name gets at least so much before another field does. */
+#define BANYAN_FIELD_NAME_MIN 160
 
 typedef enum
 {
@@ -41,6 +46,7 @@ BanyanLook *banyan_look_new (BanyanLookKind kind);
 BanyanLook *banyan_look_ref (BanyanLook *self);
 void banyan_look_unref (BanyanLook *self);
 
+int banyan_field_width (BanyanField field);
 int banyan_look_icon (const BanyanLook *self);
 void banyan_fields_fill (const int *own, int room, int *widths);
 

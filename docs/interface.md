@@ -152,7 +152,7 @@ line for every key from the first day.
   | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed. The list always has the names of its fields |
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
-- **State** is not settings: the width of the sidebar lives in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised
+- **State** is not settings: the widths of the sidebar and of the fields of the list live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised
   to no one, and the size of a window, the widths of the columns and of the preview pane will.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
@@ -203,7 +203,9 @@ line for every key from the first day.
   same file selected: that is no step for "back". Who goes back to the view before and has done nothing meanwhile
   finds it as it was. Each window has its own view.
 - **The list.** A click selects, a double click goes into a folder or opens a file. A click on the name of a field
-  sorts by it, another one turns the order round. A name gets 160 pixels before the other fields get any: in a
+  sorts by it, another one turns the order round. The edge before a field is dragged to make it wider or narrower,
+  from 56 to 400 pixels, at the cost of the name; a double click there undoes that. The widths are the same in all
+  windows and are kept. A name gets 160 pixels before the other fields get any: in a
   narrow window the type goes first, then the time. A time of today or yesterday is given as such, one of this year
   with the hour, any other with the year; a link shows what it leads to; a folder has no size. The type is what the
   file turns out to be, the order goes by what its name suggests.

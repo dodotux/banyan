@@ -1,18 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * What Banyan remembers by itself from one time to the next, the width of the sidebar: no setting, but a file
+ * What Banyan remembers by itself from one time to the next, the widths of the sidebar and of the fields of the list: no setting, but a file
  * under $XDG_STATE_HOME, in a form promised to nobody (docs/interface.md, "Settings and state"). One for all
  * windows. It is read once; without it, or with one that makes no sense, everything is as at first, and when it
  * cannot be written the windows that are open go by it all the same.
  *
- * Signal: "changed".
+ * Signals: "changed", the sidebar; "fields", those of the list.
  */
 #include "banyan-state.h"
 #include "banyan-room.h"
 
 #define GROUP "window"
 #define SIDEBAR "sidebar-width"
+#define LIST "list"
+
+static const char *const field_keys[BANYAN_N_FIELDS] = {
+  [BANYAN_FIELD_MODIFIED] = "modified-width",
+  [BANYAN_FIELD_SIZE] = "size-width",
+  [BANYAN_FIELD_TYPE] = "type-width",
+};
 
 struct _BanyanState
 {
@@ -21,11 +28,13 @@ struct _BanyanState
   char *path;
   GKeyFile *file;
   int sidebar;
+  int fields[BANYAN_N_FIELDS];
 };
 
 enum
 {
   CHANGED,
+  FIELDS,
   N_SIGNALS
 };
 
@@ -42,23 +51,48 @@ banyan_state_get_sidebar (BanyanState *self)
   return self->sidebar;
 }
 
+static void
+state_write (BanyanState *self)
+{
+  g_autofree char *dir = g_path_get_dirname (self->path);
+  g_autoptr (GError) error = NULL;
+
+  g_mkdir_with_parents (dir, 0700);
+  if (!g_key_file_save_to_file (self->file, self->path, &error))
+    g_debug ("state not written: %s", error->message);
+}
+
 void
 banyan_state_set_sidebar (BanyanState *self, int width)
 {
-  g_autofree char *dir = NULL;
-  g_autoptr (GError) error = NULL;
-
   g_return_if_fail (BANYAN_IS_STATE (self));
 
   if (width == self->sidebar)
     return;
   self->sidebar = width;
   g_key_file_set_integer (self->file, GROUP, SIDEBAR, width);
-  dir = g_path_get_dirname (self->path);
-  g_mkdir_with_parents (dir, 0700);
-  if (!g_key_file_save_to_file (self->file, self->path, &error))
-    g_debug ("state not written: %s", error->message);
+  state_write (self);
   g_signal_emit (self, signals[CHANGED], 0);
+}
+
+/* How wide the fields of the list are to be, for banyan_fields_fill(). */
+const int *
+banyan_state_get_fields (BanyanState *self)
+{
+  return self->fields;
+}
+
+void
+banyan_state_set_field (BanyanState *self, BanyanField field, int width)
+{
+  g_return_if_fail (BANYAN_IS_STATE (self) && field > BANYAN_FIELD_NAME && field < BANYAN_N_FIELDS);
+
+  if (width == self->fields[field])
+    return;
+  self->fields[field] = width;
+  g_key_file_set_integer (self->file, LIST, field_keys[field], width);
+  state_write (self);
+  g_signal_emit (self, signals[FIELDS], 0);
 }
 
 static void
@@ -73,6 +107,7 @@ static void
 banyan_state_class_init (BanyanStateClass *klass)
 {
   G_OBJECT_CLASS (klass)->finalize = banyan_state_finalize;
+  signals[FIELDS] = g_signal_new ("fields", BANYAN_TYPE_STATE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
   signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_STATE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
@@ -85,6 +120,12 @@ banyan_state_init (BanyanState *self)
   self->sidebar = g_key_file_get_integer (self->file, GROUP, SIDEBAR, NULL);
   if (self->sidebar < BANYAN_SIDEBAR_ICONS || self->sidebar > BANYAN_SIDEBAR_MAX)
     self->sidebar = BANYAN_SIDEBAR_WIDTH;
+  for (int i = BANYAN_FIELD_NAME + 1; i < BANYAN_N_FIELDS; i++)
+    {
+      self->fields[i] = g_key_file_get_integer (self->file, LIST, field_keys[i], NULL);
+      if (self->fields[i] < BANYAN_FIELD_MIN || self->fields[i] > BANYAN_FIELD_MAX)
+        self->fields[i] = banyan_field_width (i);
+    }
 }
 
 BanyanState *

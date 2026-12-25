@@ -679,7 +679,7 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
 static BanyanListing *
 columns_insert (BanyanColumns *self, int i, GFile *dir)
 {
-  GtkWidget *column = banyan_listing_new (dir, BANYAN_LOOK_COLUMN, self->settings, self->view_settings);
+  GtkWidget *column = banyan_listing_new (dir, BANYAN_LOOK_COLUMN, self->settings, self->view_settings, NULL);
   GtkWidget *before = i < (int) self->chain->len ? GTK_WIDGET (column_at (self, i)) : self->scrollbar;
   Link link = { BANYAN_LISTING (column), NULL };
   GtkEventController *focus = gtk_event_controller_focus_new ();
