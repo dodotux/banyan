@@ -137,7 +137,10 @@ line for every key from the first day.
   comes, those that led nowhere are looked at again. However many links
   wait at one place of a disk, one thread waits for them; with 64 that wait at different places, the other links to
   the same disks are files until one of those is answered. A file that cannot be looked at (its disk went away) is
-  listed all the same, with no size and no time.
+  listed all the same, with no size and no time. A link goes by the size and the time of what it leads to. When that
+  is written, or something is put into a folder that is listed, nobody tells the folder they are listed in: in an order
+  by size or time it looks again when the user comes back to the window, and at once for a folder that is open in the
+  column after it and for a link to a file beside it.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
   `/org/dodotux/banyan/views/<view>/`. There is one view now, `columns`:
 

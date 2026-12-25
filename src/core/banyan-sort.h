@@ -35,6 +35,7 @@ typedef struct
 } BanyanEntry;
 
 GArray *banyan_entries_new (void);
+gboolean banyan_order_needs_facts (const BanyanOrder *order);
 
 char *banyan_sort_key (const char *name);
 int banyan_order_compare (const BanyanOrder *order,

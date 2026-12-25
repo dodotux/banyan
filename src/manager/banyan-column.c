@@ -668,6 +668,14 @@ banyan_column_lists (BanyanColumn *self, const char *name)
   return banyan_folder_find (self->folder, name, NULL);
 }
 
+/* banyan_folder_look_again(). */
+void
+banyan_column_look_again (BanyanColumn *self, const char *name)
+{
+  if (banyan_column_is_ready (self))
+    banyan_folder_look_again (self->folder, name);
+}
+
 /* The file waited for has another name now. */
 void
 banyan_column_await_instead (BanyanColumn *self, const char *old_name, const char *new_name)

@@ -30,6 +30,9 @@
  * a moment, each folder is asked for the time of its last change, and read again when that is not the one
  * it had at the last reading. This finds files that came, left or got another name; that a file grew is
  * not seen in the time of its folder, so a size may stay old until the next change.
+ *
+ * What is put into a folder in here, or written to a file a link leads to, changes the time and the size this
+ * one is sorted by, and nobody tells: whoever has a reason to think so says banyan_folder_look_again().
  */
 #include "banyan-folder.h"
 #include "banyan-links.h"
@@ -103,11 +106,12 @@ struct _BanyanFolder
 
   Job *job;
   GHashTable *changed; /* names to look at again */
+  GHashTable *stale;   /* and those that may be older than they seem, though nothing was heard of them */
   GHashTable *renamed; /* new name -> old name */
   guint n_events;
   gboolean read_again;
   gboolean self_changed; /* the folder itself was moved or deleted */
-  gboolean came_or_left; /* some of the changed names: links may lead there */
+  gboolean came_or_left; /* some of the changed names, or what links go by: links may lead there */
   guint changes_id;
   guint changes_msec;
   gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
@@ -529,6 +533,7 @@ folder_forget_changes (BanyanFolder *self)
 {
   g_clear_handle_id (&self->changes_id, g_source_remove);
   g_hash_table_remove_all (self->changed);
+  g_hash_table_remove_all (self->stale);
   g_hash_table_remove_all (self->renamed);
   self->n_events = 0;
   self->read_again = FALSE;
@@ -686,6 +691,9 @@ folder_probe (BanyanFolder *self)
 
   self->job = job_new (self);
   self->job->probes = banyan_probes_new ();
+  g_hash_table_iter_init (&iter, self->stale);
+  while (g_hash_table_iter_next (&iter, &name, NULL))
+    g_hash_table_add (self->changed, g_strdup (name));
   g_hash_table_iter_init (&iter, self->changed);
   while (g_hash_table_iter_next (&iter, &name, NULL))
     {
@@ -965,7 +973,7 @@ folder_schedule_changes (BanyanFolder *self)
 
   if (self->job != NULL || self->changes_id != 0)
     return;
-  if (g_hash_table_size (self->changed) == 0 && !self->read_again)
+  if (g_hash_table_size (self->changed) == 0 && g_hash_table_size (self->stale) == 0 && !self->read_again)
     {
       if (self->check)
         folder_check (self);
@@ -1027,7 +1035,9 @@ folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileM
   if (event == G_FILE_MONITOR_EVENT_CHANGED || event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
     return;
   self->n_events++;
-  if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
+  /* For a link that leads there it is another size and time, too. */
+  if ((event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
+      || banyan_order_needs_facts (&self->order))
     self->came_or_left = TRUE;
   folder_note_change (self, file);
   folder_note_change (self, other);
@@ -1371,6 +1381,7 @@ banyan_folder_finalize (GObject *object)
   g_ptr_array_unref (self->all);
   g_ptr_array_unref (self->details_queue);
   g_hash_table_unref (self->changed);
+  g_hash_table_unref (self->stale);
   g_hash_table_unref (self->renamed);
   g_ptr_array_unref (self->walks);
   g_hash_table_unref (self->links_open);
@@ -1415,6 +1426,7 @@ banyan_folder_init (BanyanFolder *self)
   self->shown = g_ptr_array_new ();
   self->details_queue = g_ptr_array_new_with_free_func (g_object_unref);
   self->changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  self->stale = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   self->walks = g_ptr_array_new_with_free_func ((GDestroyNotify) banyan_walk_drop);
   self->links_open = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
@@ -1481,6 +1493,35 @@ banyan_folder_reload (BanyanFolder *self)
   folder_watch_and_read (self);
 }
 
+/* NAME, a folder in here or a link, may have another size or time by now, and this folder is not told of
+ * that; NULL: any of them may. The disk is asked, when the order goes by it. */
+void
+banyan_folder_look_again (BanyanFolder *self, const char *name)
+{
+  g_return_if_fail (BANYAN_IS_FOLDER (self));
+
+  /* What is being read is read as it is now. */
+  if (self->state != BANYAN_FOLDER_READY || !banyan_order_needs_facts (&self->order))
+    return;
+  for (guint i = 0; i < self->all->len; i++)
+    {
+      BanyanFile *file = self->all->pdata[i];
+      gboolean link = banyan_kind_is_link (banyan_file_get_kind (file));
+
+      if ((!link && !banyan_file_is_folder (file)) || (name != NULL && strcmp (banyan_file_get_name (file), name) != 0))
+        continue;
+      if (link)
+        g_hash_table_replace (self->links_queue, g_strdup (banyan_file_get_name (file)), GINT_TO_POINTER (banyan_file_is_wanted (file)));
+      else
+        {
+          g_hash_table_add (self->stale, g_strdup (banyan_file_get_name (file)));
+          self->came_or_left = TRUE;
+        }
+    }
+  folder_ask_links (self);
+  folder_schedule_changes (self);
+}
+
 GFile *
 banyan_folder_get_dir (BanyanFolder *self)
 {
@@ -1504,7 +1545,8 @@ banyan_folder_get_error (BanyanFolder *self)
 gboolean
 banyan_folder_is_settled (BanyanFolder *self)
 {
-  return self->job == NULL && (self->watch_job == NULL || !self->loaded) && g_hash_table_size (self->changed) == 0 && !self->read_again;
+  return self->job == NULL && (self->watch_job == NULL || !self->loaded) && g_hash_table_size (self->changed) == 0
+         && g_hash_table_size (self->stale) == 0 && !self->read_again;
 }
 
 /* The files the folder holds and the model does not give out. */

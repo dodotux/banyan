@@ -15,6 +15,7 @@ GtkWidget *banyan_column_new (GFile *dir, GSettings *settings, GSettings *view_s
 
 GFile *banyan_column_get_dir (BanyanColumn *self);
 void banyan_column_update_title (BanyanColumn *self);
+void banyan_column_look_again (BanyanColumn *self, const char *name);
 void banyan_column_move (BanyanColumn *self, GFile *dir);
 gboolean banyan_column_is_ready (BanyanColumn *self);
 gboolean banyan_column_is_settled (BanyanColumn *self);

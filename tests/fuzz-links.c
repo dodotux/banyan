@@ -6,7 +6,7 @@
  * disk is silent; only for the threads that go the ways of links, or the folders themselves could not be read. What
  * must hold after each round:
  *
- *   right     a link whose way touches no silent disk is what the kernel says
+ *   right     a link whose way touches no silent disk is what the kernel says, and as large when they go by size
  *   quiet     nothing is asked while nothing happens
  *   bounded   to read the folders again, or to connect some other disk, adds no thread that waits
  *   recovery  once the disks are there and answer all links are right, with nothing done in the folders
@@ -307,6 +307,27 @@ point_link (int home, int i)
   point (path, target);
 }
 
+/* A file links lead to gets another size. */
+static void
+write_target (void)
+{
+  int where = roll (N_DISKS + 1), size = 1 + roll (9);
+  const char *disk = where < N_DISKS ? disk_names[where] : "local";
+  g_autofree char *path = g_strdup_printf ("%s/%s/%sf%d", root, disk, roll (2) ? "s/" : "", roll (2));
+
+  if (where < N_DISKS && disks[where].gone)
+    return;
+  tell ("write:%s=%d ", path + strlen (root) + 1, size);
+  /* In place: another file would be another change. */
+  {
+    int file = open (path, O_WRONLY | O_TRUNC);
+
+    g_assert_no_errno (file < 0 ? -1 : 0);
+    g_assert_cmpint (syscall (SYS_write, file, "123456789", size), ==, size);
+    close (file);
+  }
+}
+
 /* A link on the way of others, in a folder that is not open. */
 static void
 point_via (int i)
@@ -334,6 +355,9 @@ open_folder (int i)
   tell ("open%d:%s ", i, homes[home_of[i]]);
   g_clear_object (&folders[i]);
   folders[i] = banyan_folder_new (dir);
+  /* The size is what is checked: mostly they go by that. */
+  if (roll (4) > 0)
+    g_object_set (folders[i], "sort-by", BANYAN_SORT_SIZE, NULL);
   banyan_folder_load (folders[i]);
 }
 
@@ -344,6 +368,15 @@ reload (void)
   for (int i = 0; i < N_FOLDERS; i++)
     if (folders[i] != NULL)
       banyan_folder_reload (folders[i]);
+}
+
+static void
+look_again (void)
+{
+  tell ("look ");
+  for (int i = 0; i < N_FOLDERS; i++)
+    if (folders[i] != NULL)
+      banyan_folder_look_again (folders[i], NULL);
 }
 
 static void
@@ -408,7 +441,7 @@ do_something (gboolean *unseen)
 {
   int i = roll (N_DISKS);
 
-  switch (roll (14))
+  switch (roll (17))
     {
     case 0:
     case 1:
@@ -446,8 +479,12 @@ do_something (gboolean *unseen)
       i = roll (N_FOLDERS);
       if (folders[i] != NULL)
         {
-          tell ("sort%d ", i);
-          g_object_set (folders[i], "sort-by", roll (4), "sort-reversed", roll (2), NULL);
+          static const BanyanSortBy orders[] = { BANYAN_SORT_SIZE, BANYAN_SORT_SIZE, BANYAN_SORT_SIZE, BANYAN_SORT_NAME,
+                                                 BANYAN_SORT_MODIFIED, BANYAN_SORT_TYPE };
+          BanyanSortBy by = orders[roll (G_N_ELEMENTS (orders))];
+
+          tell ("sort%d:%d ", i, by);
+          g_object_set (folders[i], "sort-by", by, "sort-reversed", roll (2), NULL);
         }
       break;
     case 11:
@@ -457,6 +494,13 @@ do_something (gboolean *unseen)
       disconnect (i % N_MOUNTS);
       /* What was there before is not looked at again for that. */
       *unseen = TRUE;
+      break;
+    case 13:
+    case 14:
+      write_target ();
+      break;
+    case 15:
+      look_again ();
       break;
     default:
       reload ();
@@ -491,6 +535,15 @@ find_wrong (void)
           kind = S_ISDIR (status.st_mode) ? BANYAN_KIND_LINK_FOLDER : BANYAN_KIND_LINK_FILE;
         if (banyan_folder_find (folders[i], name, &position))
           file = g_list_model_get_item (G_LIST_MODEL (folders[i]), position);
+        if (file != NULL && kind == BANYAN_KIND_LINK_FILE && banyan_file_get_kind (file) == kind)
+          {
+            BanyanSortBy by;
+
+            g_object_get (folders[i], "sort-by", &by, NULL);
+            if (by == BANYAN_SORT_SIZE && banyan_file_get_facts (file)->size != status.st_size)
+              return g_strdup_printf ("folder %d: %s has the size %d, not %d", i, name, (int) banyan_file_get_facts (file)->size,
+                                      (int) status.st_size);
+          }
         if (file == NULL || banyan_file_get_kind (file) != kind)
           return g_strdup_printf ("folder %d: %s is of kind %d, not %d", i, name, file != NULL ? (int) banyan_file_get_kind (file) : -1, kind);
       }
@@ -581,6 +634,7 @@ check_bounded (void)
   for (int i = 0; i < 3; i++)
     {
       reload ();
+      look_again ();
       spin (160);
       n_sticks = (n_sticks + 1) % 5;
       tell_mounts ();
@@ -686,6 +740,8 @@ main (int argc, char **argv)
       /* Nobody is told of what changes in a folder that is not open. */
       if (unseen)
         reload ();
+      else
+        look_again ();
       check_right ("right");
       for (int i = 0; i < N_DISKS; i++)
         g_atomic_int_set (&disks[i].slow, FALSE);

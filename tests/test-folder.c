@@ -579,6 +579,96 @@ kind_in (BanyanFolder *folder, const char *name)
 }
 
 /* What a link is follows its target in the same folder. */
+/* What changes a file in another folder tells this one nothing; NAME is made in the folder of that name on the disk. */
+static void
+touch_on_disk (Fixture *f, const char *name, gsize size)
+{
+  g_autofree char *path = g_build_filename (f->disk, name, NULL);
+  g_autofree char *content = g_malloc0 (size + 1);
+
+  g_assert_true (g_file_set_contents (path, content, (gssize) size, NULL));
+}
+
+static void
+set_time (Fixture *f, const char *name, gint64 seconds)
+{
+  g_autofree char *path = g_build_filename (f->path, name, NULL);
+  struct timespec times[2] = { { .tv_sec = seconds }, { .tv_sec = seconds } };
+
+  g_assert_no_errno (utimensat (AT_FDCWD, path, times, 0));
+}
+
+/* A link goes by the size and the time of what it leads to: when that is written, here or elsewhere, and
+ * by way of another link, the link finds its place. */
+static void
+test_order_of_links (Fixture *f, gconstpointer data)
+{
+  touch (f, "a", 30);
+  touch (f, "b", 20);
+  make_link (f, "c", "l1");
+  make_link (f, "l1", "l2");
+  touch (f, "c", 10);
+  make_link_to (f, "one", "a", "z"); /* of one byte */
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_SIZE, NULL);
+  load_with_links (f);
+  WAIT_FOR (names_are (f, "z|c|l1|l2|b|a"));
+
+  touch (f, "c", 25);
+  WAIT_FOR (names_are (f, "z|b|c|l1|l2|a"));
+
+  /* Of what is written elsewhere it learns when it is told to look. */
+  touch_on_disk (f, "one/a", 40);
+  settle (300);
+  g_assert_true (names_are (f, "z|b|c|l1|l2|a"));
+  banyan_folder_look_again (f->folder, NULL);
+  WAIT_FOR (names_are (f, "b|c|l1|l2|a|z"));
+  touch_on_disk (f, "one/a", 22);
+  banyan_folder_look_again (f->folder, "z");
+  WAIT_FOR (names_are (f, "b|z|c|l1|l2|a"));
+}
+
+/* A folder goes by the time something was put into it. More of them than names that change at once make
+ * the folder be read again: these do not. */
+static void
+test_order_of_folders (Fixture *f, gconstpointer data)
+{
+  for (int i = 0; i < 150; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("f%d", i);
+
+      make_folder (f, name);
+      set_time (f, name, 1000 + i);
+    }
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_MODIFIED, "sort-reversed", TRUE, NULL);
+  load (f);
+  g_assert_cmpstr (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), ==, "f149");
+
+  touch (f, "f7/new", 1);
+  settle (300);
+  g_assert_cmpstr (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), ==, "f149");
+  g_atomic_int_set (&n_readings, 0);
+  g_atomic_pointer_set (&counted_path, f->path);
+  banyan_folder_look_again (f->folder, "f7");
+  WAIT_FOR (g_str_equal (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), "f7"));
+  touch (f, "f8/new", 1);
+  banyan_folder_look_again (f->folder, NULL);
+  WAIT_FOR (g_str_equal (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), "f8"));
+  g_assert_cmpint (g_atomic_int_get (&n_readings), ==, 0);
+
+  /* In an order that has no use for the time nobody is asked. */
+  g_atomic_pointer_set (&counted_path, NULL);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_NAME, "sort-reversed", FALSE, NULL);
+  WAIT_FOR (g_str_equal (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), "f0"));
+  WAIT_FOR (banyan_folder_is_settled (f->folder));
+  slow_times = 0;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, "f3");
+  banyan_folder_look_again (f->folder, NULL);
+  g_assert_true (banyan_folder_is_settled (f->folder));
+  settle (300);
+  g_assert_cmpint (g_atomic_int_get (&n_slow), ==, 0);
+}
+
 static void
 test_link_targets (Fixture *f, gconstpointer data)
 {
@@ -1847,15 +1937,6 @@ test_abandoned (Fixture *f, gconstpointer data)
   g_assert_cmpuint (f->n_signals, ==, 0);
 }
 
-static void
-set_time (Fixture *f, const char *name, gint64 seconds)
-{
-  g_autofree char *path = g_build_filename (f->path, name, NULL);
-  struct timespec times[2] = { { .tv_sec = seconds }, { .tv_sec = seconds } };
-
-  g_assert_no_errno (utimensat (AT_FDCWD, path, times, 0));
-}
-
 /* A reading given up for a new order still waits for the disk; meanwhile a file it knows gets another
  * name. Under AddressSanitizer this fails if the reading looks at the old one. */
 static void
@@ -2242,6 +2323,8 @@ main (int argc, char **argv)
   ADD ("missing", test_missing);
   ADD ("denied", test_denied);
   ADD ("order", test_order);
+  ADD ("order-of-links", test_order_of_links);
+  ADD ("order-of-folders", test_order_of_folders);
   ADD ("changes", test_changes);
   ADD ("folder-gone", test_folder_gone);
   ADD ("moved", test_moved);

@@ -118,6 +118,15 @@ banyan_view_retitle (BanyanView *self)
   BANYAN_VIEW_GET_IFACE (self)->retitle (self);
 }
 
+/* The user is back: what the folders in sight were not told of is looked at now. */
+void
+banyan_view_refresh (BanyanView *self)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->refresh (self);
+}
+
 void
 banyan_view_changed (BanyanView *self, BanyanChange how)
 {

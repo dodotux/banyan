@@ -582,6 +582,15 @@ columns_look_again (BanyanColumns *self, BanyanColumn *column)
 static void
 column_updated (BanyanColumns *self, BanyanColumn *column)
 {
+  BanyanColumn *before = column_at (self, index_of (self, column) - 1);
+
+  /* Something was put into the folder, or taken out: its time is another one, which the folder it is in is not told of. */
+  if (before != NULL)
+    {
+      g_autofree char *name = g_file_get_basename (banyan_column_get_dir (column));
+
+      banyan_column_look_again (before, name);
+    }
   self->by_disk = TRUE;
   columns_look_again (self, column);
   self->by_disk = FALSE;
@@ -1184,8 +1193,18 @@ banyan_columns_retitle (BanyanView *view)
 }
 
 static void
+banyan_columns_refresh (BanyanView *view)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  for (guint i = 0; i < self->chain->len; i++)
+    banyan_column_look_again (column_at (self, (int) i), NULL);
+}
+
+static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
+  iface->refresh = banyan_columns_refresh;
   iface->retitle = banyan_columns_retitle;
   iface->disk = banyan_columns_disk;
   iface->open = banyan_columns_open;

@@ -356,6 +356,15 @@ banyan_pane_dup_folder (BanyanPane *self)
   return g_file_get_child (active, banyan_file_get_name (file));
 }
 
+/* The user is back in the window. */
+void
+banyan_pane_refresh (BanyanPane *self)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  banyan_view_refresh (BANYAN_VIEW (self->view));
+}
+
 /* Something the user asked for did not happen, and this is why. */
 void
 banyan_pane_say (BanyanPane *self, const char *text)

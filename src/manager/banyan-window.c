@@ -257,6 +257,7 @@ window_is_active (BanyanWindow *self)
     return;
   banyan_status_refresh (BANYAN_STATUS (self->status));
   banyan_places_refresh (self->places);
+  banyan_pane_refresh (BANYAN_PANE (self->pane));
 }
 
 static void

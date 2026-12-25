@@ -35,7 +35,7 @@ sh = find_program('sh')
 test('cli', sh, args: [files('cli.sh'), banyan], timeout: 60)
 # Leaks of libraries that are not ours (each with its reason in lsan.supp); read only by a build with
 # the sanitizers.
-foreach name : ['window', 'browse', 'columns', 'follow', 'above', 'bar', 'history', 'toolbar']
+foreach name : ['window', 'browse', 'columns', 'follow', 'above', 'bar', 'history', 'toolbar', 'order']
   test(name, sh, args: [files(name + '.sh'), banyan], timeout: 180,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
       'GSETTINGS_SCHEMA_DIR=' + schema_dir])

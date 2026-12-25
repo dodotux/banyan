@@ -21,6 +21,7 @@ GFile *banyan_pane_get_root (BanyanPane *self);
 GFile *banyan_pane_get_dir (BanyanPane *self);
 GtkSelectionModel *banyan_pane_get_selection (BanyanPane *self);
 GFile *banyan_pane_dup_folder (BanyanPane *self);
+void banyan_pane_refresh (BanyanPane *self);
 void banyan_pane_say (BanyanPane *self, const char *text);
 void banyan_pane_slide (BanyanPane *self, int from, int to, double done);
 

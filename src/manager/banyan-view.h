@@ -26,6 +26,7 @@ struct _BanyanViewInterface
   void (*slide) (BanyanView *self, int from, int to, double done);
   void (*disk) (BanyanView *self, GFile *root, const char *gone);
   void (*retitle) (BanyanView *self);
+  void (*refresh) (BanyanView *self);
 };
 
 void banyan_view_open (BanyanView *self, const BanyanPlace *place);
@@ -37,6 +38,7 @@ void banyan_view_take_focus (BanyanView *self);
 void banyan_view_slide (BanyanView *self, int from, int to, double done);
 void banyan_view_disk (BanyanView *self, GFile *root, const char *gone);
 void banyan_view_retitle (BanyanView *self);
+void banyan_view_refresh (BanyanView *self);
 
 /* For the views. */
 void banyan_view_changed (BanyanView *self, BanyanChange how);

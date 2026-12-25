@@ -33,6 +33,13 @@ banyan_entries_new (void)
   return entries;
 }
 
+/* Whether ORDER goes by what the disk has to be asked for file by file, the size or the time. */
+gboolean
+banyan_order_needs_facts (const BanyanOrder *order)
+{
+  return order->by == BANYAN_SORT_SIZE || order->by == BANYAN_SORT_MODIFIED;
+}
+
 char *
 banyan_sort_key (const char *name)
 {

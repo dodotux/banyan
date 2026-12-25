@@ -26,16 +26,10 @@
 /* The farthest time that fits in microseconds, in seconds. */
 #define LAST_SECOND (G_MAXINT64 / G_USEC_PER_SEC - 1)
 
-static gboolean
-needs_facts (const BanyanOrder *order)
-{
-  return order->by == BANYAN_SORT_SIZE || order->by == BANYAN_SORT_MODIFIED;
-}
-
 static const char *
 attributes_for (const BanyanOrder *order)
 {
-  if (needs_facts (order))
+  if (banyan_order_needs_facts (order))
     return BANYAN_FACTS;
   return NAME_AND_TYPE;
 }
@@ -67,7 +61,7 @@ banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *
   gint64 seconds;
 
   facts->kind = kind_of_type (g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE));
-  if (!needs_facts (order))
+  if (!banyan_order_needs_facts (order))
     return;
   facts->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
   /* Times before 1970 are negative in there. */
@@ -80,7 +74,7 @@ banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *
 void
 banyan_facts_fit (BanyanFacts *facts, const char *name, const BanyanOrder *order)
 {
-  if (!needs_facts (order))
+  if (!banyan_order_needs_facts (order))
     facts->size = facts->modified = 0;
   facts->type = order->by == BANYAN_SORT_TYPE ? banyan_type_of_name (name, facts->kind) : NULL;
 }
@@ -238,7 +232,7 @@ banyan_read_folder (GFile *dir, const BanyanOrder *order, const BanyanKnown *kno
     }
 
   /* A file may take its time to answer: the names are shown before any is looked at. */
-  if (needs_facts (order) && failure == NULL)
+  if (banyan_order_needs_facts (order) && failure == NULL)
     {
       if (part != NULL && given < entries->len)
         give_part (entries, order, keys, part, data);
