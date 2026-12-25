@@ -6,8 +6,8 @@
 # measured on every build and compared with what is written down in tests/budget.tsv. In a session of its
 # own (tests/session.sh), under the cairo renderer, one program at a time, three times over:
 #   window       what a window on a small folder adds to an empty GTK window (budget-empty)
-#   sidebar      what the sidebar adds to it, with the standard folders and five favorites, in memory of
-#                its own alone (see below). Everything else is measured without it
+#   sidebar      what the sidebar adds to it, with the standard folders and five favorites. Everything else
+#                is measured without it. Of these two only memory of their own counts (see below)
 #   rows         what one more column adds with a folder of 250 files: the rows GTK makes for a list, 200
 #                at most, are its part of every column. The folders below are measured from there
 #   columns      what five more columns add, each with 250 files
@@ -24,10 +24,11 @@
 # empty window: a renderer without a graphics card keeps one or two of them in shared memory, each as large
 # as the window, and how many there are is up to the last frame. They are printed on a line of their own.
 #
-# Of the sidebar only anonymous memory is judged, what the program itself has written: the heap, the stacks,
-# the changed data of libraries. The pages of libraries and other files count as USS while nobody else has
-# them and as shared once somebody has, and what the sidebar adds is small beside that: the same build gave
-# 360 to 2056 KiB of USS, and 292 to 404 of anonymous memory.
+# Of the window and the sidebar only anonymous memory is judged, what the program itself has written: the heap,
+# the stacks, the changed data of libraries. The pages of libraries and other files count as USS while nobody
+# else has them and as shared once somebody has, and what these two add is small beside that: the same sidebar
+# gave 360 to 2056 KiB of USS, and 292 to 404 of anonymous memory; and a window without a sidebar gave 290 more
+# for a library that every window with one has.
 #
 # malloc is told to ask for no huge pages. On AArch64 glibc asks for them by itself (since 2.43), and the
 # kernel then fills 2 MiB where a few KiB are in use, at a moment of its own: the same Banyan weighed up
@@ -120,6 +121,8 @@ back() { : >"$w/out"; key End; wait_for "columns 'Home'"; sleep "$1"; }
 # Before any key is pressed: from the first one on some windows get the focus and others do not, and a window
 # that has had it weighs 150 KiB more.
 for run in 1 2 3; do
+	start "$empty"; wait_for "window mapped"; sleep 1.5; uss bare
+	stop
 	start "$bin"; wait_for "folder 'home' ready"; sleep 1.5; uss no-sidebar
 	stop
 	gsettings set org.dodotux.banyan sidebar true
@@ -194,7 +197,7 @@ judge() {
 	if [ "$2" -gt "$limit" ]; then bad "$1: $2 KiB, was $was: over the limit of $limit"
 	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
 }
-judge window $((window - empty_kb)) 4096
+judge window $(($(median no-sidebar-own) - $(median bare-own))) 2048
 judge sidebar $(($(median with-sidebar-own) - $(median no-sidebar-own))) 512
 judge rows $((rows - window)) 1536
 judge columns $(($(median in-five) - window)) 8192
