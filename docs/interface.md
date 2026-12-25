@@ -204,8 +204,8 @@ line for every key from the first day.
   settings above and nothing else.
 - **The views.** The *columns* show the way to a folder with the folder; the *list* the open folder alone, each file
   with the time of its last change, its size and what kind of file it is; the *icons* show it as a grid. Another view shows the same folder, with the
-  same file selected: that is no step for "back". Who goes back to the view before and has done nothing meanwhile
-  finds it as it was. Each window has its own view.
+  same file selected (the columns open it beside, when it is a folder): that is no step for "back". Until the user
+  does something in it, any other view shows the same place too, and the one before is as it was. Each window has its own view.
 - **In the list and among icons** a click selects, a double click goes into a folder or opens a file.
 - **The icons** stand as many in a row as there is room for, each with up to two lines of its name; a longer one is
   cut in the middle. They are those of the file's type: there are no thumbnails yet.

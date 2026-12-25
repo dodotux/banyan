@@ -92,7 +92,17 @@ of_view() {
 	expect "$view: a double click goes into a folder" "path 'Home/isles/b'" "says 'Folder is empty'"
 	sleep 0.2; from_here; key BackSpace
 	expect "$view: Backspace goes to the one above, where it is selected" "path 'Home/isles'" "selected 'b'"
-	sleep 0.3; from_here; key Home
+	sleep 0.3; from_here; ctrl 3
+	expect "$view: the columns open the folder that is selected" "path 'Home/isles/b'"
+	sleep 0.4; from_here; ctrl "$number"
+	expect "$view: which it was not here" "path 'Home/isles'" "selected 'b'"
+	from_here; ctrl 3; sleep 0.4; back
+	expect "$view: back in the columns" "path 'Home/isles/b'"
+	sleep 0.4; from_here; back
+	expect "$view: and to the folder that one was opened from" "path 'Home/isles'"
+	sleep 0.6; refuse "$view: which does not open it again" "path 'Home/isles/b'"
+	from_here; ctrl "$number"; sleep 0.4; go "~/isles/b"; sleep 0.3; from_here; key BackSpace; sleep 0.4
+	from_here; key Home
 	expect "$view: Home selects the first" "selected 'a'"
 	from_here; key Return
 	expect "$view: Enter goes into a folder, to its first file" "path 'Home/isles/a'" "selected 'deep'"

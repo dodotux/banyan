@@ -24,7 +24,11 @@ struct _BanyanPane
   BanyanState *state;
   GtkWidget *view;
   BanyanViewKind kind;
-  BanyanPlace *left; /* owned; where the view before this one was; NULL: there was none */
+  /* The view was changed and the user has done nothing since: this is where that was done, whatever the views make of
+   * it (a folder selected in the list is open in the columns). Any other view shows the same place, and the history
+   * knows nothing of it. Owned; NULL: the user has gone on. */
+  BanyanPlace *unmoved;
+  gboolean changing; /* the view */
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
   GtkWidget *message_button; /* shows hidden files */
@@ -405,6 +409,8 @@ static void
 pane_moved (BanyanPane *self, GFile *from, GFile *to)
 {
   banyan_history_move (self->history, from, to);
+  if (self->unmoved != NULL)
+    banyan_place_move (self->unmoved, from, to);
 }
 
 gboolean
@@ -430,6 +436,9 @@ banyan_pane_step (BanyanPane *self, int by)
   there = banyan_history_step (self->history, by);
   /* The history changes while the view goes there. */
   place = banyan_place_copy (there);
+  /* Back from a folder to the one it is in: with the first one open beside it nobody would see a difference. */
+  if (self->kind == BANYAN_VIEW_KIND_COLUMNS && place->selected_opens)
+    g_clear_pointer (&place->selected, g_free);
   banyan_view_open (BANYAN_VIEW (self->view), place);
 }
 
@@ -437,10 +446,20 @@ static void
 pane_changed (BanyanPane *self, int how)
 {
   g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
+  gboolean by_user = how == BANYAN_CHANGE_GO || how == BANYAN_CHANGE_WALK;
 
+  /* The view that was chosen comes to where the user is, now or when the folder is read. */
+  if (self->changing
+      || (self->unmoved != NULL && !by_user
+          && (g_file_equal (place->dir, self->unmoved->dir) || g_file_has_prefix (place->dir, self->unmoved->dir))))
+    {
+      g_signal_emit (self, signals[CHANGED], 0);
+      return;
+    }
+  g_clear_pointer (&self->unmoved, banyan_place_free);
   banyan_history_visit (self->history, place, (BanyanChange) how);
   /* The user went on: what was still being looked at is not wanted any more, nor what was said. */
-  if (how == BANYAN_CHANGE_GO || how == BANYAN_CHANGE_WALK)
+  if (by_user)
     {
       pane_forget_location (self);
       pane_say (self, NULL);
@@ -547,7 +566,7 @@ banyan_pane_dispose (GObject *object)
 static void
 banyan_pane_finalize (GObject *object)
 {
-  g_clear_pointer (&BANYAN_PANE (object)->left, banyan_place_free);
+  g_clear_pointer (&BANYAN_PANE (object)->unmoved, banyan_place_free);
   banyan_history_free (BANYAN_PANE (object)->history);
   G_OBJECT_CLASS (banyan_pane_parent_class)->finalize (object);
 }
@@ -591,13 +610,11 @@ pane_view_new (BanyanPane *self)
   return view;
 }
 
-/* The same folder in another view, with the same file selected. Who goes back to the view before, and has done
- * nothing here, finds it as it was. */
+/* The same folder in another view, with the same file selected. Who has done nothing there finds the view before, or
+ * a third one, at the same place. */
 void
 banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
 {
-  g_autoptr (BanyanPlace) place = NULL;
-  g_autoptr (BanyanPlace) back = NULL;
   GtkWidget *before;
 
   g_return_if_fail (BANYAN_IS_PANE (self));
@@ -605,26 +622,22 @@ banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
   if (kind == self->kind)
     return;
   before = self->view;
-  place = banyan_view_get_place (BANYAN_VIEW (before));
-  back = g_steal_pointer (&self->left);
-  if (place != NULL)
+  if (self->unmoved == NULL)
     {
       pane_leaving (self);
-      self->left = banyan_place_copy (place);
-      if (back != NULL && back->seen_in == kind && g_file_equal (back->dir, place->dir)
-          && g_strcmp0 (back->selected, place->selected) == 0)
-        {
-          banyan_place_free (place);
-          place = g_steal_pointer (&back);
-        }
+      self->unmoved = banyan_view_get_place (BANYAN_VIEW (before));
     }
   self->kind = kind;
   self->view = pane_view_new (self);
   gtk_widget_insert_after (self->view, GTK_WIDGET (self), before);
   g_signal_handlers_disconnect_by_data (before, self);
   /* It takes the focus before the other one goes. */
-  if (place != NULL)
-    banyan_view_open (BANYAN_VIEW (self->view), place);
+  if (self->unmoved != NULL)
+    {
+      self->changing = TRUE;
+      banyan_view_open (BANYAN_VIEW (self->view), self->unmoved);
+      self->changing = FALSE;
+    }
   gtk_widget_unparent (before);
 }
 

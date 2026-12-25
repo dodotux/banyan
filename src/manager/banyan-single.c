@@ -323,12 +323,15 @@ banyan_single_get_place (BanyanView *view)
 {
   BanyanSingle *self = BANYAN_SINGLE (view);
   g_autofree char *selected = NULL;
+  g_autoptr (BanyanFile) file = NULL;
   BanyanPlace *place;
 
   if (self->listing == NULL)
     return NULL;
+  file = banyan_listing_get_selected (self->listing);
   selected = banyan_listing_dup_selected_name (self->listing);
   place = banyan_place_new (self->root, banyan_listing_get_dir (self->listing), selected);
+  place->selected_opens = file != NULL && (banyan_file_is_folder (file) || banyan_file_get_kind (file) == BANYAN_KIND_LINK);
   place->seen_in = self->kind;
   place->offsets[place->n_offsets++] = banyan_listing_get_offset (self->listing);
   return place;
