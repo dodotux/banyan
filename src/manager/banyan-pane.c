@@ -29,8 +29,7 @@ struct _BanyanPane
    * knows nothing of it. Owned; NULL: the user has gone on. */
   BanyanPlace *unmoved;
   gboolean changing; /* the view */
-  GFile *gone_root;  /* the disk that went from under the view the last time, by its top folder; NULL: none has */
-  char *gone_name;
+  GPtrArray *away;   /* Away: the disks that went while the pane was there and are not back, the last one last */
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
   GtkWidget *message_button; /* shows hidden files */
@@ -38,6 +37,12 @@ struct _BanyanPane
   GFile *hidden;             /* a file that was asked for and is not shown; NULL: none */
   GCancellable *cancellable; /* of the location being looked at */
 };
+
+typedef struct
+{
+  GFile *root;
+  char *name;
+} Away;
 
 enum
 {
@@ -291,24 +296,42 @@ banyan_pane_connect (BanyanPane *self, const char *id)
 }
 
 static void
+away_free (gpointer data)
+{
+  Away *away = data;
+
+  g_object_unref (away->root);
+  g_free (away->name);
+  g_free (away);
+}
+
+static void
+pane_forget_away (BanyanPane *self, GFile *root)
+{
+  for (guint i = self->away->len; i-- > 0;)
+    if (g_file_equal (((Away *) self->away->pdata[i])->root, root))
+      g_ptr_array_remove_index (self->away, i);
+}
+
+static void
 disk_gone (BanyanPane *self, const char *name, GFile *root)
 {
-  GFile *dir = self->view != NULL ? banyan_view_get_dir (BANYAN_VIEW (self->view)) : NULL;
+  Away *away;
 
-  if (dir == NULL)
+  if (self->view == NULL)
     return;
-  /* For the next view, which has not been there. */
-  if (g_file_equal (dir, root) || g_file_has_prefix (dir, root))
-    {
-      g_set_object (&self->gone_root, root);
-      g_set_str (&self->gone_name, name);
-    }
+  pane_forget_away (self, root);
+  away = g_new (Away, 1);
+  away->root = g_object_ref (root);
+  away->name = g_strdup (name);
+  g_ptr_array_add (self->away, away);
   banyan_view_disk (BANYAN_VIEW (self->view), root, name);
 }
 
 static void
 disk_came (BanyanPane *self, GFile *root)
 {
+  pane_forget_away (self, root);
   if (self->view != NULL)
     banyan_view_disk (BANYAN_VIEW (self->view), root, NULL);
 }
@@ -400,10 +423,31 @@ banyan_pane_slide (BanyanPane *self, int from, int to, double done)
   banyan_view_slide (BANYAN_VIEW (self->view), from, to, done);
 }
 
+/* Where the user is, for the history. A view knows only that a folder cannot be found, or that it was told of its disk:
+ * whether the disk is away is known here, and what is on it was not deleted. What was selected there the view keeps to
+ * itself, to have it again when the disk is back: as a step it would lead on into a folder of that name. */
+static BanyanPlace *
+pane_dup_place (BanyanPane *self)
+{
+  BanyanPlace *place = banyan_view_get_place (BANYAN_VIEW (self->view));
+
+  if (place == NULL)
+    return NULL;
+  if (place->disk_gone)
+    g_clear_pointer (&place->selected, g_free);
+  for (guint i = 0; i < self->away->len && place->gone; i++)
+    {
+      GFile *root = ((Away *) self->away->pdata[i])->root;
+
+      place->gone = !(g_file_equal (place->dir, root) || g_file_has_prefix (place->dir, root));
+    }
+  return place;
+}
+
 static void
 pane_leaving (BanyanPane *self)
 {
-  g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
+  g_autoptr (BanyanPlace) place = pane_dup_place (self);
 
   double far = 0;
 
@@ -456,7 +500,7 @@ banyan_pane_step (BanyanPane *self, int by)
 static void
 pane_changed (BanyanPane *self, int how)
 {
-  g_autoptr (BanyanPlace) place = banyan_view_get_place (BANYAN_VIEW (self->view));
+  g_autoptr (BanyanPlace) place = pane_dup_place (self);
   gboolean by_user = how == BANYAN_CHANGE_GO || how == BANYAN_CHANGE_WALK;
 
   /* The view that was chosen comes to where the user is, now or when the folder is read. What the user opened there
@@ -569,8 +613,6 @@ banyan_pane_dispose (GObject *object)
   while ((menu = gtk_widget_get_first_child (GTK_WIDGET (self))) != NULL)
     gtk_widget_unparent (menu);
   g_clear_object (&self->hidden);
-  g_clear_object (&self->gone_root);
-  g_clear_pointer (&self->gone_name, g_free);
   g_clear_object (&self->places);
   g_clear_object (&self->state);
   g_clear_object (&self->settings);
@@ -581,6 +623,7 @@ static void
 banyan_pane_finalize (GObject *object)
 {
   g_clear_pointer (&BANYAN_PANE (object)->unmoved, banyan_place_free);
+  g_ptr_array_unref (BANYAN_PANE (object)->away);
   banyan_history_free (BANYAN_PANE (object)->history);
   G_OBJECT_CLASS (banyan_pane_parent_class)->finalize (object);
 }
@@ -604,6 +647,7 @@ static void
 banyan_pane_init (BanyanPane *self)
 {
   self->history = banyan_history_new ();
+  self->away = g_ptr_array_new_with_free_func (away_free);
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
                                   GTK_ORIENTATION_VERTICAL);
 }
@@ -652,8 +696,13 @@ banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind)
     {
       self->changing = TRUE;
       banyan_view_open (BANYAN_VIEW (self->view), self->unmoved);
-      if (place->disk_gone && self->gone_root != NULL)
-        banyan_view_disk (BANYAN_VIEW (self->view), self->gone_root, self->gone_name);
+      /* It has not been told. */
+      for (guint i = 0; i < self->away->len && place->disk_gone; i++)
+        {
+          const Away *away = self->away->pdata[i];
+
+          banyan_view_disk (BANYAN_VIEW (self->view), away->root, away->name);
+        }
       self->changing = FALSE;
     }
   gtk_widget_unparent (before);

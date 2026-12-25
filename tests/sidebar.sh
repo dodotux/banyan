@@ -194,6 +194,23 @@ from_here; ctrl 3; sleep 0.5; point 320 347; click
 expect "trying again in a view that has read nothing yet" "folder 'away' ready: 1 files"
 cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.5
 
+step() { from_here; wtype -s 50 -M alt -k "$1" -m alt -s 30; }
+from_here; grep -v Away "$w/disks.all" >"$FAKE_DISKS"
+expect "a folder of it is open when it goes" "says '“Away” is not connected'"
+visit Downloads
+expect "the user leaves" "path 'Downloads'"
+cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.5; step Left
+expect "and it is back: so is the user" "path 'Away'"
+sleep 0.5; refuse "without going further than that" "path 'Away/a'"
+step Right
+expect "and forward again" "path 'Downloads'"
+grep -v Away "$w/disks.all" >"$FAKE_DISKS"; sleep 0.3; rm -r "$w/away"; step Left
+expect "back to a disk that is not there" "path 'Away'" "says 'This folder is no longer here'"
+sleep 0.3; step Left; sleep 0.3
+mkdir -p "$w/away/a/b"; cp "$w/disks.back" "$FAKE_DISKS"; sleep 0.5; step Right
+expect "which is no deleted folder: once it is there it is a step as before" "path 'Away'"
+sleep 0.3
+
 # The system tells of a disk a moment after it is connected, and the folder is open by then.
 { cat "$w/disks.back"; printf 'e Slow u5 late %s\nf Locked u6 denied /z\n' "$w/1f3d5-code"; } >"$FAKE_DISKS"
 expect "two more disks" "Mute! Slow! Locked!"
