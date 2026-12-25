@@ -10,6 +10,11 @@ x86_64	folder-10k	1744
 x86_64	after-10k	344
 x86_64	folder-100k	16340
 x86_64	after-100k	1756
+x86_64	list	5352
+x86_64	icons	5252
+x86_64	list-100k	16024
+x86_64	icons-100k	16148
+x86_64	switched	284
 aarch64	window	1740
 aarch64	sidebar	440
 aarch64	rows	1212
@@ -18,3 +23,8 @@ aarch64	folder-10k	1660
 aarch64	after-10k	232
 aarch64	folder-100k	16184
 aarch64	after-100k	1392
+aarch64	list	4876
+aarch64	icons	4944
+aarch64	list-100k	16040
+aarch64	icons-100k	16120
+aarch64	switched	364
