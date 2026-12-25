@@ -213,6 +213,7 @@ single_replace (BanyanSingle *self, GFile *dir)
   /* The focus first: from a widget that goes GTK would take it anywhere. */
   banyan_listing_take_focus (self->listing, FALSE);
   gtk_widget_set_child_visible (before, FALSE);
+  g_clear_handle_id (&self->gone_id, g_source_remove);
   drop_gone (self);
   self->gone = before;
   /* Before anything else the user does. */
