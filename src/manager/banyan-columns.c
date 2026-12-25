@@ -14,17 +14,14 @@
  */
 #include "banyan-columns.h"
 #include "banyan-above.h"
-#include "banyan-cell.h"
-#include "banyan-column.h"
-#include "banyan-drag.h"
+#include "banyan-listing.h"
+#include "banyan-grip.h"
 #include "banyan-widths.h"
 
 /* An arrow held down: files selected closer together than this are passed by, and the folder of the last
  * one opens when the key has rested for so long. */
 #define HELD_USEC (150 * 1000)
 #define REST_MSEC 120
-/* Letters typed closer together than this are of one name. */
-#define TYPED_USEC (1000 * 1000)
 /* The way of the columns to where the active one is seen. */
 #define SLIDE_USEC (160 * 1000)
 /* So close to the edge of a column the pointer takes hold of it. */
@@ -33,7 +30,7 @@
 
 typedef struct
 {
-  BanyanColumn *column; /* a child of the view */
+  BanyanListing *column; /* a child of the view */
   BanyanFile *file;     /* owned; its folder in the column before; NULL: not found there (yet) */
 } Link;
 
@@ -57,9 +54,6 @@ struct _BanyanColumns
   gboolean arriving; /* or from a folder that is read at last */
   BanyanFile *link;      /* owned; the user has selected this one, and what it leads to is not known yet */
   BanyanChange link_how; /* by going there, or on the way through the files */
-
-  GString *typed; /* the beginning of a name */
-  gint64 typed_time;
 
   BanyanWidths widths;
   int drag_column; /* -1: none */
@@ -90,7 +84,7 @@ link_at (BanyanColumns *self, int i)
   return i >= 0 && i < (int) self->chain->len ? &g_array_index (self->chain, Link, i) : NULL;
 }
 
-static BanyanColumn *
+static BanyanListing *
 column_at (BanyanColumns *self, int i)
 {
   Link *link = link_at (self, i);
@@ -99,7 +93,7 @@ column_at (BanyanColumns *self, int i)
 }
 
 static int
-index_of (BanyanColumns *self, BanyanColumn *column)
+index_of (BanyanColumns *self, BanyanListing *column)
 {
   for (guint i = 0; i < self->chain->len; i++)
     if (column_at (self, (int) i) == column)
@@ -128,7 +122,7 @@ columns_say (BanyanColumns *self)
 
   for (guint i = 0; i < self->chain->len; i++)
     {
-      g_autofree char *title = banyan_dir_title (banyan_column_get_dir (column_at (self, (int) i)));
+      g_autofree char *title = banyan_dir_title (banyan_listing_get_dir (column_at (self, (int) i)));
 
       g_string_append_printf (way, "%s%s", i > 0 ? "/" : "", title);
     }
@@ -138,7 +132,7 @@ columns_say (BanyanColumns *self)
 static void
 columns_changed (BanyanColumns *self, BanyanChange how)
 {
-  banyan_above_set (self->above, banyan_column_get_dir (column_at (self, 0)));
+  banyan_above_set (self->above, banyan_listing_get_dir (column_at (self, 0)));
   columns_say (self);
   banyan_view_changed (BANYAN_VIEW (self), how);
 }
@@ -408,7 +402,7 @@ columns_set_active (BanyanColumns *self, int i)
 {
   if (i != self->active && link_at (self, i) != NULL)
     {
-      g_autofree char *title = banyan_dir_title (banyan_column_get_dir (column_at (self, i)));
+      g_autofree char *title = banyan_dir_title (banyan_listing_get_dir (column_at (self, i)));
 
       g_debug ("active '%s'", title);
     }
@@ -426,7 +420,7 @@ columns_focus (BanyanColumns *self, int i, gboolean select_first)
   columns_set_active (self, i);
   /* It has to be on the screen to take the focus. */
   gtk_widget_set_child_visible (GTK_WIDGET (column_at (self, i)), TRUE);
-  banyan_column_take_focus (column_at (self, i), select_first);
+  banyan_listing_take_focus (column_at (self, i), select_first);
 }
 
 static void
@@ -485,9 +479,9 @@ columns_cut (BanyanColumns *self, int n)
 }
 
 static gboolean
-is_child (BanyanColumn *column, BanyanFile *file, GFile *dir)
+is_child (BanyanListing *column, BanyanFile *file, GFile *dir)
 {
-  g_autoptr (GFile) child = g_file_get_child (banyan_column_get_dir (column), banyan_file_get_name (file));
+  g_autoptr (GFile) child = g_file_get_child (banyan_listing_get_dir (column), banyan_file_get_name (file));
 
   return g_file_equal (child, dir);
 }
@@ -498,10 +492,10 @@ columns_move (BanyanColumns *self, int i, GFile *from, GFile *to)
 {
   for (; i < (int) self->chain->len; i++)
     {
-      g_autofree char *deeper = g_file_get_relative_path (from, banyan_column_get_dir (column_at (self, i)));
+      g_autofree char *deeper = g_file_get_relative_path (from, banyan_listing_get_dir (column_at (self, i)));
       g_autoptr (GFile) dir = deeper != NULL ? g_file_resolve_relative_path (to, deeper) : g_object_ref (to);
 
-      banyan_column_move (column_at (self, i), dir);
+      banyan_listing_move (column_at (self, i), dir);
     }
   columns_changed (self, BANYAN_CHANGE_DISK);
 }
@@ -511,7 +505,7 @@ static void
 above_moved (GFile *from, GFile *to, gpointer data)
 {
   BanyanColumns *self = data;
-  GFile *first = self->chain->len > 0 ? banyan_column_get_dir (column_at (self, 0)) : NULL;
+  GFile *first = self->chain->len > 0 ? banyan_listing_get_dir (column_at (self, 0)) : NULL;
 
   if (first == NULL)
     return;
@@ -523,25 +517,25 @@ above_moved (GFile *from, GFile *to, gpointer data)
 /* Something in COLUMN got another name. When it is the one open after it, that goes on under the new name,
  * and so do those deeper; at once, before any of them finds nothing under the old one. */
 static void
-column_renamed (BanyanColumns *self, const char *old_name, const char *new_name, BanyanColumn *column)
+column_renamed (BanyanColumns *self, const char *old_name, const char *new_name, BanyanListing *column)
 {
   int i = index_of (self, column);
-  g_autoptr (GFile) from = g_file_get_child (banyan_column_get_dir (column), old_name);
-  g_autoptr (GFile) to = g_file_get_child (banyan_column_get_dir (column), new_name);
+  g_autoptr (GFile) from = g_file_get_child (banyan_listing_get_dir (column), old_name);
+  g_autoptr (GFile) to = g_file_get_child (banyan_listing_get_dir (column), new_name);
 
   if (i < 0)
     return;
   banyan_view_moved (BANYAN_VIEW (self), from, to);
-  if (link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_column_get_dir (column_at (self, i + 1))))
+  if (link_at (self, i + 1) == NULL || !g_file_equal (from, banyan_listing_get_dir (column_at (self, i + 1))))
     return;
-  banyan_column_await_instead (column, old_name, new_name);
+  banyan_listing_await_instead (column, old_name, new_name);
   columns_move (self, i + 1, from, to);
 }
 
 /* The disk said something of a column: the folder open after it may be gone, or a file by now, and what is
  * selected may have become a folder. */
 static void
-columns_look_again (BanyanColumns *self, BanyanColumn *column)
+columns_look_again (BanyanColumns *self, BanyanListing *column)
 {
   int i = index_of (self, column);
   Link *next = link_at (self, i + 1);
@@ -549,10 +543,10 @@ columns_look_again (BanyanColumns *self, BanyanColumn *column)
 
   if (i < 0 || self->opening || columns_wait_before (self, i))
     return;
-  if (banyan_column_failed (column))
+  if (banyan_listing_failed (column))
     {
       /* One that is not there any more: the column before it knows whether it was moved or deleted. */
-      if (next != NULL && (i == 0 || !banyan_column_is_gone (column)))
+      if (next != NULL && (i == 0 || !banyan_listing_is_gone (column)))
         {
           banyan_view_leaving (BANYAN_VIEW (self));
           columns_cut (self, i + 1);
@@ -561,17 +555,17 @@ columns_look_again (BanyanColumns *self, BanyanColumn *column)
         }
       return;
     }
-  if (!banyan_column_is_ready (column))
+  if (!banyan_listing_is_ready (column))
     return;
-  selected = gtk_selection_model_get_selection (banyan_column_get_selection (column));
+  selected = gtk_selection_model_get_selection (banyan_listing_get_selection (column));
   if (next != NULL && gtk_bitset_is_empty (selected))
     {
-      g_autofree char *name = g_file_get_basename (banyan_column_get_dir (next->column));
+      g_autofree char *name = g_file_get_basename (banyan_listing_get_dir (next->column));
 
       /* The list did not have the open folder, or lost sight of it: selecting it leads to columns_follow(). */
-      if (banyan_column_lists (column, name))
+      if (banyan_listing_lists (column, name))
         {
-          banyan_column_select (column, name);
+          banyan_listing_select (column, name);
           return;
         }
     }
@@ -580,16 +574,16 @@ columns_look_again (BanyanColumns *self, BanyanColumn *column)
 }
 
 static void
-column_updated (BanyanColumns *self, BanyanColumn *column)
+column_updated (BanyanColumns *self, BanyanListing *column)
 {
-  BanyanColumn *before = column_at (self, index_of (self, column) - 1);
+  BanyanListing *before = column_at (self, index_of (self, column) - 1);
 
   /* Something was put into the folder, or taken out: its time is another one, which the folder it is in is not told of. */
   if (before != NULL)
     {
-      g_autofree char *name = g_file_get_basename (banyan_column_get_dir (column));
+      g_autofree char *name = g_file_get_basename (banyan_listing_get_dir (column));
 
-      banyan_column_look_again (before, name);
+      banyan_listing_look_again (before, name);
     }
   self->by_disk = TRUE;
   columns_look_again (self, column);
@@ -614,7 +608,7 @@ key_rested (gpointer data)
 }
 
 static void
-column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
+column_selected (BanyanColumns *self, gboolean by_user, BanyanListing *column)
 {
   gint64 now = g_get_monotonic_time ();
   gboolean held = by_user && self->by_key && now - self->selected_time < HELD_USEC;
@@ -649,20 +643,20 @@ column_selected (BanyanColumns *self, gboolean by_user, BanyanColumn *column)
 static void columns_enter (BanyanColumns *self);
 
 static void
-column_activate (BanyanColumns *self, BanyanFile *file, BanyanColumn *column)
+column_activate (BanyanColumns *self, BanyanFile *file, BanyanListing *column)
 {
-  g_autoptr (GFile) location = g_file_get_child (banyan_column_get_dir (column), banyan_file_get_name (file));
+  g_autoptr (GFile) location = g_file_get_child (banyan_listing_get_dir (column), banyan_file_get_name (file));
 
   if (banyan_file_is_folder (file))
     {
-      g_autoptr (BanyanFile) selected = banyan_column_get_selected (column);
+      g_autoptr (BanyanFile) selected = banyan_listing_get_selected (column);
 
       /* For a double click the first of the two has opened it already. */
       if (!self->by_key || columns_wait_before (self, index_of (self, column)))
         return;
       /* The focus may be on another file than the selection. */
       if (selected != file)
-        banyan_column_select (column, banyan_file_get_name (file));
+        banyan_listing_select (column, banyan_file_get_name (file));
       columns_enter (self);
     }
   else
@@ -672,7 +666,7 @@ column_activate (BanyanColumns *self, BanyanFile *file, BanyanColumn *column)
 static void
 column_focused (GtkEventController *controller, BanyanColumns *self)
 {
-  int i = index_of (self, BANYAN_COLUMN (gtk_event_controller_get_widget (controller)));
+  int i = index_of (self, BANYAN_LISTING (gtk_event_controller_get_widget (controller)));
 
   if (i < 0 || i == self->active)
     return;
@@ -682,12 +676,12 @@ column_focused (GtkEventController *controller, BanyanColumns *self)
 }
 
 /* DIR becomes the column at I, before those already there. */
-static BanyanColumn *
+static BanyanListing *
 columns_insert (BanyanColumns *self, int i, GFile *dir)
 {
-  GtkWidget *column = banyan_column_new (dir, self->settings, self->view_settings);
+  GtkWidget *column = banyan_listing_new (dir, self->settings, self->view_settings);
   GtkWidget *before = i < (int) self->chain->len ? GTK_WIDGET (column_at (self, i)) : self->scrollbar;
-  Link link = { BANYAN_COLUMN (column), NULL };
+  Link link = { BANYAN_LISTING (column), NULL };
   GtkEventController *focus = gtk_event_controller_focus_new ();
 
   g_signal_connect_swapped (column, "selected", G_CALLBACK (column_selected), self);
@@ -704,7 +698,7 @@ columns_insert (BanyanColumns *self, int i, GFile *dir)
 }
 
 /* A column more at the end; when there are too many the first one goes. */
-static BanyanColumn *
+static BanyanListing *
 columns_append (BanyanColumns *self, GFile *dir)
 {
   if (self->chain->len == BANYAN_COLUMNS_MAX)
@@ -722,27 +716,27 @@ columns_append (BanyanColumns *self, GFile *dir)
 static gboolean
 columns_fit (BanyanColumns *self, int i, BanyanFile *file)
 {
-  BanyanColumn *column = column_at (self, i);
+  BanyanListing *column = column_at (self, i);
   Link *next = link_at (self, i + 1);
   g_autoptr (GtkBitset) selected = NULL;
 
   if (next == NULL)
     return file == NULL;
   /* A folder that is gone may only have moved: the column before it is about to say. */
-  if (i > 0 && banyan_column_is_gone (column))
+  if (i > 0 && banyan_listing_is_gone (column))
     return TRUE;
   if (file == NULL)
     {
-      selected = gtk_selection_model_get_selection (banyan_column_get_selection (column));
+      selected = gtk_selection_model_get_selection (banyan_listing_get_selection (column));
       return next->file == NULL && gtk_bitset_is_empty (selected);
     }
-  if (is_child (column, file, banyan_column_get_dir (next->column)))
+  if (is_child (column, file, banyan_listing_get_dir (next->column)))
     {
       g_set_object (&next->file, file);
       return TRUE;
     }
   /* It has just got another name, and the list is about to learn it. */
-  return file == next->file && !banyan_column_is_settled (column);
+  return file == next->file && !banyan_listing_is_settled (column);
 }
 
 /* After every column from I on comes the one folder selected in it, or nothing: the first that differs is
@@ -758,13 +752,13 @@ columns_follow (BanyanColumns *self, int i)
   columns_forget_rest (self);
   for (first = i; i < (int) self->chain->len; i++)
     {
-      BanyanColumn *column = column_at (self, i);
-      g_autoptr (BanyanFile) file = banyan_column_get_selected (column);
+      BanyanListing *column = column_at (self, i);
+      g_autoptr (BanyanFile) file = banyan_listing_get_selected (column);
 
       /* A link that has not been followed yet may lead to a folder: what is open after it stays, and
        * nothing opens. */
       if (file != NULL && banyan_file_get_kind (file) == BANYAN_KIND_LINK && link_at (self, i + 1) != NULL
-          && is_child (column, file, banyan_column_get_dir (column_at (self, i + 1))))
+          && is_child (column, file, banyan_listing_get_dir (column_at (self, i + 1))))
         continue;
       if (file != NULL && !banyan_file_is_folder (file))
         g_clear_object (&file);
@@ -775,7 +769,7 @@ columns_follow (BanyanColumns *self, int i)
       columns_cut (self, i + 1);
       if (file != NULL)
         {
-          g_autoptr (GFile) dir = g_file_get_child (banyan_column_get_dir (column), banyan_file_get_name (file));
+          g_autoptr (GFile) dir = g_file_get_child (banyan_listing_get_dir (column), banyan_file_get_name (file));
 
           columns_append (self, dir);
           link_at (self, (int) self->chain->len - 1)->file = g_object_ref (file);
@@ -795,7 +789,7 @@ columns_follow (BanyanColumns *self, int i)
 static void
 columns_go (BanyanColumns *self, int i)
 {
-  g_autoptr (BanyanFile) file = banyan_column_get_selected (column_at (self, i));
+  g_autoptr (BanyanFile) file = banyan_listing_get_selected (column_at (self, i));
 
   g_clear_object (&self->link);
   if (columns_follow (self, i))
@@ -810,74 +804,11 @@ columns_go (BanyanColumns *self, int i)
   columns_reveal (self);
 }
 
-/* What a folder is dragged by, and its menu */
-
-/* The folder whose row is at X, Y; NULL: none is. */
-static BanyanCell *
-folder_at (BanyanColumns *self, double x, double y)
-{
-  GtkWidget *widget = gtk_widget_pick (GTK_WIDGET (self), x, y, GTK_PICK_DEFAULT), *cell;
-  BanyanFile *file;
-
-  /* The row is wider than what it shows. */
-  while (widget != NULL && widget != GTK_WIDGET (self) && !BANYAN_IS_CELL (widget) && !BANYAN_IS_CELL (gtk_widget_get_first_child (widget)))
-    widget = gtk_widget_get_parent (widget);
-  if (widget == NULL || widget == GTK_WIDGET (self))
-    return NULL;
-  cell = BANYAN_IS_CELL (widget) ? widget : gtk_widget_get_first_child (widget);
-  file = banyan_cell_get_file (BANYAN_CELL (cell));
-  return file != NULL && banyan_file_is_folder (file) ? BANYAN_CELL (cell) : NULL;
-}
-
-static GdkContentProvider *
-folder_drag_prepare (GtkDragSource *source, double x, double y, gpointer data)
-{
-  BanyanColumns *self = data;
-  BanyanCell *cell = edge_at (self, x) < 0 ? folder_at (self, x, y) : NULL;
-  g_autoptr (GFile) folder = NULL;
-  g_autofree char *name = NULL;
-  g_autoptr (GIcon) icon = NULL;
-
-  if (cell == NULL)
-    return NULL;
-  folder = banyan_cell_dup_location (cell);
-  name = banyan_file_dup_display_name (banyan_cell_get_file (cell));
-  icon = banyan_file_dup_icon (banyan_cell_get_file (cell));
-  banyan_drag_set_name (source, name, icon);
-  return banyan_drag_provider (BANYAN_DRAG_FOLDER, 0, NULL, folder);
-}
-
-static void
-columns_open_menu (BanyanColumns *self, BanyanCell *cell, double x, double y)
-{
-  g_autoptr (GFile) folder = banyan_cell_dup_location (cell);
-
-  banyan_view_menu (BANYAN_VIEW (self), folder, x, y);
-}
-
-static void
-menu_pressed (GtkGestureClick *gesture, int n_press, double x, double y, BanyanColumns *self)
-{
-  BanyanCell *cell = folder_at (self, x, y);
-
-  gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-  if (cell != NULL)
-    columns_open_menu (self, cell, x, y);
-}
-
-/* The same by a key, for the row with the focus. */
+/* The edge of a column is taken hold of for its own sake. */
 static gboolean
-columns_menu_key (BanyanColumns *self)
+no_edge_at (GtkWidget *view, double x, double y)
 {
-  GtkWidget *focus = gtk_root_get_focus (gtk_widget_get_root (GTK_WIDGET (self)));
-  GtkWidget *cell = focus != NULL ? gtk_widget_get_first_child (focus) : NULL;
-  graphene_rect_t place;
-
-  if (cell == NULL || !BANYAN_IS_CELL (cell) || !gtk_widget_compute_bounds (cell, GTK_WIDGET (self), &place)
-      || banyan_cell_get_file (BANYAN_CELL (cell)) == NULL || !banyan_file_is_folder (banyan_cell_get_file (BANYAN_CELL (cell))))
-    return FALSE;
-  columns_open_menu (self, BANYAN_CELL (cell), place.origin.x + 24, place.origin.y + place.size.height);
-  return TRUE;
+  return edge_at (BANYAN_COLUMNS (view), x) < 0;
 }
 
 /* Keys */
@@ -898,7 +829,7 @@ columns_enter (BanyanColumns *self)
 static void
 columns_leave (BanyanColumns *self)
 {
-  BanyanColumn *first = column_at (self, 0);
+  BanyanListing *first = column_at (self, 0);
   g_autoptr (GFile) up = NULL;
   g_autofree char *name = NULL;
 
@@ -906,15 +837,15 @@ columns_leave (BanyanColumns *self)
     columns_follow (self, self->rest_at);
   if (self->active == 0)
     {
-      up = g_file_get_parent (banyan_column_get_dir (first));
+      up = g_file_get_parent (banyan_listing_get_dir (first));
       if (up == NULL)
         return;
-      name = g_file_get_basename (banyan_column_get_dir (first));
+      name = g_file_get_basename (banyan_listing_get_dir (first));
       columns_cut (self, BANYAN_COLUMNS_MAX - 1);
       banyan_widths_shift (&self->widths, 1);
       columns_insert (self, 0, up);
       self->active = 1;
-      banyan_column_select (column_at (self, 0), name);
+      banyan_listing_select (column_at (self, 0), name);
       columns_focus (self, 0, FALSE);
       columns_changed (self, BANYAN_CHANGE_WALK);
     }
@@ -924,35 +855,6 @@ columns_leave (BanyanColumns *self)
       banyan_view_changed (BANYAN_VIEW (self), BANYAN_CHANGE_WALK);
     }
   columns_reveal (self);
-}
-
-/* The first letters of a name lead to it in the active column; one letter again and again goes through the
- * names that begin with it. FALSE: the key is no letter. */
-static gboolean
-columns_type (BanyanColumns *self, guint keyval)
-{
-  BanyanColumn *column = column_at (self, self->active);
-  gunichar letter = gdk_keyval_to_unicode (keyval);
-  gint64 now = g_get_monotonic_time ();
-  gboolean same = TRUE;
-
-  if (now - self->typed_time > TYPED_USEC)
-    g_string_truncate (self->typed, 0);
-  /* A space begins no name: it has a use of its own. */
-  if (!g_unichar_isprint (letter) || (letter == ' ' && self->typed->len == 0))
-    return FALSE;
-  g_string_append_unichar (self->typed, letter);
-  self->typed_time = now;
-  for (const char *p = self->typed->str; *p != '\0'; p = g_utf8_next_char (p))
-    same = same && g_unichar_tolower (g_utf8_get_char (p)) == g_unichar_tolower (letter);
-  if (!banyan_column_select_prefix (column, self->typed->str) && same)
-    {
-      char one[7] = "";
-
-      g_unichar_to_utf8 (letter, one);
-      banyan_column_select_prefix (column, one);
-    }
-  return TRUE;
 }
 
 static gboolean
@@ -966,12 +868,12 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
   if (self->chain->len == 0 || gtk_widget_get_focus_child (GTK_WIDGET (self)) == NULL
       || (event != NULL && gdk_key_event_is_modifier (event)))
     return GDK_EVENT_PROPAGATE;
-  if ((state & ~GDK_SHIFT_MASK) == 0 && columns_type (self, keyval))
+  if ((state & ~GDK_SHIFT_MASK) == 0 && banyan_listing_type (column_at (self, self->active), keyval))
     return GDK_EVENT_STOP;
   /* Any other key ends the name. */
-  g_string_truncate (self->typed, 0);
+  banyan_listing_end_name (column_at (self, self->active));
   if ((keyval == GDK_KEY_Menu && state == 0) || (keyval == GDK_KEY_F10 && state == GDK_SHIFT_MASK))
-    return columns_menu_key (self);
+    return banyan_grip_menu_key (GTK_WIDGET (self));
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
   switch (keyval)
@@ -990,7 +892,7 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
     case GDK_KEY_Home:
     case GDK_KEY_KP_Home:
       /* The list alone would pass over a file that already has the focus. */
-      return banyan_column_select_one (column_at (self, self->active),
+      return banyan_listing_select_one (column_at (self, self->active),
                                        keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home);
     default:
       return GDK_EVENT_PROPAGATE;
@@ -1001,37 +903,18 @@ static void
 columns_pressed (BanyanColumns *self)
 {
   self->by_key = FALSE;
-  g_string_truncate (self->typed, 0);
+  if (self->chain->len > 0)
+    banyan_listing_end_name (column_at (self, self->active));
 }
 
 /* The view */
-
-/* The first column on the way to DIR: the home folder when DIR is in it, else the top of the disk. */
-static GFile *
-first_folder (GFile *dir)
-{
-  g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
-  GFile *top = g_object_ref (dir), *up;
-
-  if (g_file_equal (dir, home) || g_file_has_prefix (dir, home))
-    {
-      g_object_unref (top);
-      return g_steal_pointer (&home);
-    }
-  while ((up = g_file_get_parent (top)) != NULL)
-    {
-      g_object_unref (top);
-      top = up;
-    }
-  return top;
-}
 
 /* The columns that are open stay as far as they lead there. */
 static void
 banyan_columns_open (BanyanView *view, const BanyanPlace *place)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
-  BanyanColumn *column = column_at (self, 0);
+  BanyanListing *column = column_at (self, 0);
   GFile *dir = place->dir;
   g_autoptr (GPtrArray) way = g_ptr_array_new_with_free_func (g_object_unref);
   g_autoptr (GFile) first = NULL;
@@ -1042,13 +925,7 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
   columns_forget_rest (self);
   g_clear_object (&self->link);
   self->opening = TRUE;
-  if (place->root != NULL && (g_file_equal (dir, place->root) || g_file_has_prefix (dir, place->root)))
-    first = g_object_ref (place->root);
-  else if (column != NULL && (g_file_equal (dir, banyan_column_get_dir (column))
-                         || g_file_has_prefix (dir, banyan_column_get_dir (column))))
-    first = g_object_ref (banyan_column_get_dir (column));
-  else
-    first = first_folder (dir);
+  first = banyan_place_dup_top (place, column != NULL ? banyan_listing_get_dir (column) : NULL);
   for (GFile *at = g_object_ref (dir); at != NULL;)
     {
       GFile *up = g_file_equal (at, first) ? NULL : g_file_get_parent (at);
@@ -1059,7 +936,7 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
   if (way->len > BANYAN_COLUMNS_MAX)
     g_ptr_array_remove_range (way, 0, way->len - BANYAN_COLUMNS_MAX);
   while (keep < way->len && (column = column_at (self, (int) keep)) != NULL
-         && g_file_equal (banyan_column_get_dir (column), way->pdata[keep]))
+         && g_file_equal (banyan_listing_get_dir (column), way->pdata[keep]))
     keep++;
   columns_cut (self, (int) keep);
   for (guint i = 0; i < way->len; i++)
@@ -1068,17 +945,17 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
                                                  : g_strdup (place->selected);
 
       column = i < keep ? column_at (self, (int) i) : columns_append (self, way->pdata[i]);
-      banyan_column_select (column, name);
+      banyan_listing_select (column, name);
       if (i < place->n_offsets)
-        banyan_column_set_offset (column, place->offsets[i]);
+        banyan_listing_set_offset (column, place->offsets[i]);
     }
   self->opening = FALSE;
   for (guint i = 0; i + 1 < self->chain->len; i++)
     {
       Link *next = link_at (self, (int) i + 1);
-      g_autoptr (BanyanFile) file = banyan_column_get_selected (column_at (self, (int) i));
+      g_autoptr (BanyanFile) file = banyan_listing_get_selected (column_at (self, (int) i));
 
-      if (file != NULL && is_child (column_at (self, (int) i), file, banyan_column_get_dir (next->column)))
+      if (file != NULL && is_child (column_at (self, (int) i), file, banyan_listing_get_dir (next->column)))
         g_set_object (&next->file, file);
     }
   self->by_key = FALSE;
@@ -1096,7 +973,7 @@ static BanyanPlace *
 banyan_columns_get_place (BanyanView *view)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
-  BanyanColumn *last = column_at (self, (int) self->chain->len - 1);
+  BanyanListing *last = column_at (self, (int) self->chain->len - 1);
   g_autofree char *selected = NULL;
   g_autoptr (BanyanFile) file = NULL;
   BanyanPlace *place;
@@ -1104,13 +981,13 @@ banyan_columns_get_place (BanyanView *view)
   if (last == NULL)
     return NULL;
   /* A link may turn out to be a folder, and that is the next place, not this one. */
-  file = banyan_column_get_selected (last);
+  file = banyan_listing_get_selected (last);
   if (file == NULL || banyan_file_get_kind (file) != BANYAN_KIND_LINK)
-    selected = banyan_column_dup_selected_name (last);
-  place = banyan_place_new (banyan_column_get_dir (column_at (self, 0)), banyan_column_get_dir (last), selected);
+    selected = banyan_listing_dup_selected_name (last);
+  place = banyan_place_new (banyan_listing_get_dir (column_at (self, 0)), banyan_listing_get_dir (last), selected);
   place->above = self->chain->len - 1 - (guint) self->active;
   for (guint i = 0; i < self->chain->len; i++)
-    place->offsets[place->n_offsets++] = banyan_column_get_offset (column_at (self, (int) i));
+    place->offsets[place->n_offsets++] = banyan_listing_get_offset (column_at (self, (int) i));
   return place;
 }
 
@@ -1119,7 +996,7 @@ banyan_columns_get_root (BanyanView *view)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
-  return self->chain->len > 0 ? banyan_column_get_dir (column_at (self, 0)) : NULL;
+  return self->chain->len > 0 ? banyan_listing_get_dir (column_at (self, 0)) : NULL;
 }
 
 static GFile *
@@ -1127,7 +1004,7 @@ banyan_columns_get_dir (BanyanView *view)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
-  return self->chain->len > 0 ? banyan_column_get_dir (column_at (self, (int) self->chain->len - 1)) : NULL;
+  return self->chain->len > 0 ? banyan_listing_get_dir (column_at (self, (int) self->chain->len - 1)) : NULL;
 }
 
 static GtkSelectionModel *
@@ -1135,7 +1012,7 @@ banyan_columns_get_selection (BanyanView *view)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
-  return self->chain->len > 0 ? banyan_column_get_selection (column_at (self, self->active)) : NULL;
+  return self->chain->len > 0 ? banyan_listing_get_selection (column_at (self, self->active)) : NULL;
 }
 
 static void
@@ -1144,7 +1021,7 @@ banyan_columns_take_focus (BanyanView *view)
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
   if (self->chain->len > 0)
-    banyan_column_take_focus_back (column_at (self, self->active));
+    banyan_listing_take_focus_back (column_at (self, self->active));
 }
 
 static void
@@ -1166,13 +1043,13 @@ banyan_columns_disk (BanyanView *view, GFile *root, const char *gone)
 
   for (guint i = 0; i < self->chain->len; i++)
     {
-      BanyanColumn *column = column_at (self, (int) i);
-      GFile *dir = banyan_column_get_dir (column);
+      BanyanListing *column = column_at (self, (int) i);
+      GFile *dir = banyan_listing_get_dir (column);
 
       if (!(g_file_equal (dir, root) || g_file_has_prefix (dir, root)))
         continue;
       if (first || gone == NULL)
-        banyan_column_set_disk_gone (column, gone);
+        banyan_listing_set_disk_gone (column, gone);
       if (first && gone != NULL)
         {
           columns_forget_rest (self);
@@ -1188,7 +1065,7 @@ banyan_columns_retitle (BanyanView *view)
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
   for (guint i = 0; i < self->chain->len; i++)
-    banyan_column_update_title (column_at (self, (int) i));
+    banyan_listing_update_title (column_at (self, (int) i));
   columns_say (self);
 }
 
@@ -1198,7 +1075,7 @@ banyan_columns_refresh (BanyanView *view)
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
   for (guint i = 0; i < self->chain->len; i++)
-    banyan_column_look_again (column_at (self, (int) i), NULL);
+    banyan_listing_look_again (column_at (self, (int) i), NULL);
 }
 
 static void
@@ -1248,7 +1125,6 @@ banyan_columns_finalize (GObject *object)
 {
   g_array_unref (BANYAN_COLUMNS (object)->chain);
   banyan_above_free (BANYAN_COLUMNS (object)->above);
-  g_string_free (BANYAN_COLUMNS (object)->typed, TRUE);
   G_OBJECT_CLASS (banyan_columns_parent_class)->finalize (object);
 }
 
@@ -1272,7 +1148,6 @@ banyan_columns_init (BanyanColumns *self)
   GtkEventController *controller;
 
   self->chain = g_array_new (FALSE, TRUE, sizeof (Link));
-  self->typed = g_string_new (NULL);
   self->above = banyan_above_new (above_moved, self);
   g_array_set_clear_func (self->chain, link_clear);
   self->drag_column = -1;
@@ -1304,12 +1179,7 @@ banyan_columns_init (BanyanColumns *self)
   g_signal_connect (controller, "drag-update", G_CALLBACK (edge_drag_update), self);
   g_signal_connect (controller, "drag-end", G_CALLBACK (edge_drag_end), self);
   gtk_widget_add_controller (widget, controller);
-  banyan_drag_add_source (widget, folder_drag_prepare);
-  controller = GTK_EVENT_CONTROLLER (gtk_gesture_click_new ());
-  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (controller), GDK_BUTTON_SECONDARY);
-  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
-  g_signal_connect (controller, "pressed", G_CALLBACK (menu_pressed), self);
-  gtk_widget_add_controller (widget, controller);
+  banyan_grip_add (widget, no_edge_at);
   controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
   gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
   g_signal_connect (controller, "scroll", G_CALLBACK (columns_wheel), self);

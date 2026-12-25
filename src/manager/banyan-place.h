@@ -33,6 +33,7 @@ BanyanPlace *banyan_place_new (GFile *root, GFile *dir, const char *selected);
 BanyanPlace *banyan_place_copy (const BanyanPlace *self);
 void banyan_place_free (BanyanPlace *self);
 GFile *banyan_place_dup_active (const BanyanPlace *self);
+GFile *banyan_place_dup_top (const BanyanPlace *self, GFile *now);
 void banyan_place_move (BanyanPlace *self, GFile *from, GFile *to);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (BanyanPlace, banyan_place_free)

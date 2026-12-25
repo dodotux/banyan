@@ -52,6 +52,36 @@ banyan_place_dup_active (const BanyanPlace *self)
   return dir;
 }
 
+static gboolean
+leads_to (GFile *top, GFile *dir)
+{
+  return top != NULL && (g_file_equal (dir, top) || g_file_has_prefix (dir, top));
+}
+
+/* The folder the way to the one that is open begins with: that of the place itself, else NOW, where it begins
+ * in the view that is to show it (NULL: nowhere), else the home folder, else the top of the disk. */
+GFile *
+banyan_place_dup_top (const BanyanPlace *self, GFile *now)
+{
+  g_autoptr (GFile) home = NULL;
+  GFile *top, *up;
+
+  if (leads_to (self->root, self->dir))
+    return g_object_ref (self->root);
+  if (leads_to (now, self->dir))
+    return g_object_ref (now);
+  home = g_file_new_for_path (g_get_home_dir ());
+  if (leads_to (home, self->dir))
+    return g_steal_pointer (&home);
+  top = g_object_ref (self->dir);
+  while ((up = g_file_get_parent (top)) != NULL)
+    {
+      g_object_unref (top);
+      top = up;
+    }
+  return top;
+}
+
 static void
 file_move (GFile **file, GFile *from, GFile *to)
 {
