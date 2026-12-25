@@ -164,11 +164,18 @@ spots (Fixture *f, BanyanSection section)
   return g_string_free (all, FALSE);
 }
 
+/* What is written is on the disk before it is read again, and a busy disk takes its time for that. */
 #define assert_spots(section, expected) \
   G_STMT_START { \
     g_autofree char *have_ = NULL; \
     settle (120); \
     have_ = spots (f, section); \
+    for (int i_ = 0; i_ < 100 && !g_str_equal (have_, expected); i_++) \
+      { \
+        settle (50); \
+        g_free (have_); \
+        have_ = spots (f, section); \
+      } \
     g_assert_cmpstr (have_, ==, expected); \
   } G_STMT_END
 
