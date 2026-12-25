@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * One file in a listing, in the look the listing gives it: its icon, its name, and a chevron after a folder or
- * the other fields of the list. While it shows a file it asks the folder for that file's details, and lets them go
+ * the other fields of the list, or a large icon and the name below it. While it shows a file it asks the folder for that file's details, and lets them go
  * with the file.
  *
  * It draws all of it itself: a widget for each part costs twice the memory of a row, and GTK keeps two
@@ -17,6 +17,11 @@
 #define GAP 7
 #define CHEVRON 12
 #define NAME_MIN 40
+/* Of a large icon: above it and below its name, between the two, beside the name, and the lines that has. */
+#define TILE_PAD 8
+#define TILE_GAP 6
+#define TILE_SIDE 6
+#define TILE_LINES 2
 /* Hidden files stand back. */
 #define HIDDEN_OPACITY 0.6
 /* And so does what is beside the name. */
@@ -86,28 +91,85 @@ draw_fields (BanyanCell *self, GtkSnapshot *snapshot, const int *widths, const G
     }
 }
 
+/* A large icon, and below it up to two lines of the name. */
 static void
-banyan_cell_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
 {
-  BanyanCell *self = BANYAN_CELL (widget);
+  GtkWidget *widget = GTK_WIDGET (self);
+  int width = gtk_widget_get_width (widget), size = banyan_look_icon (self->look), x = (width - size) / 2;
+  g_autoptr (GIcon) icon = banyan_file_dup_icon (self->file);
+  g_autofree char *name = banyan_file_dup_display_name (self->file);
+  g_autoptr (PangoLayout) layout = gtk_widget_create_pango_layout (widget, name);
+  GdkRGBA color;
+
+  banyan_icons_draw (widget, snapshot, icon, size, x, TILE_PAD);
+  if (banyan_kind_is_link (banyan_file_get_kind (self->file)))
+    {
+      g_autoptr (GIcon) emblem = g_themed_icon_new ("emblem-symbolic-link");
+      int sign = banyan_look_emblem (self->look);
+      gboolean from_right = gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL;
+
+      banyan_icons_draw (widget, snapshot, emblem, sign, from_right ? x : x + size - sign, TILE_PAD + size - sign);
+    }
+  gtk_widget_get_color (widget, &color);
+  pango_layout_set_single_paragraph_mode (layout, TRUE);
+  pango_layout_set_width (layout, MAX (0, width - 2 * TILE_SIDE) * PANGO_SCALE);
+  /* A name may be one long word, and its end tells files apart. */
+  pango_layout_set_wrap (layout, PANGO_WRAP_WORD_CHAR);
+  pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_MIDDLE);
+  pango_layout_set_height (layout, -TILE_LINES);
+  pango_layout_set_alignment (layout, PANGO_ALIGN_CENTER);
+  gtk_snapshot_save (snapshot);
+  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (TILE_SIDE, (float) (TILE_PAD + size + TILE_GAP)));
+  gtk_snapshot_append_layout (snapshot, layout, &color);
+  gtk_snapshot_restore (snapshot);
+}
+
+static int
+tile_height (BanyanCell *self)
+{
+  PangoContext *context = gtk_widget_get_pango_context (GTK_WIDGET (self));
+  PangoFontMetrics *metrics = pango_context_get_metrics (context, NULL, NULL);
+  int line = PANGO_PIXELS_CEIL (pango_font_metrics_get_height (metrics));
+
+  pango_font_metrics_unref (metrics);
+  return TILE_PAD + banyan_look_icon (self->look) + TILE_GAP + TILE_LINES * line + TILE_PAD;
+}
+
+/* What is left between two large icons lies outside of both. */
+static void
+cell_space (BanyanCell *self)
+{
+  GtkWidget *row = gtk_widget_get_parent (GTK_WIDGET (self));
+  int before = self->look->spacing / 2, after = self->look->spacing - before;
+
+  if (self->look->kind != BANYAN_LOOK_ICONS || row == NULL
+      || (gtk_widget_get_margin_start (row) == before && gtk_widget_get_margin_end (row) == after))
+    return;
+  gtk_widget_set_margin_start (row, before);
+  gtk_widget_set_margin_top (row, before);
+  gtk_widget_set_margin_end (row, after);
+  gtk_widget_set_margin_bottom (row, after);
+}
+
+/* One row of a column or of the list. */
+static void
+draw_row (BanyanCell *self, GtkSnapshot *snapshot)
+{
+  GtkWidget *widget = GTK_WIDGET (self);
   gboolean from_right = gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL;
   int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget);
   int size = banyan_look_icon (self->look), name_x = size + GAP, name_width, widths[BANYAN_N_FIELDS] = { width };
-  gboolean list = self->look->kind == BANYAN_LOOK_LIST, chevron, hidden;
+  gboolean list = self->look->kind == BANYAN_LOOK_LIST, chevron;
   g_autoptr (GIcon) icon = NULL;
   g_autofree char *name = NULL;
   GdkRGBA color;
 
-  if (self->file == NULL)
-    return;
   chevron = !list && banyan_file_is_folder (self->file);
-  hidden = banyan_file_is_hidden (self->file);
   icon = banyan_file_dup_icon (self->file);
   name = banyan_file_dup_display_name (self->file);
   gtk_widget_get_color (widget, &color);
 
-  if (hidden)
-    gtk_snapshot_push_opacity (snapshot, HIDDEN_OPACITY);
   banyan_icons_draw (widget, snapshot, icon, size, from_right ? width - size : 0, (height - size) / 2);
   if (banyan_kind_is_link (banyan_file_get_kind (self->file)))
     {
@@ -133,6 +195,23 @@ banyan_cell_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
       banyan_icons_draw_symbolic (widget, snapshot, "pan-end-symbolic", CHEVRON, from_right ? 0 : width - CHEVRON,
                                   (height - CHEVRON) / 2, &color);
     }
+}
+
+static void
+banyan_cell_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+{
+  BanyanCell *self = BANYAN_CELL (widget);
+  gboolean hidden;
+
+  if (self->file == NULL)
+    return;
+  hidden = banyan_file_is_hidden (self->file);
+  if (hidden)
+    gtk_snapshot_push_opacity (snapshot, HIDDEN_OPACITY);
+  if (self->look->kind == BANYAN_LOOK_ICONS)
+    draw_tile (self, snapshot);
+  else
+    draw_row (self, snapshot);
   if (hidden)
     gtk_snapshot_pop (snapshot);
 }
@@ -143,7 +222,9 @@ banyan_cell_measure (GtkWidget *widget, GtkOrientation orientation, int for_size
 {
   BanyanCell *self = BANYAN_CELL (widget);
 
-  if (orientation == GTK_ORIENTATION_VERTICAL)
+  if (self->look->kind == BANYAN_LOOK_ICONS)
+    *minimum = *natural = orientation == GTK_ORIENTATION_VERTICAL ? tile_height (self) : banyan_look_tile (self->look);
+  else if (orientation == GTK_ORIENTATION_VERTICAL)
     *minimum = *natural = self->look->row_height;
   else
     *minimum = *natural = banyan_look_icon (self->look) + GAP + NAME_MIN + GAP + CHEVRON;
@@ -187,6 +268,7 @@ banyan_cell_set_file (BanyanCell *self, BanyanFolder *folder, BanyanFile *file)
   g_return_if_fail (BANYAN_IS_CELL (self));
 
   cell_let_go (self);
+  cell_space (self);
   if (file != NULL)
     {
       self->file = g_object_ref (file);
@@ -225,6 +307,7 @@ banyan_cell_look_changed (BanyanCell *self)
 {
   g_return_if_fail (BANYAN_IS_CELL (self));
 
+  cell_space (self);
   gtk_widget_queue_resize (GTK_WIDGET (self));
 }
 

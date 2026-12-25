@@ -15,8 +15,9 @@
     <value nick="both" value="2"/>
   </enum>
   <enum id="org.dodotux.banyan.view-kind">
-    <value nick="list" value="0"/>
-    <value nick="columns" value="1"/>
+    <value nick="icons" value="0"/>
+    <value nick="list" value="1"/>
+    <value nick="columns" value="2"/>
   </enum>
   <schema id="org.dodotux.banyan" path="/org/dodotux/banyan/">
     <key name="show-hidden" type="b">
@@ -92,6 +93,18 @@
       <default>24</default>
       <summary>The height of a row</summary>
       <description>In logical pixels. The icon grows with it: 16 pixels, 20 from a height of 27, 24 from 31.</description>
+    </key>
+    <key name="icon-size" type="i">
+      <range min="48" max="128"/>
+      <default>64</default>
+      <summary>The size of the icons</summary>
+      <description>In logical pixels; of the icons view.</description>
+    </key>
+    <key name="grid-spacing" type="i">
+      <range min="0" max="48"/>
+      <default>4</default>
+      <summary>What is left between two icons</summary>
+      <description>In logical pixels, beside and below; of the icons view.</description>
     </key>
     <key name="striped-rows" type="b">
       <default>false</default>

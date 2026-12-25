@@ -9,7 +9,7 @@
 
 G_BEGIN_DECLS
 
-/* A way to look at folders: the columns, the list. */
+/* A way to look at folders: the columns, the list, the icons. */
 #define BANYAN_TYPE_VIEW (banyan_view_get_type ())
 G_DECLARE_INTERFACE (BanyanView, banyan_view, BANYAN, VIEW, GtkWidget)
 

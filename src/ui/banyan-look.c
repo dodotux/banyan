@@ -10,6 +10,9 @@
 
 static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 76, [BANYAN_FIELD_TYPE] = 150 };
 
+/* Beside a large icon, for the words below it. */
+#define TILE_SIDES 48
+
 /* As it is until the user drags its edge. */
 int
 banyan_field_width (BanyanField field)
@@ -24,6 +27,7 @@ banyan_look_new (BanyanLookKind kind)
 
   self->kind = kind;
   self->row_height = BANYAN_ROW_HEIGHT_MIN;
+  self->icon_size = 64;
   memcpy (self->own, usual, sizeof usual);
   return self;
 }
@@ -40,11 +44,36 @@ banyan_look_unref (BanyanLook *self)
   g_rc_box_release (self);
 }
 
-/* The size of the icon in a row. Whole steps, as an icon is sharp only in the sizes it was drawn for. */
+/* The size of the icon. In a row whole steps, as a small icon is sharp only in the sizes it was drawn for. */
 int
 banyan_look_icon (const BanyanLook *self)
 {
+  if (self->kind == BANYAN_LOOK_ICONS)
+    return self->icon_size;
   return self->row_height < 27 ? 16 : self->row_height < 31 ? 20 : 24;
+}
+
+/* The size of the sign of a link on it. */
+int
+banyan_look_emblem (const BanyanLook *self)
+{
+  int size = banyan_look_icon (self);
+
+  return self->kind == BANYAN_LOOK_ICONS ? (size / 3 + 2) / 4 * 4 : size / 2;
+}
+
+/* How wide a large icon is with the words below it, at least. */
+int
+banyan_look_tile (const BanyanLook *self)
+{
+  return self->icon_size + TILE_SIDES;
+}
+
+/* How many of them stand side by side where there is so much ROOM. */
+guint
+banyan_look_seen (const BanyanLook *self, int room)
+{
+  return (guint) MAX (1, room / (banyan_look_tile (self) + self->spacing));
 }
 
 /* How wide each field is where there is so much ROOM; 0: it is not shown. The type goes first when the name has

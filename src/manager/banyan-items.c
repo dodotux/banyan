@@ -22,6 +22,7 @@ static const BanyanItem items[] = {
 
 /* The views, which "views" shows; their action is given the name. */
 static const BanyanItem views[] = {
+  { "icons", BANYAN_ITEM_TOGGLE, "win.view", "<Control>1", "view-grid-symbolic", "Icons", "Icons" },
   { "list", BANYAN_ITEM_TOGGLE, "win.view", "<Control>2", "view-list-symbolic", "List", "List" },
   { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
 };

@@ -49,6 +49,23 @@ test_icon (void)
 }
 
 static void
+test_tiles (void)
+{
+  BanyanLook *look = banyan_look_new (BANYAN_LOOK_ICONS);
+
+  g_assert_cmpint (banyan_look_icon (look), ==, 64);
+  g_assert_cmpint (banyan_look_emblem (look), ==, 20);
+  g_assert_cmpint (banyan_look_tile (look), ==, 112);
+  g_assert_cmpuint (banyan_look_seen (look, 1120), ==, 10);
+  g_assert_cmpuint (banyan_look_seen (look, 1119), ==, 9);
+  look->spacing = 28;
+  g_assert_cmpuint (banyan_look_seen (look, 1120), ==, 8);
+  look->icon_size = 128;
+  g_assert_cmpuint (banyan_look_seen (look, 100), ==, 1);
+  banyan_look_unref (look);
+}
+
+static void
 check_time (GDateTime *now, int year, int month, int day, int hour, int minute, const char *expected)
 {
   g_autoptr (GDateTime) then = g_date_time_new (g_date_time_get_timezone (now), year, month, day, hour, minute, 59);
@@ -119,6 +136,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/look/fields", test_fields);
   g_test_add_func ("/look/icon", test_icon);
+  g_test_add_func ("/look/tiles", test_tiles);
   g_test_add_func ("/look/time", test_time);
   g_test_add_func ("/look/file", test_file);
   return g_test_run ();

@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The view options: what a folder is sorted by, what can be chosen of the view that is shown (the height of a row,
- * stripes, headings), the sidebar and hidden files.
+ * stripes, headings; the size of the icons and what is left between them), the sidebar and hidden files.
  * They hold nothing themselves: each shows a key of the settings and writes it, and the window follows the
  * settings as it does when `gsettings` changes them.
  */
@@ -59,17 +59,33 @@ sort_new (GSettings *settings)
   return box;
 }
 
-static GtkWidget *
-height_new (GSettings *view_settings)
+/* The icons and their grid go by whole steps: that many sizes are enough to choose from, and each is drawn anew. */
+static GVariant *
+to_step (const GValue *value, const GVariantType *type, gpointer data)
 {
-  GtkWidget *scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, BANYAN_ROW_HEIGHT_MIN, BANYAN_ROW_HEIGHT_MAX, 1);
+  int step = GPOINTER_TO_INT (data);
+
+  return g_variant_new_int32 (((int) g_value_get_double (value) + step / 2) / step * step);
+}
+
+static gboolean
+from_step (GValue *value, GVariant *variant, gpointer data)
+{
+  g_value_set_double (value, g_variant_get_int32 (variant));
+  return TRUE;
+}
+
+static GtkWidget *
+scale_new (GSettings *view_settings, const char *key, int from, int to, int step)
+{
+  GtkWidget *scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, from, to, step);
 
   gtk_scale_set_digits (GTK_SCALE (scale), 0);
   gtk_scale_set_draw_value (GTK_SCALE (scale), TRUE);
   gtk_scale_set_value_pos (GTK_SCALE (scale), GTK_POS_RIGHT);
   gtk_widget_set_hexpand (scale, TRUE);
-  g_settings_bind (view_settings, "row-height", gtk_range_get_adjustment (GTK_RANGE (scale)), "value",
-                   G_SETTINGS_BIND_DEFAULT);
+  g_settings_bind_with_mapping (view_settings, key, gtk_range_get_adjustment (GTK_RANGE (scale)), "value",
+                                G_SETTINGS_BIND_DEFAULT, from_step, to_step, GINT_TO_POINTER (step), NULL);
   return scale;
 }
 
@@ -93,8 +109,16 @@ banyan_options_new (GSettings *settings, BanyanViewKind view)
   gtk_widget_set_size_request (box, 290, -1);
   gtk_box_append (GTK_BOX (box), heading_new ("Sort by"));
   gtk_box_append (GTK_BOX (box), sort_new (settings));
-  add_line (box, "_Row height", height_new (view_settings));
-  add_line (box, "_Striped rows", switch_new (view_settings, "striped-rows"));
+  if (view == BANYAN_VIEW_KIND_ICONS)
+    {
+      add_line (box, "_Icon size", scale_new (view_settings, "icon-size", BANYAN_ICON_MIN, BANYAN_ICON_MAX, 8));
+      add_line (box, "Grid s_pacing", scale_new (view_settings, "grid-spacing", 0, BANYAN_SPACING_MAX, 4));
+    }
+  else
+    {
+      add_line (box, "_Row height", scale_new (view_settings, "row-height", BANYAN_ROW_HEIGHT_MIN, BANYAN_ROW_HEIGHT_MAX, 1));
+      add_line (box, "_Striped rows", switch_new (view_settings, "striped-rows"));
+    }
   if (view == BANYAN_VIEW_KIND_COLUMNS)
     add_line (box, "_Column headings", switch_new (view_settings, "column-headings"));
   add_line (box, "Side_bar", switch_new (settings, "sidebar"));

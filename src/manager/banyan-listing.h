@@ -18,6 +18,7 @@ GtkWidget *banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *setti
 
 GFile *banyan_listing_get_dir (BanyanListing *self);
 void banyan_listing_update_title (BanyanListing *self);
+void banyan_listing_set_room (BanyanListing *self, int width);
 void banyan_listing_look_again (BanyanListing *self, const char *name);
 void banyan_listing_move (BanyanListing *self, GFile *dir);
 gboolean banyan_listing_is_ready (BanyanListing *self);

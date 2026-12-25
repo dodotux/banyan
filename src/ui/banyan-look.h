@@ -10,6 +10,11 @@ G_BEGIN_DECLS
 #define BANYAN_ROW_HEIGHT_MIN 24
 #define BANYAN_ROW_HEIGHT_MAX 32
 
+/* How large an icon may be in the grid of icons, and what is left between two of them. */
+#define BANYAN_ICON_MIN 48
+#define BANYAN_ICON_MAX 128
+#define BANYAN_SPACING_MAX 48
+
 /* What is told of a file in the list, from left to right. */
 typedef enum
 {
@@ -32,13 +37,16 @@ typedef enum
 {
   BANYAN_LOOK_COLUMN, /* the icon, the name and a chevron after a folder */
   BANYAN_LOOK_LIST,   /* the icon and all the fields */
+  BANYAN_LOOK_ICONS,  /* a large icon and the name below it */
 } BanyanLookKind;
 
 /* How the files of one listing look: one for all its cells, which hold it as long as they are there. */
 typedef struct
 {
   BanyanLookKind kind;
-  int row_height;
+  int row_height; /* of a column and of the list */
+  int icon_size; /* and these two in the grid of icons */
+  int spacing;
   int own[BANYAN_N_FIELDS]; /* how wide each field is to be; that of the name is what is left */
 } BanyanLook;
 
@@ -48,6 +56,9 @@ void banyan_look_unref (BanyanLook *self);
 
 int banyan_field_width (BanyanField field);
 int banyan_look_icon (const BanyanLook *self);
+int banyan_look_emblem (const BanyanLook *self);
+int banyan_look_tile (const BanyanLook *self);
+guint banyan_look_seen (const BanyanLook *self, int room);
 void banyan_fields_fill (const int *own, int room, int *widths);
 
 G_END_DECLS

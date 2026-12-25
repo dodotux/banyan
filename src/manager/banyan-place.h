@@ -11,6 +11,7 @@ G_BEGIN_DECLS
 /* The ways to look at a folder, as they stand in the toolbar. The names are banyan_view_kind_name(). */
 typedef enum
 {
+  BANYAN_VIEW_KIND_ICONS,
   BANYAN_VIEW_KIND_LIST,
   BANYAN_VIEW_KIND_COLUMNS,
   BANYAN_N_VIEW_KINDS

@@ -158,6 +158,7 @@ banyan_view_menu (BanyanView *self, GFile *folder, double x, double y)
 }
 
 static const char *const kind_names[BANYAN_N_VIEW_KINDS] = {
+  [BANYAN_VIEW_KIND_ICONS] = "icons",
   [BANYAN_VIEW_KIND_LIST] = "list",
   [BANYAN_VIEW_KIND_COLUMNS] = "columns",
 };

@@ -112,6 +112,12 @@ static const char rules[] =
   "listing listview > row:focus-visible { outline: none; }"
   "listing.active listview > row:focus-visible:not(:selected)"
   " { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  "listing gridview { background: none; padding: 6px; }"
+  "listing gridview > child { padding: 0; border-radius: 7px; transition: none; font-size: 9pt; }"
+  "listing gridview > child:hover { background: @chamarel_hover; }"
+  "listing gridview > child:selected { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+  "listing gridview > child:focus-visible { outline: none; }"
+  "listing gridview > child:focus-visible:not(:selected) { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
   "listing .note { padding: 0 16px; border-spacing: 10px; color: @chamarel_muted; }";
 
 static void

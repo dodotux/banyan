@@ -2,22 +2,25 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 The Dodotux authors
 #
-# The views that show one folder at a time, against docs/interface.md ("The views", "Keys"): in a session of its
-# own (tests/session.sh), by banyan's debug lines and with a mouse (tests/pointer.c). For each of them: it is
+# A view that shows one folder at a time, against docs/interface.md ("The views", "Keys"): in a session of its
+# own (tests/session.sh), by banyan's debug lines and with a mouse (tests/pointer.c). For either of them: it is
 # chosen by its key and by its button in the toolbar, keeps the open folder and the selected file, and the columns
 # after it are as they were; a click selects, a double click and Enter go into a folder and open a file, Backspace
 # goes to the folder above; "back" goes past a change of the view; a folder that gets another name goes on under
 # it, one that cannot be read says why; hidden files, a link to a folder, a large folder. The view belongs to its
-# window, and the next window begins with it.
+# window, and the next window begins with it. Of the list, the names of its fields: a click sorts, an edge is
+# dragged. Of the icons, their size and what is left between them, and the arrows.
 #
-# Usage: tests/views.sh BANYAN POINTER   BANYAN: the program to test
+# Usage: tests/views.sh BANYAN POINTER VIEW   BANYAN: the program to test; VIEW: list or icons
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 2 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "views.sh: usage: tests/views.sh BANYAN POINTER (executables)" >&2; exit 2; }
+[ "$#" = 3 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "views.sh: usage: tests/views.sh BANYAN POINTER list|icons" >&2; exit 2; }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 pointer=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-export pointer
+view=$3
+case $view in list | icons) ;; *) echo "views.sh: no view '$view'" >&2; exit 2 ;; esac
+export pointer view
 me=views.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -67,9 +70,9 @@ sleep 0.3; super 1; sleep 0.3
 key Left; sleep 0.2
 expect "with the keys in the first of them" "active 'Home'"
 
-# VIEW KEY: what holds in each of them. Of the second row: where to click, in the window (the third file is "link").
+# KEY X Y: what holds for both. X, Y: where the second file is.
 of_view() {
-	view=$1 number=$2 x=$3 y=$4
+	number=$1 x=$2 y=$3
 	from_here; ctrl "$number"
 	expect "$view: its key shows it, with the same folder" "$view 'isles'" "folder 'isles' ready: 5 files"
 	sleep 0.4
@@ -139,15 +142,17 @@ of_view() {
 	sleep 0.3
 }
 
-# The first row is below the bar (33) and the names of the fields (28).
-of_view list 2 60 101
+# Below the bar (33): the names of the fields (28) and rows of 24, or eight icons in a row.
+case $view in list) of_view 2 60 101 ;; icons) of_view 1 180 90 ;; esac
+
+of_list() {
 grep -qF "fields 562 150 76 150" "$w/out" || fail "widths that make no sense are not taken"
 
 from_here; gsettings set org.dodotux.banyan toolbar-items "['views']"
 expect "a toolbar of the views alone" "toolbar icons views"
-sleep 0.3; from_here; one_click 52 17
+sleep 0.3; from_here; one_click 78 17
 expect "its button shows a view" "columns 'Home/isles'"
-sleep 0.3; from_here; one_click 26 17
+sleep 0.3; from_here; one_click 52 17
 expect "and another one" "list 'isles'"
 sleep 0.3
 
@@ -180,13 +185,36 @@ from_here; "$pointer" 1280 720 to 171 47 wait 60 down up down up wait 100
 expect "a double click: as it was at first" "fields 332 150 56 400"
 expect_file "from now on" "$state" "modified-width=150"
 
+}
+
+of_icons() {
+expect "a row of icons" "8 in a row"
+sleep 0.3; from_here; key Home Right
+expect "the arrows lead to the icon beside" "selected 'b'"
+from_here; key Left
+expect "either way" "selected 'a'"
+from_here; gsettings set $views/icons/ icon-size 128
+expect "larger icons" "5 in a row"
+from_here; gsettings set $views/icons/ grid-spacing 48
+expect "with more between them" "4 in a row"
+sleep 0.3; from_here; key Home; key Down
+expect "and the arrows go by that" "selected 'two'"
+gsettings reset $views/icons/ icon-size; gsettings reset $views/icons/ grid-spacing
+from_here; gsettings set org.dodotux.banyan toolbar-items "['view-options']"
+sleep 0.4; one_click 20 17; sleep 0.5; key Tab Tab Tab Tab Right
+expect_file "the view options have a slider for them" "$h/.config/glib-2.0/settings/keyfile" "icon-size=72"
+key Escape; sleep 0.3
+}
+views=org.dodotux.banyan.view:/org/dodotux/banyan/views
+"of_$view"
+
 timeout 10 "$bin" "$h/isles/a" >/dev/null 2>&1
-expect "the next window begins with the view chosen last" "list 'a'"
+expect "the next window begins with the view chosen last" "$view 'a'"
 from_here; ctrl 3
 expect "another one there" "columns 'Home/isles/a'"
 sleep 0.3; super n; sleep 0.4
 from_here; key Home Return
-expect "stays there" "list 'a'"
+expect "stays there" "$view 'a'"
 finish 2
 SESSION
 

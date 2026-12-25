@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The files of one folder on the screen, or a line that says why there are none: in a column, under the name of
- * the folder and how many files it shows, or in the list, under the names of its fields. The folder is read when the listing first comes on the screen: of the
+ * the folder and how many files it shows, in the list, under the names of its fields, or in a grid of icons. The folder is read when the listing first comes on the screen: of the
  * folders above the one that was asked for only those in sight cost anything. The others are watched, for they
  * may get another name.
  *
@@ -20,6 +20,8 @@
 
 /* Letters typed closer together than this are of one name. */
 #define TYPED_USEC (1000 * 1000)
+/* Around the grid of icons: banyan-style.c. */
+#define GRID_PAD 6
 /* "Reading…" is said only when the reading takes longer than this. */
 #define READING_MSEC 300
 
@@ -32,7 +34,7 @@ struct _BanyanListing
   BanyanFolder *folder;
   GtkSelectionModel *selection;
 
-  GtkWidget *heading;
+  GtkWidget *heading; /* NULL: icons have none */
   GtkWidget *title; /* of a column; NULL in any other look */
   GtkWidget *count;
   GtkWidget *stack;
@@ -54,6 +56,7 @@ struct _BanyanListing
   guint load_id;
   guint reading_id;
   BanyanLook *look;
+  int room; /* 0: not known */
 
   double offset;         /* where the list is to stand, until the user moves it; less than 0: wherever it does */
   gboolean offset_given; /* it is where the user left it once, and no top of a list never seen */
@@ -84,7 +87,10 @@ listing_n_files (BanyanListing *self)
 static void
 listing_scroll_to (BanyanListing *self, guint position, GtkListScrollFlags flags)
 {
-  gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, flags, NULL);
+  if (GTK_IS_GRID_VIEW (self->view))
+    gtk_grid_view_scroll_to (GTK_GRID_VIEW (self->view), position, flags, NULL);
+  else
+    gtk_list_view_scroll_to (GTK_LIST_VIEW (self->view), position, flags, NULL);
 }
 
 static gboolean
@@ -463,9 +469,19 @@ listing_look_changed (BanyanListing *self)
 }
 
 static void
-listing_row_height_changed (BanyanListing *self)
+listing_take_sizes (BanyanListing *self)
 {
   self->look->row_height = g_settings_get_int (self->view_settings, "row-height");
+  self->look->icon_size = g_settings_get_int (self->view_settings, "icon-size");
+  self->look->spacing = g_settings_get_int (self->view_settings, "grid-spacing");
+}
+
+static void
+listing_sizes_changed (BanyanListing *self)
+{
+  listing_take_sizes (self);
+  if (self->room > 0)
+    banyan_listing_set_room (self, self->room);
   listing_look_changed (self);
 }
 
@@ -515,7 +531,10 @@ banyan_listing_dispose (GObject *object)
     {
       g_signal_handlers_disconnect_by_data (self->selection, self);
       g_signal_handlers_disconnect_by_data (self->folder, self);
-      gtk_list_view_set_model (GTK_LIST_VIEW (self->view), NULL);
+      if (GTK_IS_GRID_VIEW (self->view))
+        gtk_grid_view_set_model (GTK_GRID_VIEW (self->view), NULL);
+      else
+        gtk_list_view_set_model (GTK_LIST_VIEW (self->view), NULL);
       g_clear_object (&self->selection);
       g_clear_object (&self->folder);
     }
@@ -596,10 +615,19 @@ listing_add_files (BanyanListing *self)
   g_signal_connect (factory, "setup", G_CALLBACK (cell_setup), self);
   g_signal_connect (factory, "bind", G_CALLBACK (cell_bind), self);
   g_signal_connect (factory, "unbind", G_CALLBACK (cell_unbind), NULL);
-  self->view = gtk_list_view_new (NULL, factory);
   /* Tab goes on to the next part of the window, not through every file. */
-  gtk_list_view_set_tab_behavior (GTK_LIST_VIEW (self->view), GTK_LIST_TAB_ITEM);
-  gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
+  if (self->look->kind == BANYAN_LOOK_ICONS)
+    {
+      self->view = gtk_grid_view_new (NULL, factory);
+      gtk_grid_view_set_tab_behavior (GTK_GRID_VIEW (self->view), GTK_LIST_TAB_ITEM);
+      gtk_grid_view_set_model (GTK_GRID_VIEW (self->view), self->selection);
+    }
+  else
+    {
+      self->view = gtk_list_view_new (NULL, factory);
+      gtk_list_view_set_tab_behavior (GTK_LIST_VIEW (self->view), GTK_LIST_TAB_ITEM);
+      gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
+    }
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (listing_activated), self);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->view);
@@ -615,14 +643,15 @@ banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSetti
                     BanyanState *state)
 {
   static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
+  static const char *const sizes[] = { "changed::row-height", "changed::icon-size", "changed::grid-spacing" };
   BanyanListing *self = g_object_new (BANYAN_TYPE_LISTING, NULL);
 
   self->dir = g_object_ref (dir);
   self->view_settings = g_object_ref (view_settings);
   self->look = banyan_look_new (kind);
-  self->look->row_height = g_settings_get_int (view_settings, "row-height");
-  g_signal_connect_object (view_settings, "changed::row-height", G_CALLBACK (listing_row_height_changed), self,
-                           G_CONNECT_SWAPPED);
+  listing_take_sizes (self);
+  for (guint i = 0; i < G_N_ELEMENTS (sizes); i++)
+    g_signal_connect_object (view_settings, sizes[i], G_CALLBACK (listing_sizes_changed), self, G_CONNECT_SWAPPED);
 
   self->folder = banyan_folder_new (dir);
   banyan_folder_set_show_times (self->folder, kind == BANYAN_LOOK_LIST);
@@ -632,12 +661,13 @@ banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSetti
 
   if (kind == BANYAN_LOOK_COLUMN)
     listing_add_title (self);
-  else
+  else if (kind == BANYAN_LOOK_LIST)
     {
       self->heading = banyan_header_new (settings, self->look, state);
       g_signal_connect_object (self->heading, "resized", G_CALLBACK (listing_look_changed), self, G_CONNECT_SWAPPED);
     }
-  gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
+  if (self->heading != NULL)
+    gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
   listing_add_files (self);
   gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
   banyan_listing_update_title (self);
@@ -716,6 +746,23 @@ gboolean
 banyan_listing_lists (BanyanListing *self, const char *name)
 {
   return banyan_folder_find (self->folder, name, NULL);
+}
+
+/* The listing is to be so wide. GTK makes thirty rows of a grid, each as long as it may ever be: that is as many
+ * icons as there is room for, and no more. */
+void
+banyan_listing_set_room (BanyanListing *self, int width)
+{
+  guint seen;
+
+  self->room = width;
+  if (self->look->kind != BANYAN_LOOK_ICONS)
+    return;
+  seen = banyan_look_seen (self->look, width - 2 * GRID_PAD);
+  if (gtk_grid_view_get_max_columns (GTK_GRID_VIEW (self->view)) == seen)
+    return;
+  gtk_grid_view_set_max_columns (GTK_GRID_VIEW (self->view), seen);
+  g_debug ("%u in a row", seen);
 }
 
 /* banyan_folder_look_again(). */

@@ -2,11 +2,13 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The pictures of icons, one for each icon, size and scale, however many rows show it. There are never
- * more than MOST of them: the one not asked for the longest goes. A new icon theme starts afresh.
+ * more than MOST of them, and large ones never take more than MOST_BYTES: the one not asked for the longest
+ * goes. A new icon theme starts afresh.
  */
 #include "banyan-icons.h"
 
 #define MOST 128
+#define MOST_BYTES (8 * 1024 * 1024)
 
 typedef struct
 {
@@ -24,6 +26,7 @@ typedef struct
 } Picture;
 
 static GHashTable *pictures; /* Key, inside its Picture -> Picture */
+static gsize n_bytes;           /* of all of them */
 static guint64 clock_;
 
 static guint
@@ -43,11 +46,21 @@ key_equal (gconstpointer a, gconstpointer b)
          && g_icon_equal (one->icon, other->icon);
 }
 
+/* What it takes once it is drawn. */
+static gsize
+key_bytes (const Key *key)
+{
+  gsize side = (gsize) key->size * (gsize) key->scale;
+
+  return 4 * side * side;
+}
+
 static void
 picture_free (gpointer data)
 {
   Picture *picture = data;
 
+  n_bytes -= key_bytes (&picture->key);
   g_object_unref (picture->key.icon);
   g_clear_object (&picture->picture);
   g_free (picture);
@@ -59,20 +72,22 @@ theme_changed (GtkIconTheme *theme, gpointer data)
   g_hash_table_remove_all (pictures);
 }
 
+/* For one that takes so many BYTES. */
 static void
-make_room (void)
+make_room (gsize bytes)
 {
-  GHashTableIter iter;
-  gpointer value;
-  Picture *oldest = NULL;
+  while (g_hash_table_size (pictures) > 0 && (g_hash_table_size (pictures) >= MOST || n_bytes + bytes > MOST_BYTES))
+    {
+      GHashTableIter iter;
+      gpointer value;
+      Picture *oldest = NULL;
 
-  if (g_hash_table_size (pictures) < MOST)
-    return;
-  g_hash_table_iter_init (&iter, pictures);
-  while (g_hash_table_iter_next (&iter, NULL, &value))
-    if (oldest == NULL || ((Picture *) value)->used < oldest->used)
-      oldest = value;
-  g_hash_table_remove (pictures, &oldest->key);
+      g_hash_table_iter_init (&iter, pictures);
+      while (g_hash_table_iter_next (&iter, NULL, &value))
+        if (oldest == NULL || ((Picture *) value)->used < oldest->used)
+          oldest = value;
+      g_hash_table_remove (pictures, &oldest->key);
+    }
 }
 
 /* The picture of ICON at SIZE logical pixels for the screen WIDGET is on, or NULL when the theme has none
@@ -92,7 +107,8 @@ banyan_icons_get (GtkWidget *widget, GIcon *icon, int size)
   picture = g_hash_table_lookup (pictures, &key);
   if (picture == NULL)
     {
-      make_room ();
+      make_room (key_bytes (&key));
+      n_bytes += key_bytes (&key);
       picture = g_new0 (Picture, 1);
       picture->key = key;
       g_object_ref (icon);

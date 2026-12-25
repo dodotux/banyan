@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The views that show one folder at a time, the open one: the list now. A click selects, a double click or
+ * The views that show one folder at a time, the open one: the list and the icons. A click selects, a double click or
  * Enter goes into a folder or opens a file, Backspace goes to the folder above. Where the way to the folder begins
  * is kept, for the path and for the view that comes after this one.
  *
@@ -196,8 +196,9 @@ drop_gone (gpointer data)
 static void
 single_replace (BanyanSingle *self, GFile *dir)
 {
+  BanyanLookKind look = self->kind == BANYAN_VIEW_KIND_ICONS ? BANYAN_LOOK_ICONS : BANYAN_LOOK_LIST;
   GtkWidget *before = self->listing != NULL ? GTK_WIDGET (self->listing) : NULL;
-  GtkWidget *listing = banyan_listing_new (dir, BANYAN_LOOK_LIST, self->settings, self->view_settings, self->state);
+  GtkWidget *listing = banyan_listing_new (dir, look, self->settings, self->view_settings, self->state);
 
   gtk_widget_add_css_class (listing, "active");
   g_signal_connect_swapped (listing, "selected", G_CALLBACK (listing_selected), self);
@@ -277,13 +278,20 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
     return GDK_EVENT_PROPAGATE;
   switch (keyval)
     {
-    case GDK_KEY_BackSpace:
     case GDK_KEY_Left:
     case GDK_KEY_KP_Left:
+      /* Among icons these lead to the one beside. */
+      if (self->kind == BANYAN_VIEW_KIND_ICONS)
+        return banyan_listing_select_one (self->listing, FALSE);
+      single_leave (self);
+      return GDK_EVENT_STOP;
+    case GDK_KEY_BackSpace:
       single_leave (self);
       return GDK_EVENT_STOP;
     case GDK_KEY_Right:
     case GDK_KEY_KP_Right:
+      if (self->kind == BANYAN_VIEW_KIND_ICONS)
+        return banyan_listing_select_one (self->listing, FALSE);
       folder = selected_folder (self);
       if (folder != NULL)
         single_enter (self, folder, BANYAN_CHANGE_GO);
@@ -437,9 +445,12 @@ banyan_single_size_allocate (GtkWidget *widget, int width, int height, int basel
 {
   BanyanSingle *self = BANYAN_SINGLE (widget);
 
-  if (self->listing != NULL)
-    gtk_widget_size_allocate (GTK_WIDGET (self->listing),
-                              &(GtkAllocation) { 0, 0, self->room_done < 1 ? MAX (self->room_to, BANYAN_COLUMN_MIN) : width, height }, -1);
+  if (self->room_done < 1)
+    width = MAX (self->room_to, BANYAN_COLUMN_MIN);
+  if (self->listing == NULL)
+    return;
+  banyan_listing_set_room (self->listing, width);
+  gtk_widget_size_allocate (GTK_WIDGET (self->listing), &(GtkAllocation) { 0, 0, width, height }, -1);
 }
 
 static void
