@@ -40,4 +40,7 @@ const BanyanLink *banyan_walk_take (BanyanWalk *self);
 GPtrArray *banyan_walk_get_open (BanyanWalk *self);
 gboolean banyan_walk_is_done (BanyanWalk *self);
 
+void banyan_links_await (BanyanWalkFunc func, gpointer data);
+void banyan_links_await_no_more (gpointer data);
+
 G_END_DECLS

@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * Folders with links over disks that hang, wake, are slow, are connected anew and change under them, at random; what the
- * model shows is compared with what the kernel says. A disk is a directory, and every step onto it waits as long as the
- * disk is silent. What must hold after each round:
+ * Folders with links over disks that hang, wake, are slow, go, come and lie over each other, at random; what the model
+ * shows is compared with what the kernel says. A disk is a directory, and every step onto it waits as long as the
+ * disk is silent; only for the threads that go the ways of links, or the folders themselves could not be read. What
+ * must hold after each round:
  *
  *   right     a link whose way touches no silent disk is what the kernel says
  *   quiet     nothing is asked while nothing happens
  *   bounded   to read the folders again, or to connect some other disk, adds no thread that waits
- *   recovery  once the disks answer all links are right, with nothing done in the folders
+ *   recovery  once the disks are there and answer all links are right, with nothing done in the folders
  *
  * Usage: fuzz-links SEED SECONDS. Exit: 0 all held, 1 with what did not and what was done before.
  */
@@ -16,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <pthread.h>
 #include <locale.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -45,7 +47,7 @@ typedef struct
   int life;    /* another number once it has been connected anew: who waits from before waits for ever */
   int n_asked;
   int n_waits; /* of this life */
-  int id;
+  gboolean gone;
 } Disk;
 
 static Disk disks[G_N_ELEMENTS (disk_names)];
@@ -62,7 +64,11 @@ static void
 disk_wait (Disk *disk)
 {
   int life = g_atomic_int_get (&disk->life);
+  char thread[32] = "";
 
+  pthread_getname_np (pthread_self (), thread, sizeof thread);
+  if (strcmp (thread, "banyan links") != 0)
+    return;
   g_atomic_int_inc (&disk->n_asked);
   g_atomic_int_inc (&disk->n_waits);
   if (g_atomic_int_get (&disk->slow))
@@ -183,24 +189,52 @@ open (const char *path, int flags, ...)
   return to;
 }
 
-static int next_id = 900;
-static int n_sticks; /* disks nothing leads to */
+static GPtrArray *lines; /* in the order they were mounted */
+static int n_sticks;     /* disks nothing leads to */
 
 static void
 tell_mounts (void)
 {
-  static const char *const types[] = { "nfs4", "lustre", "fuse.sshfs" };
   GString *text = g_string_new ("1 0 0:1 / / rw - ext4 x x\n");
   g_autoptr (GUnixMountMonitor) monitor = g_unix_mount_monitor_get ();
 
-  for (int i = 0; i < N_MOUNTS; i++)
-    g_string_append_printf (text, "%d 1 0:%d / %s rw - %s x x\n", disks[i].id, 50 + i, disks[i].top, types[i]);
   g_string_append_printf (text, "890 1 0:49 / %s/g rw - fuse.gvfsd-fuse x x\n", root);
+  for (guint i = 0; i < lines->len; i++)
+    g_string_append_printf (text, "%s\n", (const char *) lines->pdata[i]);
   for (int i = 0; i < n_sticks; i++)
     g_string_append_printf (text, "%d 1 8:%d / /media/stick%d rw - vfat x x\n", 700 + i, i, i);
   /* Another thread may be reading the one before. */
   g_atomic_pointer_set (&table, g_string_free (text, FALSE));
   g_signal_emit_by_name (monitor, "mounts-changed");
+}
+
+static gboolean taken[4096]; /* numbers of mounts that are gone, but not for those who wait for them */
+
+/* The kernel gives a number again once it is free: the lowest there is. */
+static void
+mount_line (int i, const char *below)
+{
+  static const char *const types[] = { "nfs4", "lustre", "fuse.sshfs" };
+  int id = 900;
+
+  for (guint k = 0; k < lines->len; k++)
+    if (taken[id] || atoi (lines->pdata[k]) == id)
+      {
+        id++;
+        k = (guint) -1;
+      }
+  g_ptr_array_add (lines, g_strdup_printf ("%d 1 0:%d / %s%s rw - %s x x", id, 50 + i, disks[i].top, below, types[i]));
+}
+
+static void
+unmount_lines (int i)
+{
+  for (guint k = lines->len; k > 0; k--)
+    if (strstr (lines->pdata[k - 1], disks[i].top) != NULL)
+      {
+        taken[atoi (lines->pdata[k - 1])] = g_atomic_int_get (&disks[i].n_waits) > 0;
+        g_ptr_array_remove_index (lines, k - 1);
+      }
 }
 
 /* What is done */
@@ -243,7 +277,9 @@ point (const char *path, const char *target)
   g_assert_no_errno (g_rename (new, path));
 }
 
-static const char *const homes[] = { "home", "home2" };
+/* The last is on a disk, and is opened by way of a link to that disk. */
+static const char *const homes[] = { "home", "home2", "door/home3" };
+#define N_HOMES ((int) G_N_ELEMENTS (homes))
 
 /* Link number I of a home gets another target. */
 static void
@@ -253,7 +289,7 @@ point_link (int home, int i)
     "d0", "d0/", "d1", "f0", "f0/", "f0/../d0", "d0/../f1", "s/d0", "s/f0", "s//./f1", "none", "k", "k/d0", "d0/.",
   };
   const char *end = ends[roll (G_N_ELEMENTS (ends))];
-  g_autofree char *up = roll (4) == 0 ? g_strconcat (root, "/", NULL) : g_strdup ("../");
+  g_autofree char *up = roll (4) == 0 ? g_strconcat (root, "/", NULL) : g_strdup (home == 2 ? "../../" : "../");
   g_autofree char *name = g_strdup_printf ("l%d", i);
   g_autofree char *path = g_build_filename (root, homes[home], name, NULL);
   g_autofree char *target = NULL;
@@ -292,7 +328,7 @@ open_folder (int i)
   g_autofree char *path = NULL;
   g_autoptr (GFile) dir = NULL;
 
-  home_of[i] = roll (2);
+  home_of[i] = roll (N_HOMES);
   path = g_build_filename (root, homes[home_of[i]], NULL);
   dir = g_file_new_for_path (path);
   tell ("open%d:%s ", i, homes[home_of[i]]);
@@ -310,25 +346,60 @@ reload (void)
       banyan_folder_reload (folders[i]);
 }
 
-/* A mount goes and comes again, maybe under the number another one had that has gone as well. */
+static void
+end_life (int i)
+{
+  g_atomic_int_inc (&disks[i].life);
+  g_atomic_int_set (&disks[i].hangs, FALSE);
+}
+
+/* The folder a disk was mounted at is there without it, and empty. */
+static void
+swap_disk (int i, gboolean gone)
+{
+  g_autofree char *hidden = g_strdup_printf ("%s/hidden%d", root, i);
+
+  if (gone)
+    {
+      g_assert_no_errno (g_rename (disks[i].top, hidden));
+      g_assert_no_errno (g_mkdir (disks[i].top, 0755));
+    }
+  else
+    {
+      g_assert_no_errno (g_rmdir (disks[i].top));
+      g_assert_no_errno (g_rename (hidden, disks[i].top));
+    }
+  disks[i].gone = gone;
+}
+
+/* A mount goes. Not the one a folder is on: that would be another folder. */
+static void
+disconnect (int i)
+{
+  if (disks[i].gone || i == 1)
+    return;
+  tell ("gone%d ", i);
+  unmount_lines (i);
+  end_life (i);
+  swap_disk (i, TRUE);
+  tell_mounts ();
+}
+
+/* A mount comes: for the first time, in place of the one there was, or over it and what is mounted below. */
 static void
 connect_anew (int i)
 {
-  int other = (i + 1) % N_MOUNTS, id = next_id++;
-
   tell ("anew%d ", i);
-  if (roll (3) == 0)
-    {
-      tell ("as-%d-was ", other);
-      disks[i].id = disks[other].id;
-      disks[other].id = id;
-      g_atomic_int_inc (&disks[other].life);
-      g_atomic_int_set (&disks[other].hangs, FALSE);
-    }
+  if (disks[i].gone)
+    swap_disk (i, FALSE);
+  else if (roll (2) == 0)
+    unmount_lines (i);
   else
-    disks[i].id = id;
-  g_atomic_int_inc (&disks[i].life);
-  g_atomic_int_set (&disks[i].hangs, FALSE);
+    tell ("over ");
+  end_life (i);
+  mount_line (i, "");
+  if (roll (2) == 0)
+    mount_line (i, "/s");
   tell_mounts ();
 }
 
@@ -337,11 +408,13 @@ do_something (gboolean *unseen)
 {
   int i = roll (N_DISKS);
 
-  switch (roll (13))
+  switch (roll (14))
     {
     case 0:
     case 1:
     case 2:
+      if (disks[i].gone)
+        break;
       tell ("hang%d ", i);
       g_atomic_int_set (&disks[i].hangs, TRUE);
       break;
@@ -363,7 +436,7 @@ do_something (gboolean *unseen)
       break;
     case 7:
     case 8:
-      point_link (roll (2), roll (N_LINKS));
+      point_link (roll (N_HOMES), roll (N_LINKS));
       break;
     case 9:
       point_via (roll (3));
@@ -379,6 +452,11 @@ do_something (gboolean *unseen)
       break;
     case 11:
       open_folder (roll (N_FOLDERS));
+      break;
+    case 12:
+      disconnect (i % N_MOUNTS);
+      /* What was there before is not looked at again for that. */
+      *unseen = TRUE;
       break;
     default:
       reload ();
@@ -546,7 +624,7 @@ remove_one (const char *path, const struct stat *status, int type, struct FTW *w
 int
 main (int argc, char **argv)
 {
-  static const char *const others[] = { "home", "home2", "via" };
+  static const char *const others[] = { "home", "home2", "m1/home3", "via" };
   static const int pauses[] = { 0, 0, 5, 60, 140, 260, 700 };
   g_autofree char *made = g_dir_make_tmp ("banyan-links.XXXXXX", NULL);
   gint64 end;
@@ -566,18 +644,26 @@ main (int argc, char **argv)
     {
       make_disk (disk_names[i]);
       disks[i].top = g_build_filename (root, disk_names[i], NULL);
-      disks[i].id = next_id++;
     }
   make_disk ("local");
+  lines = g_ptr_array_new_with_free_func (g_free);
+  for (int i = 0; i < N_MOUNTS; i++)
+    mount_line (i, "");
+  mount_line (2, "/s");
   for (guint i = 0; i < G_N_ELEMENTS (others); i++)
     {
       g_autofree char *path = g_build_filename (root, others[i], NULL);
 
       g_assert_no_errno (g_mkdir (path, 0755));
     }
+  {
+    g_autofree char *door = g_build_filename (root, "door", NULL);
+
+    point (door, "m1");
+  }
   for (int i = 0; i < 3; i++)
     point_via (i);
-  for (int i = 0; i < 2 * N_LINKS; i++)
+  for (int i = 0; i < N_HOMES * N_LINKS; i++)
     point_link (i / N_LINKS, i % N_LINKS);
   tell_mounts ();
   g_atomic_int_set (&armed, TRUE);
@@ -610,7 +696,11 @@ main (int argc, char **argv)
         {
           tell ("all-wake ");
           for (int i = 0; i < N_DISKS; i++)
-            g_atomic_int_set (&disks[i].hangs, FALSE);
+            {
+              g_atomic_int_set (&disks[i].hangs, FALSE);
+              if (disks[i].gone)
+                connect_anew (i);
+            }
           check_right ("recovery");
         }
     }

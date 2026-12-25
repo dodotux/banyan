@@ -79,20 +79,28 @@ banyan_mounts_read (void)
 const char *
 banyan_mounts_find (const BanyanMounts *self, const char *path)
 {
-  gsize longest = 0;
-  const char *line = "";
-
-  for (guint i = 0; i < self->list->len; i++)
+  /* What is mounted later lies over all that was there, and over what is mounted below that. */
+  for (guint i = self->list->len; i > 0; i--)
     {
-      const Mount *mount = &g_array_index (self->list, Mount, i);
+      const Mount *mount = &g_array_index (self->list, Mount, i - 1);
 
-      /* Of two at the same place the later one lies over the other. */
-      if (mount->length >= longest && strncmp (path, mount->top, mount->length) == 0
+      if (strncmp (path, mount->top, mount->length) == 0
           && (path[mount->length] == '/' || path[mount->length] == '\0' || mount->length == 1))
-        {
-          longest = mount->length;
-          line = mount->line;
-        }
+        return mount->line;
     }
-  return line;
+  return "";
+}
+
+/* There is something that was not there BEFORE. */
+gboolean
+banyan_mounts_have_come (const BanyanMounts *self, const BanyanMounts *before)
+{
+  g_autoptr (GHashTable) lines = g_hash_table_new (g_str_hash, g_str_equal);
+
+  for (guint i = 0; i < before->list->len; i++)
+    g_hash_table_add (lines, g_array_index (before->list, Mount, i).line);
+  for (guint i = 0; i < self->list->len; i++)
+    if (!g_hash_table_contains (lines, g_array_index (self->list, Mount, i).line))
+      return TRUE;
+  return FALSE;
 }

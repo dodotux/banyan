@@ -133,7 +133,8 @@ line for every key from the first day.
   folder waits for the answers for a moment (0.15 s) before it is shown; a link whose disk takes longer finds its
   place when the answer comes, however late, and neither what is selected nor a list that was not touched moves for
   it. A disk that does not answer holds neither the window nor the folder a link to it is in, nor any link
-  that does not lead there; when it answers, or is connected anew, the links to it are followed. However many links
+  that does not lead there; when it answers, or is connected anew, the links to it are followed, and whenever a disk
+  comes, those that led nowhere are looked at again. However many links
   wait at one place of a disk, one thread waits for them; with 64 that wait at different places, the other links to
   the same disks are files until one of those is answered. A file that cannot be looked at (its disk went away) is
   listed all the same, with no size and no time.

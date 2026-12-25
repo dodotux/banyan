@@ -13,5 +13,6 @@ BanyanMounts *banyan_mounts_ref (BanyanMounts *self);
 void banyan_mounts_unref (BanyanMounts *self);
 
 const char *banyan_mounts_find (const BanyanMounts *self, const char *path);
+gboolean banyan_mounts_have_come (const BanyanMounts *self, const BanyanMounts *before);
 
 G_END_DECLS

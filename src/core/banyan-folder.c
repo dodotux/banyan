@@ -121,6 +121,7 @@ struct _BanyanFolder
   GPtrArray *walks;        /* BanyanWalk: those with links that are still open */
   GHashTable *links_open;  /* name -> the last walk that asks about it */
   GHashTable *links_queue; /* names to ask about next -> whether the icon is wanted */
+  gboolean disk_came;      /* while the folder was being read */
 
   Job *watch_job;
 };
@@ -156,6 +157,7 @@ static void folder_want_link (BanyanFolder *self, BanyanFile *file);
 static void folder_forget_links (BanyanFolder *self);
 static void folder_follow_walk (BanyanFolder *self, BanyanWalk *walk);
 static void links_answered (gpointer data);
+static void links_may_lead (gpointer data);
 
 G_DEFINE_ENUM_TYPE (BanyanFolderState, banyan_folder_state,
                     G_DEFINE_ENUM_VALUE (BANYAN_FOLDER_READING, "reading"),
@@ -462,6 +464,8 @@ reading_delivered (gpointer data)
     folder_set_state (self, BANYAN_FOLDER_READY, NULL);
   /* Some of the answers may have come before anybody listened. */
   links_answered (self);
+  if (self->disk_came)
+    links_may_lead (self);
   g_signal_emit (self, signals[UPDATED], 0);
   folder_schedule_changes (self);
   trim_soon ();
@@ -550,6 +554,8 @@ folder_read (BanyanFolder *self)
   self->check = FALSE;
   self->job = job_new (self);
   self->job->walk = banyan_walk_new (self->dir, links_answered, self);
+  self->disk_came = FALSE;
+  banyan_links_await (links_may_lead, self);
   if (self->all->len > 0)
     self->job->known = banyan_known_new (self->all);
   job_start (self->job, reading_thread);
@@ -789,6 +795,28 @@ links_answered (gpointer data)
         }
     }
   folder_take_links (self, answers);
+  folder_ask_links (self);
+}
+
+/* A disk has come. The links that lead nowhere are asked about anew, and those whose answers are not here yet: they may
+ * be from before. */
+static void
+links_may_lead (gpointer data)
+{
+  BanyanFolder *self = data;
+
+  self->disk_came = self->job != NULL && self->job->walk != NULL;
+  if (self->disk_came)
+    return;
+  for (guint i = 0; i < self->all->len; i++)
+    {
+      BanyanFile *file = self->all->pdata[i];
+
+      if (banyan_file_get_kind (file) == BANYAN_KIND_LINK_BROKEN || g_hash_table_contains (self->links_open, banyan_file_get_name (file)))
+        g_hash_table_replace (self->links_queue, g_strdup (banyan_file_get_name (file)), GINT_TO_POINTER (banyan_file_is_wanted (file)));
+    }
+  g_ptr_array_set_size (self->walks, 0);
+  g_hash_table_remove_all (self->links_open);
   folder_ask_links (self);
 }
 
@@ -1325,6 +1353,7 @@ banyan_folder_dispose (GObject *object)
 
   job_abandon (&self->job);
   job_abandon (&self->details_job);
+  banyan_links_await_no_more (self);
   folder_forget_links (self);
   g_clear_handle_id (&self->changes_id, g_source_remove);
   g_clear_handle_id (&self->details_id, g_source_remove);
