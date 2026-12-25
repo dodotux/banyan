@@ -79,6 +79,12 @@ from_here; super 3
 expect "in a narrow window it has its icons" "panels stand: 44 0 0"
 drag 45 300
 sleep 0.3; refuse "and no room for more" "sidebar is"
+from_here; key F9
+expect "a panel with a short way to go" "panels stand: 0 0 0"
+sleep 0.2; said "room " || fail "leaves the columns where they belong in the end"
+from_here; key F9
+expect "either way" "panels stand: 44 0 0"
+sleep 0.2; said "room " || fail "too"
 from_here; super 4
 expect "but is as wide as before once there is room" "panels stand: 358 0 0"
 from_here; key F9

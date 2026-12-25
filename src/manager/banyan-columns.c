@@ -1032,6 +1032,13 @@ banyan_columns_slide (BanyanView *view, int from, int to, double done)
 {
   BanyanColumns *self = BANYAN_COLUMNS (view);
 
+  /* The last step may change nothing for the view, which has its width a little before that: the row is still to be
+   * put where it stays. */
+  if (self->room_done < 1 && done >= 1)
+    {
+      self->last_width = 0;
+      gtk_widget_queue_allocate (GTK_WIDGET (self));
+    }
   self->room_from = from;
   self->room_to = to;
   self->room_done = done;
