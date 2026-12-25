@@ -41,8 +41,11 @@ banyan_words_for_modified (BanyanFile *file, GDateTime *now)
   const BanyanDetails *details = banyan_file_get_details (file);
   gint64 modified = details != NULL ? details->modified : banyan_file_get_facts (file)->modified;
 
+  /* The details of such a link are its own, and the order does not go by them. */
+  if (banyan_file_get_kind (file) == BANYAN_KIND_LINK_BROKEN)
+    return g_strdup (NONE);
   if (details == NULL && modified == 0)
-    return g_strdup (banyan_file_get_kind (file) == BANYAN_KIND_LINK_BROKEN ? NONE : "");
+    return g_strdup ("");
   return banyan_words_for_time (modified, now);
 }
 

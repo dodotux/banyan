@@ -126,6 +126,8 @@ test_file (void)
   check_file (BANYAN_KIND_LINK_FOLDER, 4096, noon, TRUE, "—", "Today 12:00", "A thing");
   check_file (BANYAN_KIND_LINK_FILE, 1000, noon, TRUE, "1.0\302\240kB", "Today 12:00", "A thing");
   check_file (BANYAN_KIND_LINK_BROKEN, 0, 0, FALSE, "—", "—", "Broken link");
+  /* What is read of it is its own, for the icon. */
+  check_file (BANYAN_KIND_LINK_BROKEN, 7, noon, TRUE, "—", "—", "Broken link");
 }
 
 int

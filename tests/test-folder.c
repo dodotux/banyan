@@ -2325,7 +2325,8 @@ test_details (Fixture *f, gconstpointer data)
   banyan_folder_set_show_times (f->folder, TRUE);
   for (guint i = 0; i < G_N_ELEMENTS (all); i++)
     banyan_folder_want_details (f->folder, get (f, all[i]));
-  for (guint i = 0; i < G_N_ELEMENTS (all) - 1; i++)
+  /* The one that leads nowhere has them of its own. */
+  for (guint i = 0; i < G_N_ELEMENTS (all); i++)
     WAIT_FOR (banyan_file_has_details (get (f, all[i])));
   details = banyan_file_get_details (get (f, "a.png"));
   g_assert_cmpint (details->size, ==, 300);
@@ -2334,7 +2335,6 @@ test_details (Fixture *f, gconstpointer data)
   g_assert_cmpint (banyan_file_get_details (get (f, "in"))->size, ==, 300);
   g_assert_cmpint (banyan_file_get_details (get (f, "out"))->size, ==, 1);
   g_assert_cmpstr (banyan_file_get_details (get (f, "sub"))->type, ==, "Folder");
-  g_assert_null (banyan_file_get_details (get (f, "broken")));
 
   touch (f, "a.png", 700);
   WAIT_FOR (banyan_file_get_details (get (f, "a.png"))->size == 700 && banyan_file_get_details (get (f, "in"))->size == 700);
