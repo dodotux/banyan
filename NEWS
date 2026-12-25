@@ -20,3 +20,8 @@ Banyan 0.1.0 (not released)
 - A sidebar: places, favorites, which are the bookmarks of GTK, and devices, connected by a click. Sections fold,
   rows are hidden, brought back and dragged to where they are to stand; a folder is kept by its menu, by Ctrl+D or
   by dragging it there. A disk that does not answer holds neither the window nor the folder a link to it is in.
+- Three views of a folder, chosen in the toolbar or with Ctrl+1, Ctrl+2 and Ctrl+3: icons, a list with the
+  time, the size and the kind of each file, and the columns. The same folder and the same file stay. The
+  names of the fields sort the list, and their edges are dragged; the icons have a size and a spacing.
+- In an order by size or time links and folders find their new place when what they lead to is written, or
+  something is put into them.
