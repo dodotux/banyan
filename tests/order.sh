@@ -52,7 +52,8 @@ expect "something put into it makes it the first" "selected 'a'"
 : >"$w/home/all/d/new"; sleep 0.4
 from_here; timeout 10 "$bin" "$w/home/other" >/dev/null 2>&1
 expect "another window" "folder 'other' ready"
-sleep 0.4; wtype -M alt -k F4 -m alt; sleep 0.8
+# A folder where much has changed just now is looked at every 2 s at most.
+sleep 0.4; wtype -M alt -k F4 -m alt; sleep 2.5
 from_here; key Home
 expect "back in the first one a folder that is not open is where it belongs" "selected 'd'"
 finish 1
