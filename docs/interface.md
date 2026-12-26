@@ -218,7 +218,7 @@ line for every key from the first day.
   with the hour, any other with the year; a link shows what it leads to; a folder has no size. The type is what the
   file turns out to be, the order goes by what its name suggests.
 - **The preview pane** tells of what is selected in the active column, in the list or among the icons: of a file its
-  picture, name, type, size and the time of its last change; of a link what it leads to, and where; of a folder how
+  picture, or the first lines when it is a text in UTF-8 (4 KiB of it are read), its name, type, size and the time of its last change; of a link what it leads to, and where; of a folder how
   many files are in it, those that are listed, up to 10 000, with the first four pictures of them, and never how large
   it is; of several files how many they are and their size together, with three of their pictures. With nothing selected
   it tells of the open folder. An arrow that is held down asks only about the file it stops at.

@@ -91,6 +91,7 @@ static const char rules[] =
   "preview > scrolledwindow > viewport > box { padding: 14px; border-spacing: 12px; }"
   "preview .name { font-size: 11pt; font-weight: 600; }"
   "preview grid { border-spacing: 10px 3px; }"
+  "preview stage.sheet { background: @view_bg_color; color: @view_fg_color; border-radius: 6px; box-shadow: 0 0 0 1px @chamarel_line; }"
   "preview .of { color: @chamarel_muted; }"
   "columns, files { background: @view_bg_color; color: @view_fg_color; }"
   "columns > listing { border-right: 1px solid @chamarel_line; }"

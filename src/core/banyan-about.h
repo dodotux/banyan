@@ -24,6 +24,7 @@ typedef struct
   gboolean is_folder;
   gboolean is_broken;  /* a link that leads nowhere: the details are its own, and only the icon is of use */
   char *target;        /* where a link leads, as it says itself; NULL: it is none */
+  char *text;          /* the first lines of a text; NULL: it is none, or in letters nobody told us of */
   guint n_inside;      /* of a folder: how many files are listed there */
   gboolean more_inside; /* and there are more, not counted */
 

@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The place of the picture in the preview pane, of one height whatever is on it, so that the name below stays where it
- * is: the thumbnail of a file, those of the first files in a folder, a stack of several, or, until one of these is there
+ * is: the first lines of a text, the thumbnail of a file, those of the first files in a folder, a stack of several, or, until one of these is there
  * and when none is, an icon. It draws all of it itself and keeps the thumbnails while it is in sight.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
@@ -20,12 +20,16 @@
 #define STACK_WIDTH 132
 #define STACK_HEIGHT 100
 #define STACK_STEP 22
+/* Around the lines of a text, and how large they are beside other words. */
+#define SHEET_PAD 9
+#define SHEET_SCALE 0.82
 
 struct _BanyanStage
 {
   GtkWidget parent_instance;
 
   GIcon *icon; /* NULL: nothing */
+  char *text;  /* the first lines of one, on a sheet; NULL: something else is here */
   BanyanStageKind kind;
   BanyanThumb *thumbs[MOST];
   guint n_thumbs;
@@ -54,8 +58,52 @@ banyan_stage_set_icon (BanyanStage *self, GIcon *icon)
   g_return_if_fail (BANYAN_IS_STAGE (self));
 
   stage_clear (self);
+  g_clear_pointer (&self->text, g_free);
+  gtk_widget_remove_css_class (GTK_WIDGET (self), "sheet");
   g_set_object (&self->icon, icon);
   gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+/* Instead of the icon: TEXT, each line as far as there is room. */
+void
+banyan_stage_set_text (BanyanStage *self, const char *text)
+{
+  g_return_if_fail (BANYAN_IS_STAGE (self) && text != NULL);
+
+  stage_clear (self);
+  g_free (self->text);
+  self->text = g_strdup (text);
+  gtk_widget_add_css_class (GTK_WIDGET (self), "sheet");
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+gboolean
+banyan_stage_has_text (BanyanStage *self)
+{
+  return self->text != NULL;
+}
+
+static void
+draw_text (BanyanStage *self, GtkSnapshot *snapshot, int width, int height)
+{
+  g_autoptr (PangoLayout) layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), self->text);
+  g_autoptr (PangoAttrList) attributes = pango_attr_list_new ();
+  GdkRGBA color;
+
+  pango_attr_list_insert (attributes, pango_attr_family_new ("Monospace"));
+  pango_attr_list_insert (attributes, pango_attr_scale_new (SHEET_SCALE));
+  pango_layout_set_attributes (layout, attributes);
+  pango_layout_set_width (layout, (width - 2 * SHEET_PAD) * PANGO_SCALE);
+  /* One line for each of the text. */
+  pango_layout_set_height (layout, -1);
+  pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
+  gtk_widget_get_color (GTK_WIDGET (self), &color);
+  gtk_snapshot_push_clip (snapshot, &GRAPHENE_RECT_INIT (0, 0, (float) width, (float) (height - SHEET_PAD / 2)));
+  gtk_snapshot_save (snapshot);
+  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (SHEET_PAD, SHEET_PAD));
+  gtk_snapshot_append_layout (snapshot, layout, &color);
+  gtk_snapshot_restore (snapshot);
+  gtk_snapshot_pop (snapshot);
 }
 
 /* How long the longer side of a picture may be here, in pixels of the screen. */
@@ -110,6 +158,11 @@ banyan_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   GdkRGBA color;
   guint n = 0;
 
+  if (self->text != NULL)
+    {
+      draw_text (self, snapshot, gtk_widget_get_width (widget), gtk_widget_get_height (widget));
+      return;
+    }
   for (guint i = 0; i < self->n_thumbs; i++)
     if ((there[n] = banyan_thumb_get_texture (self->thumbs[i])) != NULL)
       n++;
@@ -165,6 +218,7 @@ banyan_stage_dispose (GObject *object)
 {
   stage_clear (BANYAN_STAGE (object));
   g_clear_object (&BANYAN_STAGE (object)->icon);
+  g_clear_pointer (&BANYAN_STAGE (object)->text, g_free);
   G_OBJECT_CLASS (banyan_stage_parent_class)->dispose (object);
 }
 

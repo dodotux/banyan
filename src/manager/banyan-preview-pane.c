@@ -16,6 +16,8 @@
 #include "banyan-view.h"
 #include "banyan-words.h"
 
+#include <string.h>
+
 /* The user stays: no other file was selected for so long. */
 #define STAY_MSEC 120
 /* More files than this are counted, and nothing is asked about them. */
@@ -134,6 +136,17 @@ preview_tell (const BanyanAbout *about, gpointer data)
   gtk_widget_set_visible (self->problem, about->error != NULL);
   if (about->error != NULL)
     g_debug ("preview problem '%s'", about->error->message);
+  if (about->text != NULL)
+    {
+      g_autofree char *line = g_strndup (about->text, strcspn (about->text, "\n"));
+
+      g_debug ("preview text '%s'", line);
+      banyan_stage_set_text (BANYAN_STAGE (self->stage), about->text);
+      return;
+    }
+  /* It was one a moment ago. */
+  if (banyan_stage_has_text (BANYAN_STAGE (self->stage)))
+    banyan_stage_set_icon (BANYAN_STAGE (self->stage), about->details.icon);
   banyan_stage_set_pictures (BANYAN_STAGE (self->stage), about->is_folder ? BANYAN_STAGE_FOUR : BANYAN_STAGE_ONE, about->pictures,
                              about->modified);
 }

@@ -7,6 +7,8 @@
  * A disk that does not answer holds its thread, never the window. There are AT_ONCE of them at most: when all of them
  * wait, the last question is asked once one is back.
  *
+ * Of a text the first TEXT_BYTES are read: it is the one thing Banyan looks into itself.
+ *
  * Of a folder the names in it are read and no more, MOST_INSIDE of them; its size would take the whole tree below it.
  */
 #include "banyan-about.h"
@@ -18,6 +20,10 @@
 #ifndef MOST_INSIDE /* tests make no such folders */
 #define MOST_INSIDE 10000
 #endif
+/* Of a text: what is read, and what is told of that. */
+#define TEXT_BYTES 4096
+#define TEXT_LINES 16
+#define TEXT_LINE_LETTERS 160
 
 typedef struct
 {
@@ -47,6 +53,7 @@ question_free (gpointer data)
   g_clear_error (&question->about.error);
   g_clear_object (&question->about.details.icon);
   g_free (question->about.target);
+  g_free (question->about.text);
   g_ptr_array_unref (question->about.pictures);
   g_array_unref (question->about.modified);
   g_free (question);
@@ -135,6 +142,51 @@ look_inside (Question *question, GFile *dir)
     }
 }
 
+/* The first lines of what is in DATA, without what is no letter; NULL: that is no text in UTF-8. CUT: there is more of it,
+ * and the last letter may be only half there. */
+static char *
+text_begins (const char *data, gsize length, gboolean cut)
+{
+  g_autoptr (GString) text = g_string_new (NULL);
+  const char *end, *at = data;
+  guint lines = 0, letters = 0;
+
+  if (!g_utf8_validate_len (data, length, &end) && !(cut && length - (gsize) (end - data) < 4 && memchr (end, '\0', length - (gsize) (end - data)) == NULL))
+    return NULL;
+  for (; at < end && lines < TEXT_LINES; at = g_utf8_next_char (at))
+    {
+      gunichar letter = g_utf8_get_char (at);
+
+      if (letter == '\n')
+        {
+          g_string_append_c (text, '\n');
+          lines++;
+          letters = 0;
+        }
+      else if (letters < TEXT_LINE_LETTERS && letter != 0xfeff && (letter == '\t' || !g_unichar_iscntrl (letter)))
+        {
+          g_string_append_unichar (text, letter);
+          letters++;
+        }
+    }
+  /* Nothing to be seen is nothing to be shown. */
+  if (strspn (text->str, " \t\n") == text->len)
+    return NULL;
+  return g_string_free (g_steal_pointer (&text), FALSE);
+}
+
+static void
+look_into_text (Question *question, GFile *file)
+{
+  g_autoptr (GFileInputStream) stream = g_file_read (file, question->cancellable, NULL);
+  char data[TEXT_BYTES];
+  gsize length = 0;
+
+  if (stream != NULL
+      && g_input_stream_read_all (G_INPUT_STREAM (stream), data, sizeof data, &length, question->cancellable, NULL))
+    question->about.text = text_begins (data, length, length == sizeof data);
+}
+
 static void
 look_at_one (Question *question, GFile *file)
 {
@@ -165,7 +217,10 @@ look_at_one (Question *question, GFile *file)
     }
   about->bytes = (guint64) MAX (0, about->details.size);
   /* Whether anybody makes a thumbnail of it, who makes them knows. */
-  if (about->details.size > 0 && name != NULL && !g_str_has_prefix (banyan_type_of_name (name, BANYAN_KIND_FILE), "text/"))
+  if (about->details.size > 0 && g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE) == G_FILE_TYPE_REGULAR
+      && g_content_type_is_a (g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE), "text/plain"))
+    look_into_text (question, file);
+  if (about->text == NULL && about->details.size > 0 && name != NULL && !g_str_has_prefix (banyan_type_of_name (name, BANYAN_KIND_FILE), "text/"))
     add_picture (about, file, info);
 }
 

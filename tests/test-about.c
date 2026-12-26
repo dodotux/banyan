@@ -42,6 +42,7 @@ typedef struct
   guint n_files, n_folders, n_inside;
   guint64 bytes;
   gboolean more_inside, is_folder, is_broken;
+  char text[400];
   char error[200], target[200], type[200], pictures[200];
   gint64 size, modified;
 } Told;
@@ -67,6 +68,7 @@ note (const BanyanAbout *about, gpointer data)
   g_strlcpy (told.error, about->error != NULL ? about->error->message : "", sizeof told.error);
   g_strlcpy (told.target, about->target != NULL ? about->target : "", sizeof told.target);
   g_strlcpy (told.type, about->details.type != NULL ? about->details.type : "", sizeof told.type);
+  g_strlcpy (told.text, about->text != NULL ? about->text : "(none)", sizeof told.text);
   g_assert_cmpuint (about->pictures->len, ==, about->modified->len);
   for (guint i = 0; i < about->pictures->len; i++)
     {
@@ -150,6 +152,67 @@ test_file (void)
   file_new ("nothing.jpg", 0);
   ABOUT (FALSE, "nothing.jpg");
   g_assert_cmpstr (told.pictures, ==, "");
+}
+
+static void
+text_new (const char *name, const char *text, gssize length)
+{
+  g_autofree char *path = g_build_filename (dir, name, NULL);
+
+  g_assert_true (g_file_set_contents (path, text, length, NULL));
+  ABOUT (FALSE, name);
+}
+
+static void
+test_text (void)
+{
+  g_autoptr (GString) text = g_string_new (NULL);
+
+  text_new ("list.txt", "[x] tickets\n[ ] snorkel\n", -1);
+  g_assert_cmpstr (told.text, ==, "[x] tickets\n[ ] snorkel\n");
+  g_assert_cmpstr (told.pictures, ==, "");
+  text_new ("run.sh", "#!/bin/sh\necho", -1);
+  g_assert_cmpstr (told.text, ==, "#!/bin/sh\necho");
+  /* The mark at the beginning, the ends of lines of other systems, colours of a terminal. */
+  text_new ("other.txt", "\xef\xbb\xbf" "one\r\ntwo\a\t\x1b[1m3\r\n", -1);
+  g_assert_cmpstr (told.text, ==, "one\ntwo\t[1m3\n");
+  text_new ("latin.txt", "caf\xe9 au lait\n", -1);
+  g_assert_cmpstr (told.text, ==, "(none)");
+  text_new ("cut.txt", "good as far as it goes \xd0", -1);
+  g_assert_cmpstr (told.text, ==, "(none)");
+  text_new ("binary.txt", "text\0and more", 13);
+  g_assert_cmpstr (told.text, ==, "(none)");
+  text_new ("empty.txt", " \n\n  \n", -1);
+  g_assert_cmpstr (told.text, ==, "(none)");
+  /* A letter of two bytes lies across the end of what is read: at 4095. */
+  for (guint i = 0; i < 4095; i++)
+    g_string_append_c (text, i % 100 == 99 ? '\n' : 'x');
+  g_string_append (text, "\xd0\xb6 and on\n");
+  text_new ("long.txt", text->str, -1);
+  g_assert_true (g_str_has_prefix (told.text, "xxx"));
+  /* So does one that is no letter. */
+  text->str[4095] = '\xff';
+  text->str[4090] = '\xff';
+  text_new ("long.txt", text->str, -1);
+  g_assert_cmpstr (told.text, ==, "(none)");
+}
+
+/* No more lines than there is room for, and none without end. */
+static void
+test_long_text (void)
+{
+  g_autofree char *line = g_strnfill (1000, 'y'), *lines = g_strnfill (100, '\n');
+
+  text_new ("wide.txt", line, -1);
+  g_assert_cmpuint (strlen (told.text), ==, 160);
+  lines[99] = 'z';
+  text_new ("high.txt", lines, -1);
+  g_assert_cmpstr (told.text, ==, "(none)");
+  memset (lines, 'a', 99);
+  for (guint i = 1; i < 99; i += 2)
+    lines[i] = '\n';
+  text_new ("high.txt", lines, -1);
+  g_assert_cmpuint (strlen (told.text), ==, 32);
 }
 
 static void
@@ -338,6 +401,8 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
 #define ADD(name, func) g_test_add_data_func ("/about/" name, (gconstpointer) func, run)
   ADD ("file", test_file);
+  ADD ("text", test_text);
+  ADD ("long-text", test_long_text);
   ADD ("folder", test_folder);
   ADD ("large-folder", test_large_folder);
   ADD ("link", test_link);

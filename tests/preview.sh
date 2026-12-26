@@ -36,6 +36,7 @@ mkdir -p "$home/isles/a/deep" "$home/isles/b" "$home/isles/empty" "$home/.local/
 echo "good photo" >"$home/isles/photo.jpg"
 head -c 2500 /dev/zero >"$home/isles/plain"
 ln -s photo.jpg "$home/isles/qlink.jpg"
+printf 'Boat leaves 07:40\npier 3\n' >"$home/isles/words"
 ln -s /no/where "$home/isles/rbroken"
 for i in $(seq 1 40); do : >"$home/isles/s$i"; done
 touch -d 2026-01-02 "$home"/isles/* "$home"/isles/a/* 2>/dev/null || true
@@ -81,7 +82,9 @@ expect "a folder: how many files are in it" "preview of 'a'" "preview Type 'Fold
 refuse "and not how large it is" "preview Size"
 expect "with the pictures in it" "preview has a picture"
 sleep 0.5; [ "$(n_said "preview has a picture")" -ge 3 ] || fail "with all three of them"
-from_here; type "empty"
+from_here; type "words"
+expect "a text: its first lines" "preview of 'words'" "preview text 'Boat leaves 07:40'"
+sleep 1.1; from_here; type "empty"
 expect "one with nothing in it" "preview of 'empty'" "preview Inside 'nothing'"
 sleep 1.1; type "photo"; sleep 0.5; from_here; wtype -s 50 -M shift -k Down -k Down -m shift -s 30
 expect "several files" "preview of '3 items'" "preview Files '3'" "preview Size '2.5"

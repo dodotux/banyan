@@ -19,6 +19,8 @@ G_DECLARE_FINAL_TYPE (BanyanStage, banyan_stage, BANYAN, STAGE, GtkWidget)
 
 GtkWidget *banyan_stage_new (void);
 void banyan_stage_set_icon (BanyanStage *self, GIcon *icon);
+void banyan_stage_set_text (BanyanStage *self, const char *text);
+gboolean banyan_stage_has_text (BanyanStage *self);
 void banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *modified);
 
 G_END_DECLS
