@@ -69,6 +69,8 @@ struct _BanyanColumns
   int last_width;
   int room_from, room_to; /* while a panel beside the view is on its way */
   double room_done;       /* 1: none is */
+  int hold_width;         /* while its edge is held: the columns stand as they did; 0: it is not */
+  int hold_x;
   guint slide_id;
   gint64 slide_start;
   double slide_from, slide_to;
@@ -246,9 +248,12 @@ static void
 banyan_columns_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
   BanyanColumns *self = BANYAN_COLUMNS (widget);
-  int widths[BANYAN_COLUMNS_MAX], total = columns_width (self, width, widths), x, bar;
+  int widths[BANYAN_COLUMNS_MAX], total, x, bar;
   double value = gtk_adjustment_get_value (self->position);
 
+  if (self->hold_width > 0)
+    width = self->hold_width;
+  total = columns_width (self, width, widths);
   /* The columns are narrower or wider than when the row was scrolled there. */
   if (self->reveal || (width != self->last_width && self->drag_column < 0))
     {
@@ -281,12 +286,12 @@ banyan_columns_size_allocate (GtkWidget *widget, int width, int height, int base
 
       /* One out of sight is not read, unless the keys go there. */
       gtk_widget_set_child_visible (column, (x + widths[i] > 0 && x < width) || (int) i == self->active);
-      gtk_widget_size_allocate (column, &(GtkAllocation) { x, 0, widths[i], height }, -1);
+      gtk_widget_size_allocate (column, &(GtkAllocation) { x + self->hold_x, 0, widths[i], height }, -1);
       x += widths[i];
     }
   gtk_widget_measure (self->scrollbar, GTK_ORIENTATION_VERTICAL, -1, &bar, NULL, NULL, NULL);
   gtk_widget_set_child_visible (self->scrollbar, total > width);
-  gtk_widget_size_allocate (self->scrollbar, &(GtkAllocation) { 0, height - bar, width, bar }, -1);
+  gtk_widget_size_allocate (self->scrollbar, &(GtkAllocation) { self->hold_x, height - bar, width, bar }, -1);
 }
 
 static void
@@ -1053,6 +1058,18 @@ banyan_columns_slide (BanyanView *view, int from, int to, double done)
   self->room_done = done;
 }
 
+static void
+banyan_columns_hold (BanyanView *view, int width, int x)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  if (width == self->hold_width && x == self->hold_x)
+    return;
+  self->hold_width = width;
+  self->hold_x = x;
+  gtk_widget_queue_allocate (GTK_WIDGET (self));
+}
+
 /* Of the folders of a disk that is gone only the first stays, and says so. */
 static void
 banyan_columns_disk (BanyanView *view, GFile *root, const char *gone)
@@ -1110,6 +1127,7 @@ banyan_columns_view_init (BanyanViewInterface *iface)
   iface->get_selection = banyan_columns_get_selection;
   iface->take_focus = banyan_columns_take_focus;
   iface->slide = banyan_columns_slide;
+  iface->hold = banyan_columns_hold;
 }
 
 /* The widget */

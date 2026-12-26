@@ -465,6 +465,13 @@ pane_wheel (GtkEventControllerScroll *controller, double dx, double dy, BanyanPa
   return GDK_EVENT_STOP;
 }
 
+/* The edge of one is held, or let go: banyan_view_hold(). */
+void
+banyan_pane_hold (BanyanPane *self, int width, int x)
+{
+  banyan_view_hold (BANYAN_VIEW (self->view), width, x);
+}
+
 /* A panel beside the pane is on its way: banyan_view_slide(). */
 void
 banyan_pane_slide (BanyanPane *self, int from, int to, double done)

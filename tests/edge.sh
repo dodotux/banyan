@@ -55,6 +55,13 @@ hand() { "$hand" 1280 720 "$@" || fail "the pointer"; }
 # FROM TO: the edge that is at FROM is dragged to TO, over the files.
 drag() { from_here; hand to "$1" 300 wait 60 down wait 60 to "$2" 300 wait 100 up wait 100; }
 
+# LABEL TEXT: banyan has said TEXT one time.
+once() {
+	n=$(tail -n "+$((mark + 1))" "$w/out" | grep -cF -- "$2")
+	[ "$n" = 1 ] || fail "$1: said $n times: $2"
+	echo "PASS $1" >>"$w/results"
+}
+
 start "$bin"
 expect "the usual width" "folder 'home' ready"
 super 1; sleep 0.4
@@ -64,6 +71,7 @@ drag 191 291
 expect "the edge is dragged" "sidebar is 290 wide" "room 668:"
 expect_file "which is remembered" "$state" "sidebar-width=290"
 refuse "it goes with the pointer, and does not slide after it" "panels stand"
+once "the columns stand still until it is let go" "room "
 drag 300 400
 sleep 0.3; refuse "beside the edge there is nothing to drag" "sidebar is"
 drag 291 292
@@ -108,6 +116,7 @@ drag 700 720
 expect "its edge is dragged" "preview is 240 wide" "room 674:"
 expect_file "which is remembered" "$state" "preview-width=240"
 refuse "it goes with the pointer too" "panels stand"
+once "and over the files, which stand still" "room "
 drag 716 600
 sleep 0.3; refuse "on the side of the files there is nothing to drag" "preview is"
 from_here; hand to 721 590 wait 60 down wait 60 to 600 590 wait 60 up wait 100; sleep 0.2
@@ -135,6 +144,11 @@ expect "a double click on its edge: as it was at first" "preview is 260 wide"
 expect_file "from now on" "$state" "preview-width=260"
 drag 700 680
 expect "and dragged once more" "preview is 280 wide"
+ctrl 1; sleep 0.4
+from_here; hand to 679 300 wait 60 down wait 60 to 500 300 to 700 300 to 480 300 wait 60 up wait 100
+expect "among icons" "preview is 479 wide"
+once "they stand still as well, and are laid out once" "in a row"
+drag 480 679; ctrl 3; sleep 0.4
 from_here; gsettings set org.dodotux.banyan preview-pane false
 expect "without it the sidebar has its names" "panels stand: 190 0 0"
 

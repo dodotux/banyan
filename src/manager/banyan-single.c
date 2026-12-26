@@ -38,6 +38,8 @@ struct _BanyanSingle
 
   int room_to; /* while a panel beside the view is on its way: what will be there */
   double room_done;
+  int hold_width; /* while the edge of a panel is held: the files stand as they did; 0: it is not */
+  int hold_x;
 };
 
 static void banyan_single_view_init (BanyanViewInterface *iface);
@@ -383,6 +385,18 @@ banyan_single_slide (BanyanView *view, int from, int to, double done)
 }
 
 static void
+banyan_single_hold (BanyanView *view, int width, int x)
+{
+  BanyanSingle *self = BANYAN_SINGLE (view);
+
+  if (width == self->hold_width && x == self->hold_x)
+    return;
+  self->hold_width = width;
+  self->hold_x = x;
+  gtk_widget_queue_allocate (GTK_WIDGET (self));
+}
+
+static void
 banyan_single_disk (BanyanView *view, GFile *root, const char *gone)
 {
   BanyanSingle *self = BANYAN_SINGLE (view);
@@ -420,6 +434,7 @@ banyan_single_view_init (BanyanViewInterface *iface)
   iface->get_selection = banyan_single_get_selection;
   iface->take_focus = banyan_single_take_focus;
   iface->slide = banyan_single_slide;
+  iface->hold = banyan_single_hold;
   iface->disk = banyan_single_disk;
   iface->retitle = banyan_single_retitle;
   iface->refresh = banyan_single_refresh;
@@ -459,10 +474,12 @@ banyan_single_size_allocate (GtkWidget *widget, int width, int height, int basel
 
   if (self->room_done < 1)
     width = MAX (self->room_to, BANYAN_COLUMN_MIN);
+  if (self->hold_width > 0)
+    width = self->hold_width;
   if (self->listing == NULL)
     return;
   banyan_listing_set_room (self->listing, width);
-  gtk_widget_size_allocate (GTK_WIDGET (self->listing), &(GtkAllocation) { 0, 0, width, height }, -1);
+  gtk_widget_size_allocate (GTK_WIDGET (self->listing), &(GtkAllocation) { self->hold_x, 0, width, height }, -1);
 }
 
 static void

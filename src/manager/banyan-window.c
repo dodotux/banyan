@@ -299,6 +299,14 @@ window_slid (BanyanWindow *self, int from, int to, double done)
     banyan_sidebar_set_whole (BANYAN_SIDEBAR (self->sidebar), banyan_frame_get_sidebar_whole (BANYAN_FRAME (self->frame)));
 }
 
+/* The edge of a panel is held, or let go. */
+static void
+window_held (BanyanWindow *self, int width, int x)
+{
+  if (self->pane != NULL)
+    banyan_pane_hold (BANYAN_PANE (self->pane), width, x);
+}
+
 /* The text of the path or a list was closed. GTK gives the focus to the button of a list after it has said
  * so: the files get it a turn later. */
 static void
@@ -511,6 +519,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect_object (self->toolbar, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
   self->frame = banyan_frame_new (self->toolbar, self->pane, self->status);
   g_signal_connect_object (self->frame, "slide", G_CALLBACK (window_slid), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->frame, "hold", G_CALLBACK (window_held), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->frame, "resized", G_CALLBACK (banyan_state_set_sidebar), state, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->frame, "preview-resized", G_CALLBACK (banyan_state_set_preview), state, G_CONNECT_SWAPPED);
   g_signal_connect_object (state, "changed", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);

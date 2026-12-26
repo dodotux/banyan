@@ -32,6 +32,8 @@
 #define CHANGE_USEC (150 * 1000)
 /* A file that should have a picture, or a text, has its icon when that did not come within so long. */
 #define WAIT_MSEC 120
+/* The pane has kept its width for so long: pictures are not asked for at every step of its edge. */
+#define FIT_MSEC 150
 
 typedef struct
 {
@@ -51,6 +53,7 @@ struct _BanyanStage
   BanyanStageKind kind;
   Slot slots[MOST];
   guint n_slots;
+  guint fit_id; /* they may have to be of another size */
 
   GskRenderNode *before; /* what goes; NULL: nothing was there */
   guint tick_id;         /* 0: nothing is on its way */
@@ -133,6 +136,7 @@ stage_empty (BanyanStage *self)
   while (self->n_slots > 0)
     slot_clear (&self->slots[--self->n_slots]);
   g_clear_handle_id (&self->wait_id, g_source_remove);
+  g_clear_handle_id (&self->fit_id, g_source_remove);
   g_clear_pointer (&self->text, g_free);
   gtk_widget_remove_css_class (GTK_WIDGET (self), "sheet");
 }
@@ -328,11 +332,13 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
 }
 
 /* The pane has another width: pictures of another size may be wanted, and those that are there stay until these come. */
-static void
-stage_fit_pictures (BanyanStage *self)
+static gboolean
+stage_fit_pictures (gpointer data)
 {
+  BanyanStage *self = data;
   int pixels = stage_pixels (self, self->kind);
 
+  self->fit_id = 0;
   for (guint i = 0; i < self->n_slots; i++)
     {
       Slot *slot = &self->slots[i];
@@ -347,6 +353,7 @@ stage_fit_pictures (BanyanStage *self)
       slot->thumb = thumb;
       g_debug ("preview wants a picture of %d", pixels);
     }
+  return G_SOURCE_REMOVE;
 }
 
 /* What is here now, without what goes. */
@@ -448,7 +455,11 @@ banyan_stage_get_request_mode (GtkWidget *widget)
 static void
 banyan_stage_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
-  stage_fit_pictures (BANYAN_STAGE (widget));
+  BanyanStage *self = BANYAN_STAGE (widget);
+
+  g_clear_handle_id (&self->fit_id, g_source_remove);
+  if (self->n_slots > 0)
+    self->fit_id = g_timeout_add (FIT_MSEC, stage_fit_pictures, self);
 }
 
 static void

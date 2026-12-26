@@ -227,7 +227,8 @@ line for every key from the first day.
   before goes as the next thing comes, in 150 ms, or at once with GTK's animations off; a thumbnail that is in sight beside
   the pane is there at once.
 - **Where it stands**: right of the files, 260 pixels wide until its edge is dragged: from 200 to 600; a double click on
-  the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. Made wider
+  the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. While the edge of a
+  panel is dragged the files stand still, and are laid out when it is let go. Made wider
   than 260 it leaves the files 400 pixels at least, and otherwise three columns of 200: in a narrow window a wide sidebar gives
   way down to 190, then it has its icons alone, under 1050 with the usual widths, and then the pane is 230 at least.
   A window under 874 has no room for it: there it lies over the files when it is asked for, in that window

@@ -6,11 +6,12 @@
  *
  * A panel that comes, goes or changes its width does so in 200 ms, slower towards the end. Nothing runs
  * after that, and with GTK's animations off it happens at once. The edges of both can be dragged, and
- * the panel goes with the pointer.
+ * the panel goes with the pointer; the files stand still under it until it is let go, and are laid out once.
  *
  * Signals: "resized", with the width the user gave the sidebar; "preview-resized", the same of the pane; "slide", with the width of the middle when a panel set out, the width it will have in the end,
  * and how much of the way is done, 0 to 1. The columns share the last one from the start: shared out of
- * the room of each frame, their number would jump on the way.
+ * the room of each frame, their number would jump on the way. "hold", while an edge is held, with the width the middle had
+ * when it was taken and where that began, from where it begins now; 0 and 0: it is not held.
  */
 #include "banyan-frame.h"
 
@@ -52,6 +53,8 @@ struct _BanyanFrame
   Edge held;      /* by the pointer */
   int held_width; /* of the panel when its edge was taken, and the one it had been given */
   int held_asked;
+  int held_side;  /* where the middle began then, and how wide it was */
+  int held_middle;
   int held_most;  /* the pane may be made so wide: known before the sidebar gets its names back for a narrower one */
 };
 
@@ -59,6 +62,7 @@ enum
 {
   RESIZED,
   PREVIEW_RESIZED,
+  HOLD,
   SLIDE,
   N_SIGNALS
 };
@@ -174,6 +178,7 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
   shown = MAX (self->now.preview, self->now.preview_over);
 
   g_signal_emit (self, signals[SLIDE], 0, self->middle_from, to.columns, self->done);
+  g_signal_emit (self, signals[HOLD], 0, self->held != EDGE_NONE ? self->held_middle : 0, self->held != EDGE_NONE ? self->held_side - side : 0);
   place (self->bar, side, 0, width - side, bar);
   place (self->middle, side, bar, width - side - self->now.preview, body);
   place (self->status, side, height - status, width - side, status);
@@ -265,6 +270,8 @@ edge_drag_begin (GtkGestureDrag *gesture, double x, double y, BanyanFrame *self)
   self->held_width = self->held == EDGE_PREVIEW ? preview_width (self) : self->now.sidebar;
   self->held_asked = frame_get_asked (self, self->held);
   self->held_most = self->to.preview_most;
+  self->held_side = self->now.sidebar;
+  self->held_middle = gtk_widget_get_width (self->middle);
   gtk_gesture_set_state (GTK_GESTURE (gesture), self->held != EDGE_NONE ? GTK_EVENT_SEQUENCE_CLAIMED : GTK_EVENT_SEQUENCE_DENIED);
 }
 
@@ -285,6 +292,7 @@ edge_drag_end (GtkGestureDrag *gesture, double dx, double dy, BanyanFrame *self)
   Edge edge = self->held;
 
   self->held = EDGE_NONE;
+  gtk_widget_queue_allocate (GTK_WIDGET (self));
   if (edge != EDGE_NONE && frame_get_asked (self, edge) != self->held_asked)
     frame_resized (self, edge);
 }
@@ -298,6 +306,7 @@ edge_pressed (GtkGestureClick *gesture, int n_press, double x, double y, BanyanF
   if (n_press != 2 || edge == EDGE_NONE)
     return;
   self->held = EDGE_NONE;
+  gtk_widget_queue_allocate (GTK_WIDGET (self));
   frame_resize (self, edge, edge == EDGE_SIDEBAR ? BANYAN_SIDEBAR_WIDTH : BANYAN_PREVIEW_WIDTH);
   frame_resized (self, edge);
 }
@@ -329,6 +338,8 @@ banyan_frame_class_init (BanyanFrameClass *klass)
                                    G_TYPE_NONE, 1, G_TYPE_INT);
   signals[PREVIEW_RESIZED] = g_signal_new ("preview-resized", BANYAN_TYPE_FRAME, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                            G_TYPE_NONE, 1, G_TYPE_INT);
+  signals[HOLD] = g_signal_new ("hold", BANYAN_TYPE_FRAME, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_INT);
   signals[SLIDE] = g_signal_new ("slide", BANYAN_TYPE_FRAME, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                  G_TYPE_NONE, 3, G_TYPE_INT, G_TYPE_INT, G_TYPE_DOUBLE);
 }

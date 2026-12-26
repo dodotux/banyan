@@ -27,6 +27,7 @@ GFile *banyan_pane_dup_folder (BanyanPane *self);
 void banyan_pane_refresh (BanyanPane *self);
 void banyan_pane_say (BanyanPane *self, const char *text);
 void banyan_pane_zoom (BanyanPane *self, int by);
+void banyan_pane_hold (BanyanPane *self, int width, int x);
 void banyan_pane_slide (BanyanPane *self, int from, int to, double done);
 
 G_END_DECLS

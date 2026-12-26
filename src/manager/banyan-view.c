@@ -100,6 +100,16 @@ banyan_view_slide (BanyanView *self, int from, int to, double done)
   BANYAN_VIEW_GET_IFACE (self)->slide (self, from, to, done);
 }
 
+/* The edge of a panel beside the view is held: whatever width the view gets, its files stand as in one of WIDTH that begins
+ * at X. 0 and 0: it was let go. */
+void
+banyan_view_hold (BanyanView *self, int width, int x)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->hold (self, width, x);
+}
+
 /* The disk whose top folder is ROOT is not there any more: GONE is its name. NULL: it is there again. */
 void
 banyan_view_disk (BanyanView *self, GFile *root, const char *gone)
