@@ -75,6 +75,10 @@ test_thumb (void)
   g_assert_true (banyan_look_thumb (look, &width, &height));
   g_assert_cmpint (width, ==, 76);
   g_assert_cmpint (height, ==, 48);
+  look->icon_size = 256;
+  g_assert_true (banyan_look_thumb (look, &width, &height));
+  g_assert_cmpint (width, ==, 284);
+  g_assert_cmpint (height, ==, 256);
   banyan_look_unref (look);
 }
 
@@ -91,7 +95,11 @@ test_tiles (void)
   look->spacing = 28;
   g_assert_cmpuint (banyan_look_seen (look, 1120), ==, 8);
   look->icon_size = 128;
+  g_assert_cmpint (banyan_look_emblem (look), ==, 44);
   g_assert_cmpuint (banyan_look_seen (look, 100), ==, 1);
+  /* The sign of a link has a size at which nobody misses it. */
+  look->icon_size = 256;
+  g_assert_cmpint (banyan_look_emblem (look), ==, 48);
   banyan_look_unref (look);
 }
 

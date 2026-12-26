@@ -149,7 +149,7 @@ line for every key from the first day.
   |---|---|---|
   | `row-height` | `i`, 24–56; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31, 32 from 36, 48 from 54. The columns go no further than 32 |
   | `striped-rows` | `b`, `false` | every other row in another tone |
-  | `icon-size` | `i`, 48–128; `64` | the size of an icon in logical pixels |
+  | `icon-size` | `i`, 48–256; `64` | the size of an icon in logical pixels |
   | `grid-spacing` | `i`, 0–48; `4` | what is left between two icons, beside and below |
   | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed. The list always has the names of its fields |
 
@@ -244,7 +244,8 @@ They are those all programs of the user share, the thumbnail specification of fr
   the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it. One of a larger size
   does for a smaller one.
 - **How many are kept**: those in sight, and 8 MiB of those that were, for the way back, until the folder is left; no
-  more than 32 MiB in all, beyond which files have the icon of their type.
+  more than 32 MiB in all, beyond which files have the icon of their type. One that is larger than its place on the screen
+  is kept as large as that, in steps of 64 pixels from 256 on.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,

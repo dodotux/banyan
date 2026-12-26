@@ -64,7 +64,7 @@ typedef struct
 } Wait;
 
 static GObject *
-decode (GBytes *png)
+decode (GBytes *png, int side)
 {
   return g_object_new (G_TYPE_OBJECT, NULL);
 }
@@ -96,7 +96,7 @@ static void
 ask (Wait *wait, GFile *file, gboolean first)
 {
   wait->told = 0;
-  wait->ask = banyan_thumb_queue_ask (queue, file, BANYAN_THUMB_LARGE, first, told, wait);
+  wait->ask = banyan_thumb_queue_ask (queue, file, 256, first, told, wait);
 }
 
 static gboolean

@@ -13,7 +13,7 @@ G_BEGIN_DECLS
 
 /* How large an icon may be in the grid of icons, and what is left between two of them. */
 #define BANYAN_ICON_MIN 48
-#define BANYAN_ICON_MAX 128
+#define BANYAN_ICON_MAX 256
 #define BANYAN_SPACING_MAX 48
 
 /* What is told of a file in the list, from left to right. */

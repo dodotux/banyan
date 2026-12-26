@@ -24,6 +24,8 @@
 #define TILE_GAP 6
 #define TILE_SIDE 6
 #define TILE_LINES 2
+/* Icons beyond this size are for looking at pictures. */
+#define THUMB_LARGE 128
 /* Hidden files stand back. */
 #define HIDDEN_OPACITY 0.6
 /* And so does what is beside the name. */
@@ -254,16 +256,17 @@ thumb_came (gpointer data)
   gtk_widget_queue_draw (GTK_WIDGET (data));
 }
 
-/* How many pixels of the screen the longer side of most pictures has in a place so high. */
+/* How many pixels of the screen the longer side of most pictures has in a place so WIDE and HIGH. */
 static int
-thumb_pixels (GtkWidget *widget, int height)
+thumb_pixels (GtkWidget *widget, int width, int height)
 {
   GtkNative *native = gtk_widget_get_native (widget);
   GdkSurface *surface = native != NULL ? gtk_native_get_surface (native) : NULL;
   double scale = surface != NULL ? gdk_surface_get_scale (surface) : 1;
+  int pixels = (int) (MAX (height, MIN (height * 4 / 3, width)) * scale);
 
-  /* A larger one than 256 costs four times the memory, for many files at once. */
-  return MIN (256, (int) (height * 4 * scale / 3));
+  /* A small icon is no better for more than 256 of them, whatever the screen, and there are many small ones. */
+  return height > THUMB_LARGE ? pixels : MIN (256, pixels);
 }
 
 /* Holds the thumbnail the file has now, if it is in sight and may have one, and no other. */
@@ -282,7 +285,7 @@ cell_follow_thumb (BanyanCell *self)
 
       if ((kind == BANYAN_KIND_FILE || kind == BANYAN_KIND_LINK_FILE)
           && !g_str_has_prefix (banyan_type_of_name (banyan_file_get_name (self->file), kind), "text/"))
-        pixels = thumb_pixels (GTK_WIDGET (self), height);
+        pixels = thumb_pixels (GTK_WIDGET (self), width, height);
     }
   if (self->thumb != NULL && pixels > 0 && banyan_thumb_is_of (self->thumb, details->modified, pixels))
     return;

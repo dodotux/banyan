@@ -56,7 +56,7 @@ typedef struct
   BanyanThumbQueue *queue; /* NULL: gone, and the job with it */
   int ref_count;           /* of the main thread alone */
   GFile *file;
-  BanyanThumbSize size;
+  int side; /* in pixels, of what is handed out; the thumbnail may be larger */
   char *key;
   GPtrArray *asks; /* BanyanThumbAsk; empty: nobody waits */
   Step step;
@@ -277,7 +277,7 @@ typedef struct
 {
   Job *job; /* owned; of the main thread */
   GFile *file;
-  BanyanThumbSize size;
+  int side;
   BanyanThumbsWhere where;
   BanyanThumbDecode decode;
   char *made; /* what the thumbnailer was to write; NULL: none has run */
@@ -316,7 +316,7 @@ errand_start (Job *job, GTaskThreadFunc func, GAsyncReadyCallback done)
 
   errand->job = job_ref (job);
   errand->file = g_object_ref (job->file);
-  errand->size = job->size;
+  errand->side = job->side;
   errand->where = job->queue->where;
   errand->decode = job->queue->decode;
   errand->made = job->dir != NULL ? g_build_filename (job->dir, "thumb.png", NULL) : NULL;
@@ -373,9 +373,9 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   const char *type;
 
   if (info != NULL)
-    png = banyan_thumb_read (uri, errand->modified, errand->size);
+    png = banyan_thumb_read (uri, errand->modified, banyan_thumb_size_for (errand->side));
   if (png != NULL)
-    errand->thumb = errand->decode (png);
+    errand->thumb = errand->decode (png, errand->side);
   type = info != NULL ? g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE) : NULL;
   /* Thumbnails of thumbnails would have no end. */
   if (type != NULL && errand->thumb == NULL && path != NULL && !g_str_has_prefix (path, cache))
@@ -408,8 +408,8 @@ take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
       bytes = g_mapped_file_get_bytes (made);
       png = banyan_thumb_clean (bytes);
       if (png != NULL)
-        errand->thumb = errand->decode (png);
-      if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, errand->size, png, &error))
+        errand->thumb = errand->decode (png, errand->side);
+      if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, banyan_thumb_size_for (errand->side), png, &error))
         g_debug ("thumbnail not kept: %s", error->message);
     }
   g_task_return_boolean (task, TRUE);
@@ -515,7 +515,7 @@ job_dup_command (Job *job, const char *bwrap)
   gboolean plain = dot != NULL && dot[1] != '\0' && strspn (dot + 1, G_CSET_a_2_z G_CSET_A_2_Z G_CSET_DIGITS) == strlen (dot + 1);
   g_autofree char *inside = g_strconcat (INSIDE "/file", plain ? dot : "", NULL);
   g_autofree char *uri = g_strconcat ("file://", inside, NULL);
-  g_autofree char *side = g_strdup_printf ("%d", banyan_thumb_pixels (job->size));
+  g_autofree char *side = g_strdup_printf ("%d", banyan_thumb_pixels (banyan_thumb_size_for (job->side)));
 
   g_strv_builder_add (words, bwrap);
   for (guint i = 0; i < G_N_ELEMENTS (box); i++)
@@ -646,14 +646,14 @@ queue_go_on (BanyanThumbQueue *self)
   g_object_unref (self);
 }
 
-/* FUNC is told once, later, with DATA, and the ask is gone then, as it is after banyan_thumb_ask_drop() and when SELF
+/* The thumbnail of FILE, with a longer side of SIDE pixels at most. FUNC is told once, later, with DATA, and the ask is gone then, as it is after banyan_thumb_ask_drop() and when SELF
  * goes. FIRST: before all others that wait. */
 BanyanThumbAsk *
-banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, BanyanThumbSize size, gboolean first, BanyanThumbFunc func,
+banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean first, BanyanThumbFunc func,
                         gpointer data)
 {
   g_autofree char *uri = g_file_get_uri (file);
-  g_autofree char *key = g_strdup_printf ("%d %s", (int) size, uri);
+  g_autofree char *key = g_strdup_printf ("%d %s", side, uri);
   BanyanThumbAsk *ask;
   Job *job;
 
@@ -666,7 +666,7 @@ banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, BanyanThumbSize siz
       job->queue = self;
       job->ref_count = 1;
       job->file = g_object_ref (file);
-      job->size = size;
+      job->side = side;
       job->key = g_steal_pointer (&key);
       job->asks = g_ptr_array_new ();
       g_hash_table_insert (self->jobs, job->key, job);

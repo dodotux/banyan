@@ -83,6 +83,12 @@ from_here; echo "good anew" >"$h/pics/p0002.jpg"
 expect "a picture that is written has a new one" "thumbnail of '$h/pics/p0002.jpg'"
 made "once" 1 1
 grep -q '^begin anew' "$BWRAP_LOG" || fail "and that is of the new picture"
+grep '^begin' "$BWRAP_LOG" | grep -qv ' 256$' && fail "each of them 256 pixels large"
+from_here; gsettings set $view/icons/ icon-size 256
+expect "among the largest icons" "thumbnail of '$h/pics/p0001.jpg'"
+settle; before=$n_runs
+grep -q '^begin p0001 512$' "$BWRAP_LOG" || fail "they are made larger"
+gsettings set $view/icons/ icon-size 128; sleep 0.4
 
 from_here; key BackSpace
 expect "they go with the folder" "path 'Home'" "thumbnails forgotten, 0 KiB in all"

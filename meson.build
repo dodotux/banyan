@@ -20,6 +20,7 @@ add_project_arguments('-DG_LOG_DOMAIN="banyan"', '-Wno-unused-parameter',
   language: 'c')
 
 gio = [dependency('gio-2.0', version: '>= 2.76'), dependency('gio-unix-2.0', version: '>= 2.76')]
+libm = meson.get_compiler('c').find_library('m', required: false)
 # 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
 gtk = dependency('gtk4', version: '>= 4.14')
 
@@ -50,8 +51,8 @@ ui_lib = static_library('banyan-ui',
   'src/ui/banyan-style.c',
   'src/ui/banyan-thumbs.c',
   'src/ui/banyan-words.c',
-  dependencies: [core, gtk])
-ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', dependencies: [core, gtk])
+  dependencies: [core, gtk, libm])
+ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', dependencies: [core, gtk, libm])
 
 banyan = executable('banyan',
   resources,

@@ -2,7 +2,8 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * How many thumbnails are kept (docs/interface.md, "Thumbnails"): one for all who show it, those out of sight up to a
- * limit, all of them together up to another, none once the folder is left. The files are of a cache of this test's own,
+ * limit, all of them together up to another, even when all are asked for at once, none once the folder is left; and none is
+ * larger than the place it is for. The files are of a cache of this test's own,
  * where their thumbnails are already: nobody makes any. What is counted is the textures that live.
  */
 #include <glib/gstdio.h>
@@ -17,6 +18,7 @@
 static char *dir;
 static gint64 modified[N_FILES];
 static GWeakRef seen[N_FILES];
+static gint64 large_modified, square_modified;
 static int n_came;
 
 static GFile *
@@ -138,6 +140,69 @@ test_limits (void)
   g_assert_cmpuint (n_alive (), ==, 0);
 }
 
+/* A window full of them, asked for before the first has come. */
+static void
+test_at_once (void)
+{
+  BanyanThumb *thumbs[N_FILES];
+  guint n = 0;
+
+  n_came = 0;
+  for (guint i = 0; i < N_FILES; i++)
+    g_assert_nonnull (thumbs[i] = hold (i));
+  until_come (128);
+  for (int turn = 0; turn < 200; turn++)
+    {
+      g_usleep (2000);
+      g_main_context_iteration (NULL, FALSE);
+    }
+  for (guint i = 0; i < N_FILES; i++)
+    n += banyan_thumb_get_texture (thumbs[i]) != NULL;
+  g_assert_cmpuint (n, ==, 128);
+  for (guint i = 0; i < N_FILES; i++)
+    banyan_thumb_let_go (thumbs[i]);
+  banyan_thumbs_forget ();
+}
+
+/* Of the file "large.jpg" there is a thumbnail of 1000 by 750 and no other, of "square.jpg" one of 1000 by 1000. */
+static void
+check_size (gboolean square, int pixels, int width, int height)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, square ? "square.jpg" : "large.jpg", NULL);
+  gint64 its = square ? square_modified : large_modified;
+  BanyanThumb *thumb = banyan_thumb_hold (file, its, pixels, FALSE, came, NULL);
+  GdkTexture *texture;
+  g_autofree guint32 *data = g_new0 (guint32, 1000 * 1000);
+
+  n_came = 0;
+  until_come (1);
+  texture = banyan_thumb_get_texture (thumb);
+  g_assert_cmpint (gdk_texture_get_width (texture), ==, width);
+  g_assert_cmpint (gdk_texture_get_height (texture), ==, height);
+  /* The picture is one colour, to its very corners. */
+  gdk_texture_download (texture, (guchar *) data, (gsize) width * 4);
+  g_assert_cmphex (data[0], ==, 0xff336699);
+  g_assert_cmphex (data[width * height / 2 + width / 2], ==, 0xff336699);
+  g_assert_cmphex (data[width * height - 1], ==, 0xff336699);
+  g_assert_true (banyan_thumb_is_of (thumb, its, pixels));
+  banyan_thumb_let_go (thumb);
+  banyan_thumbs_forget ();
+}
+
+static void
+test_size (void)
+{
+  check_size (FALSE, 100, 128, 96);
+  check_size (FALSE, 256, 256, 192);
+  /* Beyond the usual ones, in steps of 64. */
+  check_size (FALSE, 257, 320, 240);
+  check_size (FALSE, 330, 384, 288);
+  check_size (FALSE, 5000, 1000, 750);
+  /* No picture takes more than one of the usual shape: its place is not as high as it is wide. */
+  check_size (TRUE, 256, 256, 256);
+  check_size (TRUE, 330, 333, 333);
+}
+
 /* What is in sight for a moment, while a list is scrolled, costs no question. */
 static void
 test_passing (void)
@@ -172,6 +237,36 @@ test_never (void)
   banyan_thumbs_forget ();
 }
 
+/* When it was changed. */
+static gint64
+file_new (GFile *file)
+{
+  struct stat its;
+
+  g_assert_true (g_file_set_contents (g_file_peek_path (file), "x", 1, NULL));
+  g_assert_cmpint (g_stat (g_file_peek_path (file), &its), ==, 0);
+  return (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC + its.st_mtim.tv_nsec / 1000;
+}
+
+static gint64
+large_new (const char *name, int height)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
+  gint64 its = file_new (file);
+  g_autofree char *uri = g_file_get_uri (file);
+  guint32 *pixels = g_new (guint32, 1000 * (gsize) height);
+  g_autoptr (GBytes) bytes = NULL, png = NULL;
+  g_autoptr (GdkTexture) texture = NULL;
+
+  for (int i = 0; i < 1000 * height; i++)
+    pixels[i] = 0xff336699;
+  bytes = g_bytes_new_take (pixels, 1000 * (gsize) height * 4);
+  texture = gdk_memory_texture_new (1000, height, GDK_MEMORY_DEFAULT, bytes, 1000 * 4);
+  png = gdk_texture_save_to_png_bytes (texture);
+  g_assert_true (banyan_thumb_write (uri, its, BANYAN_THUMB_XX_LARGE, png, NULL));
+  return its;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -191,16 +286,17 @@ main (int argc, char **argv)
     {
       g_autoptr (GFile) file = file_get (i);
       g_autofree char *uri = g_file_get_uri (file);
-      struct stat its;
 
-      g_assert_true (g_file_set_contents (g_file_peek_path (file), "x", 1, NULL));
-      g_assert_cmpint (g_stat (g_file_peek_path (file), &its), ==, 0);
-      modified[i] = (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC + its.st_mtim.tv_nsec / 1000;
+      modified[i] = file_new (file);
       g_assert_true (banyan_thumb_write (uri, modified[i], BANYAN_THUMB_LARGE, png, NULL));
       g_weak_ref_init (&seen[i], NULL);
     }
+  large_modified = large_new ("large.jpg", 750);
+  square_modified = large_new ("square.jpg", 1000);
   g_test_add_func ("/thumbs/shared", test_shared);
   g_test_add_func ("/thumbs/limits", test_limits);
+  g_test_add_func ("/thumbs/at-once", test_at_once);
+  g_test_add_func ("/thumbs/size", test_size);
   g_test_add_func ("/thumbs/passing", test_passing);
   g_test_add_func ("/thumbs/never", test_never);
   status = g_test_run ();

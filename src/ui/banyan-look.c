@@ -48,6 +48,8 @@ banyan_look_unref (BanyanLook *self)
 #define THUMB_WIDER 28
 /* In a smaller place nobody would know a picture again. */
 #define THUMB_MIN 32
+/* At this size nobody misses the sign of a link. */
+#define EMBLEM_MAX 48
 
 /* The size of the icon. In a row whole steps, as a small icon is sharp only in the sizes it was drawn for. */
 int
@@ -76,7 +78,7 @@ banyan_look_emblem (const BanyanLook *self)
 {
   int size = banyan_look_icon (self);
 
-  return size >= THUMB_MIN ? (size / 3 + 2) / 4 * 4 : size / 2;
+  return size >= THUMB_MIN ? MIN ((size / 3 + 2) / 4 * 4, EMBLEM_MAX) : size / 2;
 }
 
 /* How wide a large icon is with the words below it, at least. */

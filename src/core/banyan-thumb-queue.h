@@ -14,8 +14,8 @@ typedef enum
   BANYAN_THUMBS_ALWAYS,
 } BanyanThumbsWhere;
 
-/* Makes of a PNG what is to be handed out, in a thread; NULL: it cannot. */
-typedef GObject *(*BanyanThumbDecode) (GBytes *png);
+/* Makes of a PNG what is to be handed out, with a longer side of SIDE pixels at most, in a thread; NULL: it cannot. */
+typedef GObject *(*BanyanThumbDecode) (GBytes *png, int side);
 /* THUMB is what was made of it; NULL: there is no thumbnail of that file. */
 typedef void (*BanyanThumbFunc) (GObject *thumb, gpointer data);
 
@@ -27,7 +27,7 @@ G_DECLARE_FINAL_TYPE (BanyanThumbQueue, banyan_thumb_queue, BANYAN, THUMB_QUEUE,
 BanyanThumbQueue *banyan_thumb_queue_new (BanyanThumbDecode decode);
 void banyan_thumb_queue_set_where (BanyanThumbQueue *self, BanyanThumbsWhere where);
 
-BanyanThumbAsk *banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, BanyanThumbSize size, gboolean first,
+BanyanThumbAsk *banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean first,
                                         BanyanThumbFunc func, gpointer data);
 void banyan_thumb_ask_drop (BanyanThumbAsk *ask);
 

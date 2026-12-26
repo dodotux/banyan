@@ -110,7 +110,7 @@
       <description>In logical pixels. The icon grows with it: 16 pixels, 20 from a height of 27, 24 from 31, 32 from 36 and 48 from 54. The columns go no further than 32.</description>
     </key>
     <key name="icon-size" type="i">
-      <range min="48" max="128"/>
+      <range min="48" max="256"/>
       <default>64</default>
       <summary>The size of the icons</summary>
       <description>In logical pixels; of the icons view.</description>

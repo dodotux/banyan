@@ -244,6 +244,10 @@ from_here; key Left
 expect "either way" "selected 'a'"
 from_here; gsettings set $views/icons/ icon-size 128
 expect "larger icons" "5 in a row"
+from_here; gsettings set $views/icons/ icon-size 256
+expect "the largest" "3 in a row"
+gsettings set $views/icons/ icon-size 257 2>/dev/null && fail "and none beyond that"
+gsettings set $views/icons/ icon-size 128
 from_here; gsettings set $views/icons/ grid-spacing 48
 expect "with more between them" "4 in a row"
 sleep 0.3; from_here; key Home; key Down
