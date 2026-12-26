@@ -118,7 +118,7 @@ preview_tell (const BanyanAbout *about, gpointer data)
 {
   BanyanPreviewPane *self = data;
   g_autoptr (GDateTime) now = g_date_time_new_now_local ();
-  g_autofree char *inside = NULL, *size = NULL, *modified = NULL;
+  g_autofree char *inside = NULL, *size = NULL, *modified = NULL, *target = NULL;
   gboolean known = about->details.icon != NULL;
 
   if (about->n_files > 1)
@@ -137,7 +137,8 @@ preview_tell (const BanyanAbout *about, gpointer data)
   preview_say (self, FILES, NULL);
   preview_say (self, SIZE, size);
   preview_say (self, MODIFIED, modified);
-  preview_say (self, LINK, about->target);
+  target = about->target != NULL ? banyan_words_in_one (about->target) : NULL;
+  preview_say (self, LINK, target);
   gtk_label_set_label (GTK_LABEL (self->problem), about->error != NULL ? about->error->message : "");
   gtk_widget_set_visible (self->problem, about->error != NULL);
   if (about->error != NULL)
@@ -241,7 +242,7 @@ preview_selection_changed (BanyanPreviewPane *self)
   guint64 n = gtk_bitset_get_size (selected);
   g_autoptr (BanyanFile) file = NULL;
   g_autoptr (GIcon) icon = NULL;
-  g_autofree char *name = NULL;
+  g_autofree char *name = NULL, *words = NULL;
   gint64 now = g_get_monotonic_time ();
   gboolean passing = now - self->changed < 3 * STAY_MSEC * 1000;
   g_autoptr (GFile) location = NULL;
@@ -267,8 +268,9 @@ preview_selection_changed (BanyanPreviewPane *self)
       name = banyan_dir_title (banyan_folder_get_dir (preview_get_folder (self)));
       icon = g_content_type_get_icon ("inode/directory");
     }
-  gtk_label_set_label (GTK_LABEL (self->name), name);
-  g_debug ("preview of '%s'", name);
+  words = banyan_words_in_one (name);
+  gtk_label_set_label (GTK_LABEL (self->name), words);
+  g_debug ("preview of '%s'", words);
   banyan_stage_begin (BANYAN_STAGE (self->stage), location, icon,
                       details != NULL ? banyan_thumb_peek (location, details->modified) : NULL, file != NULL && is_worth_waiting (file),
                       passing);
@@ -423,5 +425,6 @@ banyan_preview_pane_new (GSettings *settings)
   BanyanPreviewPane *self = g_object_new (BANYAN_TYPE_PREVIEW_PANE, NULL);
 
   self->settings = g_object_ref (settings);
+  g_signal_connect_object (settings, "changed::thumbnails", G_CALLBACK (preview_look_again), self, G_CONNECT_SWAPPED);
   return GTK_WIDGET (self);
 }

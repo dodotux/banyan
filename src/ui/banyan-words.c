@@ -8,6 +8,26 @@
 
 #define NONE "—"
 
+/* TEXT, which may be a name somebody has given a file, without what would begin a line of its own: that could say anything, as
+ * if Banyan said it. */
+char *
+banyan_words_in_one (const char *text)
+{
+  GString *words = g_string_new (NULL);
+
+  for (; *text != '\0'; text = g_utf8_next_char (text))
+    {
+      gunichar letter = g_utf8_get_char (text);
+
+      /* The signs for the end of a line and of a paragraph. */
+      if (g_unichar_iscntrl (letter) || letter == 0x2028 || letter == 0x2029)
+        g_string_append (words, "\xe2\x90\xa4");
+      else
+        g_string_append_unichar (words, letter);
+    }
+  return g_string_free (words, FALSE);
+}
+
 /* As short as tells one day from another: with the hour while that is of use, with the year when it is not NOW's. */
 char *
 banyan_words_for_time (gint64 modified, GDateTime *now)

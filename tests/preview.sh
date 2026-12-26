@@ -39,6 +39,7 @@ ln -s photo.jpg "$home/isles/qlink.jpg"
 printf 'Boat leaves 07:40\npier 3\n' >"$home/isles/words"
 ln -s /no/where "$home/isles/rbroken"
 for i in $(seq 1 40); do : >"$home/isles/s$i"; done
+ln -s "$(printf 'x\nSize      12 KB')" "$home/isles/zlies"
 touch -d 2026-01-02 "$home"/isles/* "$home"/isles/a/* 2>/dev/null || true
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;text/plain;\n' "$here" \
 	>"$home/.local/share/thumbnailers/a-fake.thumbnailer"
@@ -83,6 +84,9 @@ expect "a folder: how many files are in it" "preview of 'a'" "preview Type 'Fold
 refuse "and not how large it is" "preview Size"
 expect "with the pictures in it" "preview has a picture"
 sleep 0.5; [ "$(n_said "preview has a picture")" -ge 3 ] || fail "with all three of them"
+from_here; type "zlies"
+expect "one that would say more than it is" "preview Link to 'x␤Size      12 KB'"
+key Home; sleep 1.1
 from_here; type "words"
 expect "a text: its first lines" "preview of 'words'" "preview text 'Boat leaves 07:40'"
 sleep 1.1; from_here; type "empty"
@@ -149,6 +153,10 @@ line_of() { tail -n "+$((mark + 1))" "$w/out" | grep -nF -- "$1" | head -n 1 | c
 [ "$(line_of "preview Type")" ] && fail "its type is that of the one before, and stays"
 sleep 0.5; refuse "no line goes and comes again" "preview without"
 refuse "nor is an icon shown meanwhile" "preview shows an icon"
+from_here; gsettings set org.dodotux.banyan thumbnails never
+expect "the settings want none" "preview shows an icon"
+from_here; gsettings set org.dodotux.banyan thumbnails local
+expect "or have them again" "preview has a picture"
 from_here; go "~/isles"
 expect "a folder has an icon at once" "preview shows an icon"
 finish 1
