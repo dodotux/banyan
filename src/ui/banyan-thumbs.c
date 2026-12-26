@@ -8,7 +8,7 @@
  * the window.
  *
  * Files that pass by while a list is scrolled are not asked for: only when nothing new has come into sight for
- * REST_MSEC. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
+ * REST_MSEC; but for the one the user looks at now. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
  * that may have one is in sight. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no
  * interface.
  */
@@ -185,27 +185,30 @@ picture_came (GObject *thumb, gpointer data)
     ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
 }
 
-static gboolean
-ask_for_those_in_sight (gpointer data)
+static void
+picture_ask (Picture *picture)
 {
-  Picture *picture;
-
-  rest_id = 0;
   if (queue == NULL)
     {
       queue = banyan_thumb_queue_new (decode);
       banyan_thumb_queue_set_where (queue, where);
     }
-  while ((picture = g_queue_pop_head (&waiting)) != NULL)
-    {
-      picture->waits = NULL;
-      picture->ask = banyan_thumb_queue_ask (queue, picture->file, picture->side, picture->first, picture_came, picture);
-    }
+  g_queue_delete_link (&waiting, picture->waits);
+  picture->waits = NULL;
+  picture->ask = banyan_thumb_queue_ask (queue, picture->file, picture->side, picture->first, picture_came, picture);
+}
+
+static gboolean
+ask_for_those_in_sight (gpointer data)
+{
+  rest_id = 0;
+  while (!g_queue_is_empty (&waiting))
+    picture_ask (g_queue_peek_head (&waiting));
   return G_SOURCE_REMOVE;
 }
 
 /* The thumbnail of FILE, as it was changed at MODIFIED, for a place where its longer side has so many PIXELS. CAME is told
- * when it is there; it may be there at once. FIRST: before all others. NULL: no thumbnail is to be shown. */
+ * when it is there; it may be there at once. FIRST: before all others, and now. NULL: no thumbnail is to be shown. */
 BanyanThumb *
 banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
 {
@@ -230,7 +233,6 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
       picture->file = g_object_ref (file);
       picture->side = side;
       picture->modified = modified;
-      picture->first = first;
       picture->holds = g_ptr_array_new ();
       g_hash_table_insert (pictures, picture->key, picture);
       g_queue_push_tail (&waiting, picture);
@@ -243,7 +245,35 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
   self = g_new (BanyanThumb, 1);
   *self = (BanyanThumb) { picture, pixels, came, data };
   g_ptr_array_add (picture->holds, self);
+  picture->first = picture->first || first;
+  if (first && picture->waits != NULL)
+    picture_ask (picture);
   return self;
+}
+
+/* A thumbnail of FILE, as it was changed at MODIFIED, that is in memory now, the largest of them; NULL: none is. */
+GdkTexture *
+banyan_thumb_peek (GFile *file, gint64 modified)
+{
+  GdkTexture *best = NULL;
+  gsize bytes = 0;
+  GHashTableIter iter;
+  gpointer value;
+
+  if (pictures == NULL || where == BANYAN_THUMBS_NEVER)
+    return NULL;
+  g_hash_table_iter_init (&iter, pictures);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      Picture *picture = value;
+
+      if (picture->texture != NULL && picture->bytes > bytes && picture->modified == modified && g_file_equal (picture->file, file))
+        {
+          best = picture->texture;
+          bytes = picture->bytes;
+        }
+    }
+  return best;
 }
 
 /* What is not there by then is not wanted any more. */

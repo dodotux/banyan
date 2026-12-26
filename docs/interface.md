@@ -223,7 +223,9 @@ line for every key from the first day.
   picture, or the first lines when it is a text in UTF-8 (4 KiB of it are read), its name, type, size and the time of its last change; of a link what it leads to, and where; of a folder how
   many files are in it, those that are listed, up to 10 000, with the first four pictures of them, and never how large
   it is; of several files how many they are and their size together, with three of their pictures. With nothing selected
-  it tells of the open folder. An arrow that is held down asks only about the file it stops at.
+  it tells of the open folder. An arrow that is held down asks only about the file it stops at. What was shown
+  before goes as the next thing comes, in 150 ms, or at once with GTK's animations off; a thumbnail that is in sight beside
+  the pane is there at once.
 - **Where it stands**: right of the files, 260 pixels wide until its edge is dragged: from 200 to 600; a double click on
   the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. Three columns of 200
   pixels go before it: in a narrow window first a wide sidebar gives way down to 190, then a wide pane down to 260, then

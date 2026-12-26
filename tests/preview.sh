@@ -57,6 +57,7 @@ the_button() {
 	gdbus call --session --dest org.dodotux.Banyan --object-path /org/dodotux/Banyan/window/1 \
 		--method org.gtk.Actions.Activate preview '[]' '{}' >/dev/null || fail "the action is there"
 }
+go() { ctrl l; wtype -s 80 "$1" -k Return -s 30; sleep 0.4; }
 n_said() { tail -n "+$((mark + 1))" "$w/out" | grep -cF -- "$1"; }
 
 start "$bin" "$h/isles/photo.jpg"
@@ -133,6 +134,20 @@ expect "a wider pane" "panels stand: 190 300 0" "preview has a picture"
 sleep 0.4; grep -qx "begin photo 512" "$BWRAP_LOG" || fail "asks for a larger picture"
 from_here; super 4
 expect "and for a smaller one where it has to be narrower" "panels stand: 44 234 0" "preview wants a picture of 205"
+
+# One picture after another, which are among the icons already.
+super 1; go "~/isles/a"
+from_here; ctrl 1
+expect "among the icons" "icons 'a'" "thumbnail of '$h/isles/a/3.jpg'"
+key End; sleep 0.8; from_here; key Left
+expect "a picture that is in sight" "preview of '2.jpg'" "preview asks"
+line_of() { tail -n "+$((mark + 1))" "$w/out" | grep -nF -- "$1" | head -n 1 | cut -d : -f 1; }
+[ -n "$(line_of "preview has a picture")" ] && [ "$(line_of "preview has a picture")" -lt "$(line_of "preview asks")" ] || fail "is there before the disk is asked"
+[ "$(line_of "preview Type")" ] && fail "its type is that of the one before, and stays"
+sleep 0.5; refuse "no line goes and comes again" "preview without"
+refuse "nor is an icon shown meanwhile" "preview shows an icon"
+from_here; go "~/isles"
+expect "a folder has an icon at once" "preview shows an icon"
 finish 1
 SESSION
 

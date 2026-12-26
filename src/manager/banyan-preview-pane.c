@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The preview pane: what is selected, or the folder that is open when nothing is. The name and the icon change with the
- * selection; the rest is asked of the disk (banyan-about.c), once the user stays at a file: an arrow that is held down
- * asks about the one it stops at. Nothing of the file before is shown under the name of another.
+ * The preview pane: what is selected, or the folder that is open when nothing is. The name changes with the selection,
+ * and so does what is known of the file without asking: what its row says, and a picture of it that is in memory. The rest
+ * is asked of the disk (banyan-about.c), once the user stays at a file: an arrow that is held down asks about the one it
+ * stops at. No word about the file before is shown under the name of another, and its picture goes (banyan-stage.c).
  *
  * While it is not in sight it keeps nothing but which files it is to follow, and asks nothing.
  *
@@ -13,6 +14,7 @@
 #include "banyan-about.h"
 #include "banyan-folder.h"
 #include "banyan-stage.h"
+#include "banyan-thumbs.h"
 #include "banyan-view.h"
 #include "banyan-words.h"
 
@@ -69,11 +71,15 @@ preview_say (BanyanPreviewPane *self, Fact fact, const char *text)
 {
   gboolean there = text != NULL && *text != '\0';
 
+  if (strcmp (gtk_label_get_label (GTK_LABEL (self->facts[fact])), there ? text : "") == 0)
+    return;
   gtk_label_set_label (GTK_LABEL (self->facts[fact]), there ? text : "");
   gtk_widget_set_visible (self->names[fact], there);
   gtk_widget_set_visible (self->facts[fact], there);
   if (there)
     g_debug ("preview %s '%s'", fact_names[fact], text);
+  else
+    g_debug ("preview without %s", fact_names[fact]);
 }
 
 static void
@@ -144,9 +150,11 @@ preview_tell (const BanyanAbout *about, gpointer data)
       banyan_stage_set_text (BANYAN_STAGE (self->stage), about->text);
       return;
     }
-  /* It was one a moment ago. */
-  if (banyan_stage_has_text (BANYAN_STAGE (self->stage)))
-    banyan_stage_set_icon (BANYAN_STAGE (self->stage), about->details.icon);
+  if (about->pictures->len == 0)
+    {
+      banyan_stage_show_icon (BANYAN_STAGE (self->stage));
+      return;
+    }
   banyan_stage_set_pictures (BANYAN_STAGE (self->stage), about->is_folder ? BANYAN_STAGE_FOUR : BANYAN_STAGE_ONE, about->pictures,
                              about->modified);
 }
@@ -187,7 +195,45 @@ preview_ask_after (BanyanPreviewPane *self, guint msec)
   self->ask_id = g_timeout_add (msec, preview_ask, self);
 }
 
-/* The name and the icon of what is selected now; the rest is asked for. */
+/* What the row of FILE says of it; NULL, or nothing is known yet: no words at all. */
+static void
+preview_tell_at_once (BanyanPreviewPane *self, BanyanFile *file)
+{
+  const BanyanDetails *details = file != NULL ? banyan_file_get_details (file) : NULL;
+  BanyanKind kind = file != NULL ? banyan_file_get_kind (file) : BANYAN_KIND_LINK;
+  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
+  g_autofree char *size = NULL, *modified = NULL;
+  gboolean broken = kind == BANYAN_KIND_LINK_BROKEN;
+
+  gtk_widget_set_visible (self->problem, FALSE);
+  if (details == NULL || kind == BANYAN_KIND_LINK)
+    {
+      preview_say_nothing (self);
+      return;
+    }
+  if (!broken && !banyan_file_is_folder (file))
+    size = g_format_size ((guint64) details->size);
+  if (!broken)
+    modified = banyan_words_for_time (details->modified, now);
+  preview_say (self, TYPE, broken ? "Broken link" : details->type);
+  /* Its line has its place already, or those below it would move. */
+  preview_say (self, INSIDE, banyan_file_is_folder (file) ? "…" : NULL);
+  preview_say (self, FILES, NULL);
+  preview_say (self, SIZE, size);
+  preview_say (self, MODIFIED, modified);
+  preview_say (self, LINK, NULL);
+}
+
+/* What there may be to see of FILE beside its icon: a picture, or the text. */
+static gboolean
+is_worth_waiting (BanyanFile *file)
+{
+  const char *type = banyan_type_of_name (banyan_file_get_name (file), banyan_file_get_kind (file));
+
+  return g_str_has_prefix (type, "image/") || g_str_has_prefix (type, "video/") || g_str_has_prefix (type, "text/");
+}
+
+/* The name of what is selected now, and what is known of it; the rest is asked for. */
 static void
 preview_selection_changed (BanyanPreviewPane *self)
 {
@@ -197,6 +243,9 @@ preview_selection_changed (BanyanPreviewPane *self)
   g_autoptr (GIcon) icon = NULL;
   g_autofree char *name = NULL;
   gint64 now = g_get_monotonic_time ();
+  gboolean passing = now - self->changed < 3 * STAY_MSEC * 1000;
+  g_autoptr (GFile) location = NULL;
+  const BanyanDetails *details = NULL;
 
   banyan_asker_stop (self->asker);
   if (n == 1)
@@ -205,6 +254,8 @@ preview_selection_changed (BanyanPreviewPane *self)
     {
       name = banyan_file_dup_display_name (file);
       icon = banyan_file_dup_icon (file);
+      location = g_file_get_child (banyan_folder_get_dir (preview_get_folder (self)), banyan_file_get_name (file));
+      details = banyan_file_get_details (file);
     }
   else if (n > 1)
     {
@@ -217,11 +268,13 @@ preview_selection_changed (BanyanPreviewPane *self)
       icon = g_content_type_get_icon ("inode/directory");
     }
   gtk_label_set_label (GTK_LABEL (self->name), name);
-  banyan_stage_set_icon (BANYAN_STAGE (self->stage), icon);
-  preview_say_nothing (self);
   g_debug ("preview of '%s'", name);
+  banyan_stage_begin (BANYAN_STAGE (self->stage), location, icon,
+                      details != NULL ? banyan_thumb_peek (location, details->modified) : NULL, file != NULL && is_worth_waiting (file),
+                      passing);
+  preview_tell_at_once (self, file);
   /* One click is answered at once; a file that is one of many the user goes through waits until this is the last. */
-  preview_ask_after (self, now - self->changed < 3 * STAY_MSEC * 1000 ? STAY_MSEC : 0);
+  preview_ask_after (self, passing ? STAY_MSEC : 0);
   self->changed = now;
 }
 
@@ -282,7 +335,7 @@ banyan_preview_pane_unmap (GtkWidget *widget)
   BanyanPreviewPane *self = BANYAN_PREVIEW_PANE (widget);
 
   preview_stop (self);
-  banyan_stage_set_icon (BANYAN_STAGE (self->stage), NULL);
+  banyan_stage_clear (BANYAN_STAGE (self->stage));
   preview_say_nothing (self);
   g_debug ("preview gone");
   GTK_WIDGET_CLASS (banyan_preview_pane_parent_class)->unmap (widget);

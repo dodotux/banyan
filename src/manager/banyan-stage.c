@@ -28,71 +28,217 @@
 #define SHEET_PAD 9
 #define SHEET_SCALE 0.82
 
+/* What was there goes in so long a time. */
+#define CHANGE_USEC (150 * 1000)
+/* A file that should have a picture, or a text, has its icon when that did not come within so long. */
+#define WAIT_MSEC 120
+
+typedef struct
+{
+  GFile *file;
+  gint64 modified;
+  BanyanThumb *thumb;  /* NULL: only what is in memory is shown */
+  GdkTexture *picture; /* what is drawn: that of the thumbnail, or until it has come another one of the same file; NULL: none */
+} Slot;
+
 struct _BanyanStage
 {
   GtkWidget parent_instance;
 
   GIcon *icon; /* NULL: nothing */
+  guint wait_id; /* the icon is not shown yet */
   char *text;  /* the first lines of one, on a sheet; NULL: something else is here */
   BanyanStageKind kind;
-  BanyanThumb *thumbs[MOST];
-  GdkTexture *meanwhile[MOST]; /* drawn until the thumbnail there has come; NULL: nothing is */
-  guint n_thumbs;
-  GPtrArray *files; /* that the thumbnails are of, and when they were changed: asked for anew in a wider pane */
-  GArray *modified;
+  Slot slots[MOST];
+  guint n_slots;
+
+  GskRenderNode *before; /* what goes; NULL: nothing was there */
+  guint tick_id;         /* 0: nothing is on its way */
+  gint64 start;          /* 0: at the next frame */
+  double done;
 };
 
 G_DEFINE_FINAL_TYPE (BanyanStage, banyan_stage, GTK_TYPE_WIDGET)
 
+static void stage_draw (BanyanStage *self, GtkSnapshot *snapshot);
+
+/* From one picture to the next */
+
 static void
-stage_clear (BanyanStage *self)
+stage_stop (BanyanStage *self)
 {
-  while (self->n_thumbs > 0)
+  if (self->tick_id != 0)
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->tick_id);
+  self->tick_id = 0;
+  g_clear_pointer (&self->before, gsk_render_node_unref);
+}
+
+static gboolean
+stage_step (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanStage *self = BANYAN_STAGE (widget);
+  gint64 now = gdk_frame_clock_get_frame_time (clock);
+
+  if (self->start == 0)
+    self->start = now;
+  self->done = (double) (now - self->start) / CHANGE_USEC;
+  gtk_widget_queue_draw (widget);
+  if (self->done < 1)
+    return G_SOURCE_CONTINUE;
+  self->tick_id = 0;
+  g_clear_pointer (&self->before, gsk_render_node_unref);
+  return G_SOURCE_REMOVE;
+}
+
+/* What is seen now is about to be something else: it goes little by little, or AT_ONCE. */
+static void
+stage_change (BanyanStage *self, gboolean at_once)
+{
+  GtkWidget *widget = GTK_WIDGET (self);
+  GskRenderNode *before = NULL;
+  gboolean animate = FALSE;
+
+  gtk_widget_queue_draw (widget);
+  if (!at_once && gtk_widget_get_mapped (widget) && gtk_widget_get_width (widget) > 0)
+    g_object_get (gtk_widget_get_settings (widget), "gtk-enable-animations", &animate, NULL);
+  if (animate)
     {
-      banyan_thumb_let_go (self->thumbs[--self->n_thumbs]);
-      g_clear_object (&self->meanwhile[self->n_thumbs]);
+      GtkSnapshot *snapshot = gtk_snapshot_new ();
+
+      /* That may be on its way itself. */
+      stage_draw (self, snapshot);
+      before = gtk_snapshot_free_to_node (snapshot);
     }
-  g_clear_pointer (&self->files, g_ptr_array_unref);
-  g_clear_pointer (&self->modified, g_array_unref);
+  stage_stop (self);
+  if (!animate)
+    return;
+  self->before = before;
+  self->start = 0;
+  self->done = 0;
+  self->tick_id = gtk_widget_add_tick_callback (widget, stage_step, NULL, NULL);
+}
+
+static void
+slot_clear (Slot *slot)
+{
+  g_clear_pointer (&slot->thumb, banyan_thumb_let_go);
+  g_clear_object (&slot->picture);
+  g_clear_object (&slot->file);
+}
+
+/* Nothing is there, and nothing awaited. */
+static void
+stage_empty (BanyanStage *self)
+{
+  while (self->n_slots > 0)
+    slot_clear (&self->slots[--self->n_slots]);
+  g_clear_handle_id (&self->wait_id, g_source_remove);
+  g_clear_pointer (&self->text, g_free);
+  gtk_widget_remove_css_class (GTK_WIDGET (self), "sheet");
+}
+
+/* The thumbnails that have come are drawn from now on. */
+static void
+stage_take_pictures (BanyanStage *self)
+{
+  gboolean changed = FALSE;
+
+  for (guint i = 0; i < self->n_slots; i++)
+    {
+      Slot *slot = &self->slots[i];
+      GdkTexture *picture = slot->thumb != NULL ? banyan_thumb_get_texture (slot->thumb) : NULL;
+
+      if (picture == NULL || picture == slot->picture)
+        continue;
+      if (!changed)
+        stage_change (self, FALSE);
+      changed = TRUE;
+      g_set_object (&slot->picture, picture);
+      g_debug ("preview has a picture");
+    }
+  if (changed)
+    g_clear_handle_id (&self->wait_id, g_source_remove);
 }
 
 static void
 thumb_came (gpointer data)
 {
-  g_debug ("preview has a picture");
-  gtk_widget_queue_draw (GTK_WIDGET (data));
+  stage_take_pictures (data);
 }
 
-/* The icon of what is selected; the pictures of what was before are gone with it. */
+static gboolean
+stage_waited (gpointer data)
+{
+  BanyanStage *self = data;
+
+  stage_change (self, FALSE);
+  self->wait_id = 0;
+  g_debug ("preview shows an icon");
+  return G_SOURCE_REMOVE;
+}
+
+/* Something else is selected: FILE, which has that ICON, and a PICTURE that is in memory (NULL: none is). AWAITS: there
+ * should be more to see of it than the icon. PASSING: the user is on the way to another one. */
 void
-banyan_stage_set_icon (BanyanStage *self, GIcon *icon)
+banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture *picture, gboolean awaits, gboolean passing)
 {
   g_return_if_fail (BANYAN_IS_STAGE (self));
 
-  stage_clear (self);
-  g_clear_pointer (&self->text, g_free);
-  gtk_widget_remove_css_class (GTK_WIDGET (self), "sheet");
+  stage_change (self, passing);
+  /* It may be of a file that is let go of here. */
+  if (picture != NULL)
+    g_object_ref (picture);
+  stage_empty (self);
   g_set_object (&self->icon, icon);
+  self->kind = BANYAN_STAGE_ONE;
+  if (picture != NULL)
+    {
+      self->slots[self->n_slots++] = (Slot) { .file = g_object_ref (file), .picture = picture };
+      g_debug ("preview has a picture");
+    }
+  else if (awaits && !passing)
+    self->wait_id = g_timeout_add (WAIT_MSEC, stage_waited, self);
+  else
+    g_debug ("preview shows an icon");
+}
+
+/* There is no more to see of what is selected than its icon. */
+void
+banyan_stage_show_icon (BanyanStage *self)
+{
+  g_return_if_fail (BANYAN_IS_STAGE (self));
+
+  if (self->wait_id == 0 && self->text == NULL && self->n_slots == 0)
+    return;
+  stage_change (self, FALSE);
+  stage_empty (self);
+  g_debug ("preview shows an icon");
+}
+
+/* It goes out of sight, and keeps nothing. */
+void
+banyan_stage_clear (BanyanStage *self)
+{
+  g_return_if_fail (BANYAN_IS_STAGE (self));
+
+  stage_stop (self);
+  stage_empty (self);
+  g_clear_object (&self->icon);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
-/* Instead of the icon: TEXT, each line as far as there is room. */
+/* TEXT, each line as far as there is room. */
 void
 banyan_stage_set_text (BanyanStage *self, const char *text)
 {
   g_return_if_fail (BANYAN_IS_STAGE (self) && text != NULL);
 
-  stage_clear (self);
-  g_free (self->text);
+  if (g_strcmp0 (text, self->text) == 0)
+    return;
+  stage_change (self, FALSE);
+  stage_empty (self);
   self->text = g_strdup (text);
   gtk_widget_add_css_class (GTK_WIDGET (self), "sheet");
-  gtk_widget_queue_draw (GTK_WIDGET (self));
-}
-
-gboolean
-banyan_stage_has_text (BanyanStage *self)
-{
-  return self->text != NULL;
 }
 
 static void
@@ -141,49 +287,44 @@ stage_pixels (BanyanStage *self, BanyanStageKind kind)
   return (int) (side * scale + 0.5);
 }
 
-static guint
-stage_most (BanyanStageKind kind)
-{
-  return kind == BANYAN_STAGE_ONE ? 1 : kind == BANYAN_STAGE_STACK ? 3 : MOST;
-}
-
-/* The thumbnails of FILES, each changed at the time MODIFIED has of it, instead of the icon as they come. */
+/* The thumbnails of FILES, each changed at the time MODIFIED has of it, as they come. */
 void
 banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *modified)
 {
-  BanyanThumb *before[MOST];
-  guint n_before = self->n_thumbs, most = stage_most (kind);
+  Slot before[MOST];
+  guint n_before = self->n_slots, most = kind == BANYAN_STAGE_ONE ? 1 : kind == BANYAN_STAGE_STACK ? 3 : MOST;
 
   g_return_if_fail (BANYAN_IS_STAGE (self));
 
+  /* It was a text a moment ago. */
+  if (self->text != NULL)
+    {
+      stage_change (self, FALSE);
+      stage_empty (self);
+      n_before = 0;
+    }
   /* The same ones are not to flicker: the new hold comes before the old one goes. */
   for (guint i = 0; i < n_before; i++)
-    {
-      before[i] = self->thumbs[i];
-      g_clear_object (&self->meanwhile[i]);
-    }
-  self->n_thumbs = 0;
+    before[i] = self->slots[i];
+  self->n_slots = 0;
   self->kind = kind;
-  g_ptr_array_ref (files);
-  g_array_ref (modified);
-  g_clear_pointer (&self->files, g_ptr_array_unref);
-  g_clear_pointer (&self->modified, g_array_unref);
-  self->files = files;
-  self->modified = modified;
-  for (guint i = 0; i < files->len && self->n_thumbs < most; i++)
+  for (guint i = 0; i < files->len && self->n_slots < most; i++)
     {
-      BanyanThumb *thumb = banyan_thumb_hold (files->pdata[i], g_array_index (modified, gint64, i), stage_pixels (self, kind), TRUE,
-                                              thumb_came, self);
+      Slot slot = { .file = files->pdata[i], .modified = g_array_index (modified, gint64, i) };
 
-      if (thumb == NULL)
+      slot.thumb = banyan_thumb_hold (slot.file, slot.modified, stage_pixels (self, kind), TRUE, thumb_came, self);
+      if (slot.thumb == NULL)
         continue;
-      if (banyan_thumb_get_texture (thumb) != NULL)
-        g_debug ("preview has a picture");
-      self->thumbs[self->n_thumbs++] = thumb;
+      g_object_ref (slot.file);
+      for (guint k = 0; k < n_before; k++)
+        if (before[k].picture != NULL && g_file_equal (before[k].file, slot.file))
+          g_set_object (&slot.picture, before[k].picture);
+      self->slots[self->n_slots++] = slot;
     }
   for (guint i = 0; i < n_before; i++)
-    banyan_thumb_let_go (before[i]);
+    slot_clear (&before[i]);
   gtk_widget_queue_draw (GTK_WIDGET (self));
+  stage_take_pictures (self);
 }
 
 /* The pane has another width: pictures of another size may be wanted, and those that are there stay until these come. */
@@ -192,41 +333,27 @@ stage_fit_pictures (BanyanStage *self)
 {
   int pixels = stage_pixels (self, self->kind);
 
-  /* Where one of the files has no thumbnail, which of them has which is not known any more. */
-  if (self->files == NULL || self->n_thumbs != MIN (self->files->len, stage_most (self->kind)))
-    return;
-  for (guint i = 0; i < self->n_thumbs; i++)
+  for (guint i = 0; i < self->n_slots; i++)
     {
-      gint64 modified = g_array_index (self->modified, gint64, i);
-      BanyanThumb *before = self->thumbs[i], *thumb;
+      Slot *slot = &self->slots[i];
+      BanyanThumb *thumb;
 
-      if (banyan_thumb_is_of (before, modified, pixels))
+      if (slot->thumb == NULL || banyan_thumb_is_of (slot->thumb, slot->modified, pixels))
         continue;
-      thumb = banyan_thumb_hold (self->files->pdata[i], modified, pixels, FALSE, thumb_came, self);
+      thumb = banyan_thumb_hold (slot->file, slot->modified, pixels, FALSE, thumb_came, self);
       if (thumb == NULL)
         continue;
-      if (banyan_thumb_get_texture (before) != NULL)
-        g_set_object (&self->meanwhile[i], banyan_thumb_get_texture (before));
-      self->thumbs[i] = thumb;
-      banyan_thumb_let_go (before);
+      banyan_thumb_let_go (slot->thumb);
+      slot->thumb = thumb;
       g_debug ("preview wants a picture of %d", pixels);
     }
 }
 
-static GdkTexture *
-stage_get_picture (BanyanStage *self, guint i)
-{
-  GdkTexture *texture = banyan_thumb_get_texture (self->thumbs[i]);
-
-  if (texture != NULL)
-    g_clear_object (&self->meanwhile[i]);
-  return texture != NULL ? texture : self->meanwhile[i];
-}
-
+/* What is here now, without what goes. */
 static void
-banyan_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
 {
-  BanyanStage *self = BANYAN_STAGE (widget);
+  GtkWidget *widget = GTK_WIDGET (self);
   float width = (float) gtk_widget_get_width (widget), height = (float) gtk_widget_get_height (widget);
   GdkTexture *there[MOST];
   graphene_rect_t drawn;
@@ -238,12 +365,12 @@ banyan_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
       draw_text (self, snapshot, gtk_widget_get_width (widget), gtk_widget_get_height (widget));
       return;
     }
-  for (guint i = 0; i < self->n_thumbs; i++)
-    if ((there[n] = stage_get_picture (self, i)) != NULL)
-      n++;
+  for (guint i = 0; i < self->n_slots; i++)
+    if (self->slots[i].picture != NULL)
+      there[n++] = self->slots[i].picture;
   if (n == 0)
     {
-      if (self->icon != NULL)
+      if (self->icon != NULL && self->wait_id == 0)
         banyan_icons_draw (widget, snapshot, self->icon, ICON, (int) (width - ICON) / 2, (int) (height - ICON) / 2);
       return;
     }
@@ -283,6 +410,28 @@ banyan_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 }
 
 static void
+stage_draw (BanyanStage *self, GtkSnapshot *snapshot)
+{
+  if (self->tick_id == 0)
+    {
+      stage_draw_now (self, snapshot);
+      return;
+    }
+  gtk_snapshot_push_cross_fade (snapshot, CLAMP (self->done, 0, 1));
+  if (self->before != NULL)
+    gtk_snapshot_append_node (snapshot, self->before);
+  gtk_snapshot_pop (snapshot);
+  stage_draw_now (self, snapshot);
+  gtk_snapshot_pop (snapshot);
+}
+
+static void
+banyan_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+{
+  stage_draw (BANYAN_STAGE (widget), snapshot);
+}
+
+static void
 banyan_stage_measure (GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural,
                       int *minimum_baseline, int *natural_baseline)
 {
@@ -305,9 +454,9 @@ banyan_stage_size_allocate (GtkWidget *widget, int width, int height, int baseli
 static void
 banyan_stage_dispose (GObject *object)
 {
-  stage_clear (BANYAN_STAGE (object));
+  stage_stop (BANYAN_STAGE (object));
+  stage_empty (BANYAN_STAGE (object));
   g_clear_object (&BANYAN_STAGE (object)->icon);
-  g_clear_pointer (&BANYAN_STAGE (object)->text, g_free);
   G_OBJECT_CLASS (banyan_stage_parent_class)->dispose (object);
 }
 

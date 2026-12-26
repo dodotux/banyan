@@ -222,13 +222,54 @@ test_passing (void)
   g_assert_cmpint (n_came, ==, 0);
 }
 
+/* What is asked for before all others does not wait until nothing new comes into sight, though it was in sight before. */
+static void
+test_first (void)
+{
+  BanyanThumb *others[60], *first = NULL;
+  guint n = 0;
+
+  n_came = 0;
+  while (n < G_N_ELEMENTS (others) && (first == NULL || banyan_thumb_get_texture (first) == NULL))
+    {
+      others[n] = hold (n);
+      if (n++ == 0)
+        {
+          g_autoptr (GFile) file = file_get (0);
+
+          first = banyan_thumb_hold (file, modified[0], SIDE, TRUE, came, NULL);
+        }
+      for (int turn = 0; turn < 10; turn++)
+        {
+          g_usleep (2000);
+          g_main_context_iteration (NULL, FALSE);
+        }
+    }
+  g_assert_nonnull (banyan_thumb_get_texture (first));
+  /* Both of the same file, and nobody else. */
+  g_assert_cmpint (n_came, ==, 2);
+  banyan_thumb_let_go (first);
+  while (n > 0)
+    banyan_thumb_let_go (others[--n]);
+  banyan_thumbs_forget ();
+}
+
 static void
 test_never (void)
 {
+  g_autoptr (GFile) file = file_get (1);
   BanyanThumb *thumb;
 
+  n_came = 0;
+  thumb = hold (1);
+  until_come (1);
+  g_assert_true (banyan_thumb_peek (file, modified[1]) == banyan_thumb_get_texture (thumb));
+  g_assert_null (banyan_thumb_peek (file, modified[1] + 1));
   banyan_thumbs_set_where (BANYAN_THUMBS_NEVER);
   g_assert_null (hold (1));
+  g_assert_null (banyan_thumb_peek (file, modified[1]));
+  banyan_thumb_let_go (thumb);
+  banyan_thumbs_forget ();
   banyan_thumbs_set_where (BANYAN_THUMBS_ALWAYS);
   n_came = 0;
   thumb = hold (1);
@@ -298,6 +339,7 @@ main (int argc, char **argv)
   g_test_add_func ("/thumbs/at-once", test_at_once);
   g_test_add_func ("/thumbs/size", test_size);
   g_test_add_func ("/thumbs/passing", test_passing);
+  g_test_add_func ("/thumbs/first", test_first);
   g_test_add_func ("/thumbs/never", test_never);
   status = g_test_run ();
   banyan_thumbs_finish ();

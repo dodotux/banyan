@@ -13,6 +13,7 @@ typedef struct _BanyanThumb BanyanThumb;
 typedef void (*BanyanThumbCame) (gpointer data);
 
 BanyanThumb *banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, BanyanThumbCame came, gpointer data);
+GdkTexture *banyan_thumb_peek (GFile *file, gint64 modified);
 void banyan_thumb_let_go (BanyanThumb *self);
 GdkTexture *banyan_thumb_get_texture (BanyanThumb *self);
 gboolean banyan_thumb_is_of (BanyanThumb *self, gint64 modified, int pixels);
