@@ -168,7 +168,7 @@ line for every key from the first day.
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
-- **A window begins as large** as the one that was given a size last, while that is open and after the last one was closed, and
+- **A window begins as large** as the one that was given a size last, whether that is open still or not, and
   maximized if that was; the first of all has 1140 by 720. Where on the screen it stands is up to the compositor.
 - **A disk goes by its name** in the title, the path and the headings of the columns, as in the sidebar: the folder it
   is connected at is often called by a number. So it does while a folder of it is open and the disk is gone.

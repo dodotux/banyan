@@ -404,7 +404,8 @@ window_is_active (BanyanWindow *self)
   banyan_pane_refresh (BANYAN_PANE (self->pane));
 }
 
-/* It has another size, or is maximized or not: the next window begins so. Its own size below that GTK keeps. */
+/* It has another size, or is maximized or not: the next window begins so, whichever is closed meanwhile. Its own size below
+ * that GTK keeps. */
 static void
 window_resized (BanyanWindow *self)
 {
@@ -419,10 +420,7 @@ window_resized (BanyanWindow *self)
 static gboolean
 banyan_window_close_request (GtkWindow *window)
 {
-  BanyanWindow *self = BANYAN_WINDOW (window);
-
-  window_resized (self);
-  banyan_state_keep_window (self->state);
+  banyan_state_keep_window (BANYAN_WINDOW (window)->state);
   return GTK_WINDOW_CLASS (banyan_window_parent_class)->close_request (window);
 }
 

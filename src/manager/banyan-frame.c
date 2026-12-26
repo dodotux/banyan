@@ -4,8 +4,9 @@
  * Where the parts of the window stand: the sidebar over the whole height, right of it the toolbar, the
  * middle with the preview pane, and the status line. How the width is shared: banyan-room.c.
  *
- * A panel that comes, goes or changes its width does so in 200 ms, slower towards the end. Nothing runs
- * after that, and with GTK's animations off it happens at once. The edges of both can be dragged, and
+ * A panel that comes, goes or is given another width does so in 200 ms, slower towards the end. Nothing runs
+ * after that, and with GTK's animations off it happens at once. One that only follows the edge of the window is
+ * at every step where it belongs. The edges of both can be dragged, and
  * the panel goes with the pointer; the files stand still under it until it is let go, and are laid out once.
  *
  * Signals: "resized", with the width the user gave the sidebar; "preview-resized", the same of the pane; "slide", with the width of the middle when a panel set out, the width it will have in the end,
@@ -14,6 +15,7 @@
  * when it was taken and where that began, from where it begins now; 0 and 0: it is not held.
  */
 #include "banyan-frame.h"
+#include "banyan-widths.h"
 
 #define BAR_HEIGHT 33
 #define STATUS_HEIGHT 26
@@ -44,6 +46,7 @@ struct _BanyanFrame
   GtkWidget *preview; /* NULL: none; the last child, as it may lie over the middle */
 
   BanyanPanels panels;
+  gboolean asked; /* they have changed since the last layout */
   BanyanRoom from, now, to; /* narrow_bar and columns: only of the last */
   int middle_from;
   guint slide_id;
@@ -120,6 +123,14 @@ frame_slide (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* Whether a panel is there, has names, and where it is: all but how wide. */
+static gboolean
+is_alike (const BanyanRoom *a, const BanyanRoom *b)
+{
+  return (a->sidebar > 0) == (b->sidebar > 0) && (a->sidebar >= BANYAN_SIDEBAR_MIN) == (b->sidebar >= BANYAN_SIDEBAR_MIN)
+         && (a->preview > 0) == (b->preview > 0) && (a->preview_over > 0) == (b->preview_over > 0);
+}
+
 /* The panels have other widths to go to. */
 static void
 frame_set_out (BanyanFrame *self, const BanyanRoom *to)
@@ -167,13 +178,18 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
   BanyanRoom to;
 
   banyan_room_share (width, &self->panels, &to);
-  if (to.sidebar != self->to.sidebar || to.preview != self->to.preview || to.preview_over != self->to.preview_over)
+  /* The window alone has another width: one that is on its way goes on, to where it belongs by now. To set out anew at every
+   * step would be never to arrive. */
+  if ((to.sidebar != self->to.sidebar || to.preview != self->to.preview || to.preview_over != self->to.preview_over)
+      && (self->asked || !is_alike (&to, &self->to)))
     frame_set_out (self, &to);
+  self->asked = FALSE;
   self->to = to;
   /* A window that gets narrow in one step has no room for a sidebar still on its way. */
   side = MIN (on_the_way (self->from.sidebar, to.sidebar, self->done), MAX (to.sidebar, width - right));
   self->now.sidebar = side;
-  self->now.preview = on_the_way (self->from.preview, to.preview, self->done);
+  /* Nor for a pane that is wider than usual: two columns stay all the way. */
+  self->now.preview = MIN (on_the_way (self->from.preview, to.preview, self->done), MAX (0, width - side - 2 * BANYAN_COLUMN_MIN));
   self->now.preview_over = on_the_way (self->from.preview_over, to.preview_over, self->done);
   shown = MAX (self->now.preview, self->now.preview_over);
 
@@ -247,6 +263,7 @@ frame_resize (BanyanFrame *self, Edge edge, int width)
 {
   if (width == frame_get_asked (self, edge))
     return;
+  self->asked = TRUE;
   if (edge == EDGE_SIDEBAR)
     self->panels.sidebar = width;
   if (edge == EDGE_PREVIEW && self->panels.preview > 0)
@@ -414,7 +431,13 @@ banyan_frame_show_panels (BanyanFrame *self, const BanyanPanels *panels)
 
   if ((self->panels.sidebar > 0) != (panels->sidebar > 0))
     gtk_widget_queue_resize (GTK_WIDGET (self));
+  self->asked = self->asked || panels->sidebar != self->panels.sidebar || panels->preview != self->panels.preview
+                || panels->preview_over != self->panels.preview_over;
   self->panels = *panels;
+  /* It goes from under the hand that drags its edge. */
+  if ((self->held == EDGE_SIDEBAR && panels->sidebar == 0)
+      || (self->held == EDGE_PREVIEW && (self->to.preview_fits ? panels->preview : panels->preview_over) == 0))
+    self->held = EDGE_NONE;
   gtk_widget_queue_allocate (GTK_WIDGET (self));
 }
 

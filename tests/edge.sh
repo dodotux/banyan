@@ -137,6 +137,21 @@ drag 270 100
 expect "where its edge is dragged as well" "preview is 260 wide"
 from_here; key Escape
 expect "Escape sends it away" "panels stand: 44 0 0"
+over() {
+	gdbus call --session --dest org.dodotux.Banyan --object-path /org/dodotux/Banyan/window/1 \
+		--method org.gtk.Actions.Activate preview '[]' '{}' >/dev/null
+}
+# Whether it is there beside the files in a wide window or not.
+for setting in true false; do
+	gsettings set org.dodotux.banyan preview-pane $setting; sleep 0.3
+	from_here; over; expect "once more, $setting" "panels stand: 44 0 260"
+	from_here; hand to 240 300 wait 60 down wait 60 to 260 300 wait 700 to 280 300 up wait 100 & sleep 0.6; key Escape
+	expect "even while its edge is held" "preview gone"
+	wait $!; sleep 0.2; refuse "which gives it no width" "preview is"
+	from_here; over; expect "it comes back as wide" "panels stand: 44 0 260"
+	from_here; key Escape; expect "and goes" "panels stand: 44 0 0"
+done
+gsettings set org.dodotux.banyan preview-pane true
 from_here; super 4
 expect "beside the files it is as wide" "panels stand: 44 260 0"
 drag 700 660; sleep 0.3

@@ -199,6 +199,43 @@ test_over (void)
   g_assert_true (gtk_widget_pick (frame, narrow - 100, 200, GTK_PICK_DEFAULT) == preview);
 }
 
+/* While the window is made narrower and wider step by step, a wide pane gives way at once and leaves the middle its 400 pixels:
+ * at each step, and not when the hand has stopped. */
+static void
+test_window (void)
+{
+  int now;
+
+  animate (TRUE);
+  gtk_window_set_default_size (GTK_WINDOW (window), 1200, 600);
+  run (300);
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 190, 600, 0 });
+  run (600);
+  g_assert_cmpint (gtk_widget_get_width (preview), ==, 600);
+  g_array_set_size (widths, 0);
+  for (int width = 1190; width >= 900; width -= 10)
+    {
+      gtk_window_set_default_size (GTK_WINDOW (window), width, 600);
+      run (30);
+    }
+  for (guint i = 0; i < widths->len; i++)
+    g_assert_cmpint (g_array_index (widths, int, i), >=, 400);
+  now = gtk_widget_get_width (preview);
+  g_assert_cmpint (now, ==, gtk_widget_get_width (frame) - 44 - 400);
+  /* And there is nothing left to do. */
+  run (400);
+  g_assert_cmpint (gtk_widget_get_width (preview), ==, now);
+  /* In one step: the pane goes, and the middle is never narrower than in the end. */
+  g_array_set_size (widths, 0);
+  gtk_window_set_default_size (GTK_WINDOW (window), 1200, 600);
+  run (600);
+  g_array_set_size (widths, 0);
+  gtk_window_set_default_size (GTK_WINDOW (window), 700, 600);
+  run (600);
+  for (guint i = 0; i < widths->len; i++)
+    g_assert_cmpint (g_array_index (widths, int, i), >=, 400);
+}
+
 static GtkWidget *
 part (void)
 {
@@ -232,6 +269,7 @@ main (int argc, char **argv)
   g_test_add_func ("/frame/turn", test_turn);
   g_test_add_func ("/frame/at-once", test_at_once);
   g_test_add_func ("/frame/over", test_over);
+  g_test_add_func ("/frame/window", test_window);
   code = g_test_run ();
   gtk_window_destroy (GTK_WINDOW (window));
   g_array_unref (widths);

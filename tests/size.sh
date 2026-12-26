@@ -55,12 +55,16 @@ from_here; "$bin"
 expect "the next one is as large as that" "window mapped" "room 898:"
 sleep 0.4; from_here; super 2
 expect "and is made smaller still" "window is 700 by 450"
+# The older one is closed.
+wtype -M alt -k Tab -m alt; sleep 0.5; from_here; wtype -M alt -k F4 -m alt; sleep 0.6
+from_here; "$bin"
+expect "a window that is closed takes its size along" "window mapped" "room 698:"
 finish 2
 SESSION
 } >"$work/first.sh"
 { cat "$work/start.sh"; cat <<'SESSION'
 start "$bin"
-expect "the next time it begins as the one that was closed last" "room $wide:"
+expect "the next time it begins with that" "room $wide:"
 sleep 0.4; from_here; super m
 expect "it is maximized" "maximized" "room 1278:"
 finish 1
@@ -93,7 +97,7 @@ export own_state=yes what
 state=$work/home/.local/state/dodo/banyan/state
 is() { if grep -qx "$2" "$state"; then ok "$1"; else bad "$1: $(cat "$state")"; fi; }
 session first 1138
-is "the size is remembered" "width=.*"
+is "the size is remembered that was given last" "width=700"
 session second "$(($(sed -n 's/^width=//p' "$state") - 2))"
 is "and that it was maximized" "maximized=true"
 session third "$(($(sed -n 's/^width=//p' "$state") - 2))"
