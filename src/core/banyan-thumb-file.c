@@ -3,7 +3,7 @@
 /*
  * The thumbnails all programs share, $XDG_CACHE_HOME/thumbnails (the thumbnail specification of
  * freedesktop.org): a PNG for each file and size, named by the MD5 of the file's address, with that address and
- * the time the file was changed inside.
+ * the time the file was changed inside; and with how large the file was, which tells two pictures of one second apart.
  *
  * GIO tells of them as well, but it takes the time for whole seconds only, and calls every thumbnail of tumbler,
  * which writes "1766734567.123456", out of date. So the time is compared here.
@@ -153,6 +153,7 @@ typedef struct
 {
   const char *uri; /* NULL: whatever is said in there */
   gint64 modified;
+  gint64 bytes; /* not every program says that */
   gboolean uri_found;
   gboolean modified_found;
 } Expected;
@@ -172,6 +173,12 @@ text_fits (Expected *expected, const char *data, gsize length)
       expected->uri_found = TRUE;
       return value_length == strlen (expected->uri) && memcmp (value, expected->uri, value_length) == 0;
     }
+  if (g_str_equal (data, "Thumb::Size"))
+    {
+      g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, expected->bytes);
+
+      return value_length == strlen (bytes) && memcmp (value, bytes, value_length) == 0;
+    }
   if (g_str_equal (data, "Thumb::MTime"))
     {
       expected->modified_found = TRUE;
@@ -180,10 +187,10 @@ text_fits (Expected *expected, const char *data, gsize length)
   return TRUE;
 }
 
-/* The PNG in DATA with the picture alone, and with the address and the time when TEXT_URI is given; NULL: it is no whole
+/* The PNG in DATA with the picture alone, and with what is said in SAYS (NULL: nothing); NULL: it is no whole
  * PNG of a size a thumbnail may have, or not the EXPECTED one. */
 static GByteArray *
-png_dup (const guint8 *data, gsize length, Expected *expected, const char *text_uri, gint64 text_modified)
+png_dup (const guint8 *data, gsize length, Expected *expected, const Expected *says)
 {
   g_autoptr (GByteArray) png = NULL;
   gboolean has_data = FALSE;
@@ -220,12 +227,14 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const char *text_
       if (header || memcmp (kind, "PLTE", 4) == 0 || memcmp (kind, "tRNS", 4) == 0 || memcmp (kind, "IDAT", 4) == 0
           || memcmp (kind, "IEND", 4) == 0)
         g_byte_array_append (png, data + at, (guint) (size + CHUNK_FRAME));
-      if (header && text_uri != NULL)
+      if (header && says != NULL)
         {
-          g_autofree char *time = g_strdup_printf ("%" G_GINT64_FORMAT, text_modified / G_USEC_PER_SEC);
+          g_autofree char *time = g_strdup_printf ("%" G_GINT64_FORMAT, says->modified / G_USEC_PER_SEC);
+          g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, says->bytes);
 
-          add_text (png, "Thumb::URI", text_uri);
+          add_text (png, "Thumb::URI", says->uri);
           add_text (png, "Thumb::MTime", time);
+          add_text (png, "Thumb::Size", bytes);
           add_text (png, "Software", "Banyan");
         }
       has_data = has_data || memcmp (kind, "IDAT", 4) == 0;
@@ -272,10 +281,10 @@ file_read (const char *path, int flags)
   return g_steal_pointer (&data);
 }
 
-/* The thumbnail of the file at the address URI, changed at MODIFIED (microseconds since the epoch), in SIZE or, when
+/* The thumbnail of the file at the address URI, changed at MODIFIED (microseconds since the epoch) and with so many BYTES, in SIZE or, when
  * there is none, in a larger one: a PNG that may be decoded. NULL: there is none that is up to date. */
 GBytes *
-banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
+banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size)
 {
   g_return_val_if_fail (uri != NULL, NULL);
 
@@ -283,10 +292,10 @@ banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
     return NULL;
   for (guint i = size; i < BANYAN_N_THUMB_SIZES; i++)
     {
-      Expected expected = { uri, modified, FALSE, FALSE };
+      Expected expected = { uri, modified, bytes, FALSE, FALSE };
       g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
       g_autoptr (GByteArray) data = file_read (path, 0);
-      GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL, 0) : NULL;
+      GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL) : NULL;
 
       if (png != NULL)
         return g_byte_array_free_to_bytes (png);
@@ -300,18 +309,19 @@ banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
 GBytes *
 banyan_thumb_take (const char *path)
 {
-  Expected anything = { NULL, 0, FALSE, FALSE };
+  Expected anything = { NULL, 0, 0, FALSE, FALSE };
   g_autoptr (GByteArray) data = file_read (path, O_NOFOLLOW);
-  GByteArray *clean = data != NULL ? png_dup (data->data, data->len, &anything, NULL, 0) : NULL;
+  GByteArray *clean = data != NULL ? png_dup (data->data, data->len, &anything, NULL) : NULL;
 
   return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
 }
 
 /* Keeps PNG, made of that file as it was at MODIFIED, for all programs: whole or not at all, and for the user alone. */
 gboolean
-banyan_thumb_write (const char *uri, gint64 modified, BanyanThumbSize size, GBytes *png, GError **error)
+banyan_thumb_write (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size, GBytes *png, GError **error)
 {
-  Expected anything = { NULL, 0, FALSE, FALSE };
+  const Expected its = { uri, modified, bytes, TRUE, TRUE };
+  Expected anything = { NULL, 0, 0, FALSE, FALSE };
   g_autofree char *path = banyan_thumb_path (uri, size);
   g_autofree char *dir = g_path_get_dirname (path);
   g_autoptr (GByteArray) data = NULL;
@@ -319,7 +329,7 @@ banyan_thumb_write (const char *uri, gint64 modified, BanyanThumbSize size, GByt
   const guint8 *given = g_bytes_get_data (png, &length);
 
   if (modified >= 0 && length <= MOST_BYTES)
-    data = png_dup (given, length, &anything, uri, modified);
+    data = png_dup (given, length, &anything, &its);
   if (data == NULL)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "not a thumbnail");

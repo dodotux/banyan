@@ -20,8 +20,8 @@ BanyanThumbSize banyan_thumb_size_for (int pixels);
 int banyan_thumb_pixels (BanyanThumbSize size);
 char *banyan_thumb_path (const char *uri, BanyanThumbSize size);
 
-GBytes *banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size);
+GBytes *banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size);
 GBytes *banyan_thumb_take (const char *path);
-gboolean banyan_thumb_write (const char *uri, gint64 modified, BanyanThumbSize size, GBytes *png, GError **error);
+gboolean banyan_thumb_write (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size, GBytes *png, GError **error);
 
 G_END_DECLS

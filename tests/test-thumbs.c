@@ -333,7 +333,7 @@ large_new (const char *name, int width, int height)
   bytes = g_bytes_new_take (pixels, (gsize) width * (gsize) height * 4);
   texture = gdk_memory_texture_new (width, height, GDK_MEMORY_DEFAULT, bytes, (gsize) width * 4);
   png = gdk_texture_save_to_png_bytes (texture);
-  g_assert_true (banyan_thumb_write (uri, its, BANYAN_THUMB_XX_LARGE, png, NULL));
+  g_assert_true (banyan_thumb_write (uri, its, 1, BANYAN_THUMB_XX_LARGE, png, NULL));
   return its;
 }
 
@@ -358,7 +358,7 @@ main (int argc, char **argv)
       g_autofree char *uri = g_file_get_uri (file);
 
       modified[i] = file_new (file);
-      g_assert_true (banyan_thumb_write (uri, modified[i], BANYAN_THUMB_LARGE, png, NULL));
+      g_assert_true (banyan_thumb_write (uri, modified[i], 1, BANYAN_THUMB_LARGE, png, NULL));
       g_weak_ref_init (&seen[i], NULL);
     }
   large_modified = large_new ("large.jpg", 1000, 750);

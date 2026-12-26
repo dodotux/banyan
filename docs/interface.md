@@ -246,7 +246,7 @@ They are those all programs of the user share, the thumbnail specification of fr
 `$XDG_CACHE_HOME/thumbnails`, in the sizes 128, 256, 512 and 1024.
 
 - **One is shown when it is of the file as it is now**: the address in it is that of the file, and the time in it
-  the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it. One of a larger size
+  the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it; and where it says how large the file was, that is how large it is. One of a larger size
   does for a smaller one.
 - **How many are kept**: those in sight, and 8 MiB of those that were, for the way back, until the folder is left; no
   more than 32 MiB in all, beyond which files have the icon of their type. One that is larger than its place on the screen
@@ -271,7 +271,7 @@ They are those all programs of the user share, the thumbnail specification of fr
   than 2 s ago waits until it has rested. Files on the disks of other computers are left out unless the settings say
   `always`. Nothing of it stays resident, and nothing runs on when Banyan exits.
 - **What Banyan writes there** is a thumbnail made for it, as a whole or not at all, for the user alone (`0600`),
-  with the address and the time in whole seconds, which every program takes. Nothing there is deleted.
+  with the address, the time in whole seconds, which every program takes, and the size of the file. Nothing there is deleted.
 
 ## Keys
 

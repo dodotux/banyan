@@ -290,6 +290,7 @@ typedef struct
 
   GObject *thumb;
   gint64 modified; /* less than 0: the file cannot be looked at */
+  gint64 bytes;    /* in it */
   guint rest_msec; /* it was changed a moment ago */
   char **program;
 } Errand;
@@ -362,6 +363,7 @@ file_look (Errand *errand)
       if (!here)
         return NULL;
     }
+  errand->bytes = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
   errand->modified = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) * G_USEC_PER_SEC
                      + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
   return errand->modified >= 0 ? g_steal_pointer (&info) : NULL;
@@ -379,7 +381,7 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   const char *type;
 
   if (info != NULL)
-    png = banyan_thumb_read (uri, errand->modified, banyan_thumb_size_for (errand->side));
+    png = banyan_thumb_read (uri, errand->modified, errand->bytes, banyan_thumb_size_for (errand->side));
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
   type = info != NULL ? g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE) : NULL;
@@ -412,7 +414,7 @@ take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
     png = banyan_thumb_take (made);
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
-  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, banyan_thumb_size_for (errand->side), png, &error))
+  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, errand->bytes, banyan_thumb_size_for (errand->side), png, &error))
     g_debug ("thumbnail not kept: %s", error->message);
   banyan_scrap_dir (errand->dir);
   g_task_return_boolean (task, TRUE);
