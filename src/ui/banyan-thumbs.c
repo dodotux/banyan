@@ -140,22 +140,40 @@ scale_down (GdkTexture *whole, double scale)
   return gdk_memory_texture_new (width, height, GDK_MEMORY_DEFAULT, bytes, stride);
 }
 
+/* On a texture: the picture it is of is larger, as far as one can tell. It may be drawn larger than it is, if not as sharp,
+ * until a better one comes. */
+G_DEFINE_QUARK (banyan-thumb-of-larger, of_larger)
+
 /* In a thread. */
 static GObject *
 decode (GBytes *png, int side)
 {
   g_autoptr (GdkTexture) whole = gdk_texture_new_from_bytes (png, NULL);
   double width, height, scale;
+  int longer;
 
   if (whole == NULL)
     return NULL;
   width = gdk_texture_get_width (whole);
   height = gdk_texture_get_height (whole);
-  scale = side / MAX (width, height);
+  longer = (int) MAX (width, height);
+  scale = (double) side / longer;
   /* The place for a large one is wider than high, and a square does not fill it. */
   if (side > WHOLE_SIDE)
     scale = MIN (scale, side * sqrt (USUAL_SHAPE / (width * height)));
-  return (GObject *) (scale < 1 ? scale_down (whole, scale) : g_steal_pointer (&whole));
+  if (scale < 1)
+    {
+      GdkTexture *scaled = scale_down (whole, scale);
+
+      if (scaled == NULL)
+        return NULL;
+      g_object_unref (whole);
+      whole = scaled;
+    }
+  /* A thumbnail is as large as those of its kind may be, unless the picture itself is smaller. */
+  if (scale < 1 || longer == banyan_thumb_pixels (banyan_thumb_size_for (longer)))
+    g_object_set_qdata (G_OBJECT (whole), of_larger_quark (), GINT_TO_POINTER (TRUE));
+  return (GObject *) g_steal_pointer (&whole);
 }
 
 static void
@@ -307,22 +325,31 @@ banyan_thumb_is_of (BanyanThumb *self, gint64 modified, int pixels)
   return self->picture->modified == modified && self->picture->side == side_for (pixels);
 }
 
-/* Draws TEXTURE as large as it fits into BOX, in its middle, with a thin edge in COLOR; DRAWN is where it is then. One that
- * is smaller than the box stays so. */
+/* Where TEXTURE is drawn in BOX: in its middle, as large as it fits, but no larger than the picture itself. */
+void
+banyan_thumb_place (GdkTexture *texture, const graphene_rect_t *box, graphene_rect_t *place)
+{
+  float width = (float) gdk_texture_get_width (texture), height = (float) gdk_texture_get_height (texture);
+  float scale = MIN (box->size.width / width, box->size.height / height);
+
+  if (g_object_get_qdata (G_OBJECT (texture), of_larger_quark ()) == NULL)
+    scale = MIN (1, scale);
+  width = MAX (1, (float) (int) (width * scale + 0.5F));
+  height = MAX (1, (float) (int) (height * scale + 0.5F));
+  graphene_rect_init (place, box->origin.x + (float) (int) ((box->size.width - width) / 2),
+                      box->origin.y + (float) (int) ((box->size.height - height) / 2), width, height);
+}
+
+/* Draws TEXTURE there, with a thin edge in COLOR; DRAWN is where it is then. */
 void
 banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *color, const graphene_rect_t *box,
                    graphene_rect_t *drawn)
 {
-  float width = (float) gdk_texture_get_width (texture), height = (float) gdk_texture_get_height (texture);
-  float scale = MIN (1, MIN (box->size.width / width, box->size.height / height));
   GskRoundedRect edge;
   GdkRGBA faint = *color;
 
-  width = MAX (1, (float) (int) (width * scale + 0.5F));
-  height = MAX (1, (float) (int) (height * scale + 0.5F));
-  graphene_rect_init (drawn, box->origin.x + (float) (int) ((box->size.width - width) / 2),
-                      box->origin.y + (float) (int) ((box->size.height - height) / 2), width, height);
-  gsk_rounded_rect_init_from_rect (&edge, drawn, MIN (CORNER, MIN (width, height) / 2));
+  banyan_thumb_place (texture, box, drawn);
+  gsk_rounded_rect_init_from_rect (&edge, drawn, MIN (CORNER, MIN (drawn->size.width, drawn->size.height) / 2));
   faint.alpha *= EDGE_OPACITY;
   gtk_snapshot_push_rounded_clip (snapshot, &edge);
   gtk_snapshot_append_scaled_texture (snapshot, texture, GSK_SCALING_FILTER_TRILINEAR, drawn);

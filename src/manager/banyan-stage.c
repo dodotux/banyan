@@ -353,6 +353,8 @@ stage_fit_pictures (gpointer data)
       slot->thumb = thumb;
       g_debug ("preview wants a picture of %d", pixels);
     }
+  /* It may be in memory, and nobody is told of that. */
+  stage_take_pictures (self);
   return G_SOURCE_REMOVE;
 }
 
@@ -402,14 +404,11 @@ stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
           float x = (width - wide - rest) / 2 + step * (float) i, y = (height - high - rest) / 2 + step * (float) i;
 
           graphene_rect_t box = GRAPHENE_RECT_INIT (x, y, wide, high);
-          float width_there = (float) gdk_texture_get_width (there[i]), height_there = (float) gdk_texture_get_height (there[i]);
-          float scale = MIN (1, MIN (box.size.width / width_there, box.size.height / height_there));
           GskRoundedRect edge;
 
           /* Each is told from the one below it by its shadow. */
-          gsk_rounded_rect_init_from_rect (&edge, &GRAPHENE_RECT_INIT (x + (wide - width_there * scale) / 2,
-                                                                       y + (high - height_there * scale) / 2,
-                                                                       width_there * scale, height_there * scale), 3);
+          banyan_thumb_place (there[i], &box, &drawn);
+          gsk_rounded_rect_init_from_rect (&edge, &drawn, 3);
           gtk_snapshot_append_outset_shadow (snapshot, &edge, &(GdkRGBA) { 0, 0, 0, 0.4F }, 0, 2, 0, 7);
           banyan_thumb_draw (there[i], snapshot, &color, &box, &drawn);
         }

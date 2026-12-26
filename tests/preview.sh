@@ -133,7 +133,10 @@ start "$bin" "$h/isles/photo.jpg"; sleep 0.3; super 1
 expect "a wider pane" "panels stand: 190 547 0" "preview has a picture"
 sleep 0.4; grep -qx "begin photo 1024" "$BWRAP_LOG" || fail "asks for a larger picture"
 from_here; super 4
-expect "and for a smaller one where it has to be narrower" "panels stand: 44 434 0" "preview wants a picture of 405"
+expect "and for a smaller one where it has to be narrower" "panels stand: 44 434 0" "preview wants a picture of 405" "preview has a picture"
+sleep 0.4; from_here; super 1
+expect "the larger one, which is in memory still, is shown again" "preview wants a picture of 518" "preview has a picture"
+sleep 0.3
 
 # One picture after another, which are among the icons already.
 super 1; go "~/isles/a"

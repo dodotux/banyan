@@ -18,7 +18,7 @@
 static char *dir;
 static gint64 modified[N_FILES];
 static GWeakRef seen[N_FILES];
-static gint64 large_modified, square_modified;
+static gint64 large_modified, square_modified, small_modified;
 static int n_came;
 
 static GFile *
@@ -203,6 +203,35 @@ test_size (void)
   check_size (TRUE, 330, 333, 333);
 }
 
+/* How large the thumbnail is drawn in a place of 600 by 400. */
+static void
+check_place (const char *name, gint64 its, int pixels, int width, int height)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
+  BanyanThumb *thumb = banyan_thumb_hold (file, its, pixels, FALSE, came, NULL);
+  graphene_rect_t place;
+
+  n_came = 0;
+  until_come (1);
+  banyan_thumb_place (banyan_thumb_get_texture (thumb), &GRAPHENE_RECT_INIT (0, 0, 600, 400), &place);
+  g_assert_cmpfloat (place.size.width, ==, width);
+  g_assert_cmpfloat (place.size.height, ==, height);
+  banyan_thumb_let_go (thumb);
+  banyan_thumbs_forget ();
+}
+
+/* One that was made for a smaller place fills a larger one, until a better one comes; a small picture stays small. */
+static void
+test_place (void)
+{
+  check_place ("large.jpg", large_modified, 128, 533, 400);
+  check_place ("large.jpg", large_modified, 330, 533, 400);
+  check_place ("square.jpg", square_modified, 330, 400, 400);
+  check_place ("large.jpg", large_modified, 1024, 533, 400);
+  check_place ("0.jpg", modified[0], SIDE, 400, 400);
+  check_place ("small.jpg", small_modified, 128, 100, 75);
+}
+
 /* What is in sight for a moment, while a list is scrolled, costs no question. */
 static void
 test_passing (void)
@@ -290,19 +319,19 @@ file_new (GFile *file)
 }
 
 static gint64
-large_new (const char *name, int height)
+large_new (const char *name, int width, int height)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
   gint64 its = file_new (file);
   g_autofree char *uri = g_file_get_uri (file);
-  guint32 *pixels = g_new (guint32, 1000 * (gsize) height);
+  guint32 *pixels = g_new (guint32, (gsize) width * (gsize) height);
   g_autoptr (GBytes) bytes = NULL, png = NULL;
   g_autoptr (GdkTexture) texture = NULL;
 
-  for (int i = 0; i < 1000 * height; i++)
+  for (int i = 0; i < width * height; i++)
     pixels[i] = 0xff336699;
-  bytes = g_bytes_new_take (pixels, 1000 * (gsize) height * 4);
-  texture = gdk_memory_texture_new (1000, height, GDK_MEMORY_DEFAULT, bytes, 1000 * 4);
+  bytes = g_bytes_new_take (pixels, (gsize) width * (gsize) height * 4);
+  texture = gdk_memory_texture_new (width, height, GDK_MEMORY_DEFAULT, bytes, (gsize) width * 4);
   png = gdk_texture_save_to_png_bytes (texture);
   g_assert_true (banyan_thumb_write (uri, its, BANYAN_THUMB_XX_LARGE, png, NULL));
   return its;
@@ -332,12 +361,14 @@ main (int argc, char **argv)
       g_assert_true (banyan_thumb_write (uri, modified[i], BANYAN_THUMB_LARGE, png, NULL));
       g_weak_ref_init (&seen[i], NULL);
     }
-  large_modified = large_new ("large.jpg", 750);
-  square_modified = large_new ("square.jpg", 1000);
+  large_modified = large_new ("large.jpg", 1000, 750);
+  square_modified = large_new ("square.jpg", 1000, 1000);
+  small_modified = large_new ("small.jpg", 100, 75);
   g_test_add_func ("/thumbs/shared", test_shared);
   g_test_add_func ("/thumbs/limits", test_limits);
   g_test_add_func ("/thumbs/at-once", test_at_once);
   g_test_add_func ("/thumbs/size", test_size);
+  g_test_add_func ("/thumbs/place", test_place);
   g_test_add_func ("/thumbs/passing", test_passing);
   g_test_add_func ("/thumbs/first", test_first);
   g_test_add_func ("/thumbs/never", test_never);
