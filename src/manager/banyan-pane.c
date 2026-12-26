@@ -10,10 +10,14 @@
 #include "banyan-columns.h"
 #include "banyan-file.h"
 #include "banyan-history.h"
+#include "banyan-look.h"
 #include "banyan-menu.h"
 #include "banyan-single.h"
 
 #include <string.h>
+
+/* On a touchpad: so far the fingers go for one step. */
+#define WHEEL_PIXELS 40
 
 struct _BanyanPane
 {
@@ -36,6 +40,7 @@ struct _BanyanPane
   BanyanHistory *history;
   GFile *hidden;             /* a file that was asked for and is not shown; NULL: none */
   GCancellable *cancellable; /* of the location being looked at */
+  double wheel;              /* how far it was turned with Ctrl beyond the last step */
 };
 
 typedef struct
@@ -416,6 +421,50 @@ banyan_pane_say (BanyanPane *self, const char *text)
   pane_say (self, text);
 }
 
+/* The files are shown larger by so many steps, less than 0: smaller; 0: as at first. In this view, in all windows. */
+void
+banyan_pane_zoom (BanyanPane *self, int by)
+{
+  g_autoptr (GSettings) settings = NULL;
+  const char *key;
+  BanyanLookKind look;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  settings = banyan_view_settings_new (banyan_view_kind_name (self->kind));
+  key = self->kind == BANYAN_VIEW_KIND_ICONS ? "icon-size" : "row-height";
+  look = self->kind == BANYAN_VIEW_KIND_ICONS  ? BANYAN_LOOK_ICONS
+         : self->kind == BANYAN_VIEW_KIND_LIST ? BANYAN_LOOK_LIST
+                                               : BANYAN_LOOK_COLUMN;
+  if (by == 0)
+    g_settings_reset (settings, key);
+  else
+    g_settings_set_int (settings, key, banyan_look_zoom (look, g_settings_get_int (settings, key), by));
+}
+
+/* With Ctrl held the wheel does the same, by a step for each of its clicks. */
+static gboolean
+pane_wheel (GtkEventControllerScroll *controller, double dx, double dy, BanyanPane *self)
+{
+  GdkModifierType state = gtk_event_controller_get_current_event_state (GTK_EVENT_CONTROLLER (controller));
+  int steps;
+
+  if ((state & gtk_accelerator_get_default_mod_mask ()) != GDK_CONTROL_MASK)
+    {
+      self->wheel = 0;
+      return GDK_EVENT_PROPAGATE;
+    }
+  if (gtk_event_controller_scroll_get_unit (controller) != GDK_SCROLL_UNIT_WHEEL)
+    dy /= WHEEL_PIXELS;
+  /* Who turns back does not have to undo what was no step yet. */
+  self->wheel = self->wheel * dy < 0 ? dy : self->wheel + dy;
+  steps = (int) self->wheel;
+  self->wheel -= steps;
+  if (steps != 0)
+    banyan_pane_zoom (self, -steps);
+  return GDK_EVENT_STOP;
+}
+
 /* A panel beside the pane is on its way: banyan_view_slide(). */
 void
 banyan_pane_slide (BanyanPane *self, int from, int to, double done)
@@ -646,6 +695,12 @@ banyan_pane_class_init (BanyanPaneClass *klass)
 static void
 banyan_pane_init (BanyanPane *self)
 {
+  GtkEventController *wheel = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+
+  /* Before the lists, which would scroll. */
+  gtk_event_controller_set_propagation_phase (wheel, GTK_PHASE_CAPTURE);
+  g_signal_connect (wheel, "scroll", G_CALLBACK (pane_wheel), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), wheel);
   self->history = banyan_history_new ();
   self->away = g_ptr_array_new_with_free_func (away_free);
   gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),

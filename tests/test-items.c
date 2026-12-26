@@ -46,6 +46,32 @@ test_items (void)
   g_assert_null (banyan_items_get_view (G_N_ELEMENTS (views)));
 }
 
+/* No key does two things. */
+static void
+test_keys (void)
+{
+  g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  g_autoptr (GPtrArray) all = g_ptr_array_new ();
+
+  for (guint i = 0; i < G_N_ELEMENTS (items); i++)
+    if (items[i].accel != NULL)
+      g_ptr_array_add (all, (gpointer) items[i].accel);
+  for (guint i = 0; i < G_N_ELEMENTS (views); i++)
+    g_ptr_array_add (all, (gpointer) views[i].accel);
+  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
+    for (guint k = 0; keys[i].accels[k] != NULL; k++)
+      g_ptr_array_add (all, (gpointer) keys[i].accels[k]);
+  for (guint i = 0; i < all->len; i++)
+    {
+      guint key;
+      GdkModifierType mods;
+
+      g_assert_true (gtk_accelerator_parse (all->pdata[i], &key, &mods));
+      g_assert_cmpuint (key, !=, 0);
+      g_assert_true (g_hash_table_add (seen, gtk_accelerator_name (key, mods)));
+    }
+}
+
 static void
 test_default (void)
 {
@@ -86,6 +112,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   gtk_init ();
   g_test_add_func ("/items/items", test_items);
+  g_test_add_func ("/items/keys", test_keys);
   g_test_add_func ("/items/default", test_default);
   g_test_add_func ("/items/icons", test_icons);
   return g_test_run ();

@@ -57,6 +57,7 @@ set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
 h=$w/home
+views=org.dodotux.banyan.view:/org/dodotux/banyan/views
 go() { from_here; ctrl l; wtype -s 80 "$1" -k Return -s 30; }
 back() { wtype -s 50 -M alt -k Left -m alt -s 30; }
 at() { "$pointer" 1280 720 to "$1" "$2" wait 60; }
@@ -72,6 +73,61 @@ expect "the columns to begin with" "columns 'Home/isles'" "selected 'one.nothing
 sleep 0.3; super 1; sleep 0.3
 key Left; sleep 0.2
 expect "with the keys in the first of them" "active 'Home'"
+
+# KEY SIZE WHAT: Ctrl with the key makes the view so large.
+zoom() {
+	ctrl "$2"; n=0
+	until [ "$(gsettings get "$view_settings" "$key_of_size")" = "$3" ]; do
+		n=$((n + 1)); [ "$n" -le 30 ] || fail "$1: $(gsettings get "$view_settings" "$key_of_size"), not $3"
+		sleep 0.05
+	done
+	echo "PASS $1" >>"$w/results"
+}
+wheel() { "$pointer" 1280 720 to 400 300 wait 60 wheel "$1" wait 60; }
+wheel_with() { wtype -M "$1" -s 900 -m "$1" & sleep 0.3; wheel "$2"; wait $!; }
+size_is() { sleep 0.2; [ "$(gsettings get "$view_settings" "$key_of_size")" = "$2" ] || fail "$1: $(gsettings get "$view_settings" "$key_of_size"), not $2"; echo "PASS $1" >>"$w/results"; }
+# Away and back: how far the list was scrolled, in $far.
+left_at() {
+	from_here; go "~/isles"; expect "it is left" "left, scrolled to " "path 'Home/isles'"
+	far=$(tail -n "+$((mark + 1))" "$w/out" | sed -n 's/.*left, scrolled to //p' | head -n 1)
+	sleep 0.3; from_here; back; expect "and opened again" "folder 'many' ready: 100000 files"; sleep 0.6
+}
+# To the largest icons as fast as the key goes: three in a row, the file in row 1666. How high a row is, its end tells.
+of_largest() {
+	for i in 1 2 3 4 5 6; do wtype -M ctrl -k plus -m ctrl; done
+	sleep 0.7; left_at; was=$far
+	key End; sleep 0.4; left_at; high=$(((far + 520 + 16667) / 33334)); y=$((1666 * high))
+	[ "$was" -le $((y + high)) ] && [ "$was" -ge $((y - 520)) ] || fail "at the largest icons the file is out of sight: scrolled to $was, and it is at $y"
+	echo "PASS at the largest icons too" >>"$w/results"
+	ctrl 0
+}
+# FIRST NEXT THIRD: the sizes from the usual one on.
+of_size() {
+	view_settings=$views/$view/
+	gsettings reset "$view_settings" "$key_of_size"; sleep 0.2
+	zoom "Ctrl with + makes the files larger" plus "$2"
+	zoom "= does it too" equal "$3"
+	zoom "- smaller" minus "$2"
+	zoom "0 as they were" 0 "$1"
+	zoom "the keys of the other block" KP_Add "$2"
+	zoom "smaller" KP_Subtract "$1"
+	wheel_with ctrl -2; size_is "Ctrl with the wheel, two clicks up" "$3"
+	wheel_with ctrl 1; size_is "and one down" "$2"
+	wheel 1; wheel_with shift 1; size_is "without Ctrl it only scrolls" "$2"
+	zoom "and as they were" KP_0 "$1"
+	from_here; go "~/many"; expect "a long list" "folder 'many' ready: 100000 files"
+	from_here; type "file 5000"; expect "and a file far down in it" "selected 'file 5000'"
+	sleep 0.4; left_at; was=$far
+	ctrl plus; sleep 0.2; ctrl plus; sleep 0.5; left_at
+	# The place of a row in the list is known: 4 pixels above them all, and at most 520 in sight.
+	[ "$view" = icons ] || { [ "$far" -le $((4999 * 32 + 4)) ] && [ "$far" -ge $((5000 * 32 - 520)) ]; } || fail "larger, with the file out of sight: scrolled to $far"
+	ctrl 0; sleep 0.5; left_at
+	[ "$far" -le $((was + 520)) ] && [ "$far" -ge $((was - 520)) ] || fail "with the file out of sight: scrolled to $far, not about $was"
+	echo "PASS which stays in sight" >>"$w/results"
+	[ "$view" = list ] || of_largest
+	go "~/isles/one.nothing-opens-this"
+	sleep 0.4
+}
 
 # KEY X Y: what holds for both. X, Y: where the second file is.
 of_view() {
@@ -190,6 +246,9 @@ icons) gap_x=125 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
 esac
 
 of_list() {
+key_of_size=row-height
+of_size 24 28 32
+from_here; ctrl 3; sleep 0.3; from_here; ctrl 2; expect "the list once more" "fields 550 150 88 150"
 grep -qF "fields 550 150 88 150" "$w/out" || fail "widths that make no sense are not taken"
 
 from_here; gsettings set org.dodotux.banyan toolbar-items "['views']"
@@ -258,8 +317,8 @@ sleep 0.4; one_click 20 17; sleep 0.5; key Tab Tab Tab Tab Right
 expect_file "the view options have a slider for them" "$h/.config/glib-2.0/settings/keyfile" "icon-size=72"
 key Escape; sleep 0.3
 }
-views=org.dodotux.banyan.view:/org/dodotux/banyan/views
 "of_$view"
+[ "$view" = list ] || { key_of_size=icon-size; of_size 64 96 128; }
 
 timeout 10 "$bin" "$h/isles/a" >/dev/null 2>&1
 expect "the next window begins with the view chosen last" "$view 'a'"

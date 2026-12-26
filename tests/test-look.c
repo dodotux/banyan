@@ -104,6 +104,46 @@ test_tiles (void)
 }
 
 static void
+check_zoom (BanyanLookKind kind, int now, int smaller, int larger)
+{
+  g_assert_cmpint (banyan_look_zoom (kind, now, -1), ==, smaller);
+  g_assert_cmpint (banyan_look_zoom (kind, now, 1), ==, larger);
+}
+
+/* A step leads to another size of the icon each time, and from a size between two steps to the nearest one. */
+static void
+test_zoom (void)
+{
+  BanyanLook *look = banyan_look_new (BANYAN_LOOK_LIST);
+  int size = BANYAN_ROW_HEIGHT_MIN;
+
+  check_zoom (BANYAN_LOOK_ICONS, 48, 48, 64);
+  check_zoom (BANYAN_LOOK_ICONS, 64, 48, 96);
+  check_zoom (BANYAN_LOOK_ICONS, 72, 64, 96);
+  check_zoom (BANYAN_LOOK_ICONS, 160, 128, 192);
+  check_zoom (BANYAN_LOOK_ICONS, 256, 192, 256);
+  check_zoom (BANYAN_LOOK_LIST, 24, 24, 28);
+  check_zoom (BANYAN_LOOK_LIST, 33, 32, 40);
+  check_zoom (BANYAN_LOOK_LIST, 56, 40, 56);
+  check_zoom (BANYAN_LOOK_COLUMN, 28, 24, 32);
+  check_zoom (BANYAN_LOOK_COLUMN, 32, 28, 32);
+  /* What the settings say may be beyond what the columns go to. */
+  check_zoom (BANYAN_LOOK_COLUMN, 56, 28, 32);
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_ICONS, 64, 3), ==, 160);
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_ICONS, 64, -9), ==, 48);
+  while (size < BANYAN_LIST_ROW_HEIGHT_MAX)
+    {
+      int icon;
+
+      look->row_height = size;
+      icon = banyan_look_icon (look);
+      look->row_height = size = banyan_look_zoom (BANYAN_LOOK_LIST, size, 1);
+      g_assert_cmpint (banyan_look_icon (look), >, icon);
+    }
+  banyan_look_unref (look);
+}
+
+static void
 check_time (GDateTime *now, int year, int month, int day, int hour, int minute, const char *expected)
 {
   g_autoptr (GDateTime) then = g_date_time_new (g_date_time_get_timezone (now), year, month, day, hour, minute, 59);
@@ -178,6 +218,7 @@ main (int argc, char **argv)
   g_test_add_func ("/look/icon", test_icon);
   g_test_add_func ("/look/thumb", test_thumb);
   g_test_add_func ("/look/tiles", test_tiles);
+  g_test_add_func ("/look/zoom", test_zoom);
   g_test_add_func ("/look/time", test_time);
   g_test_add_func ("/look/file", test_file);
   return g_test_run ();

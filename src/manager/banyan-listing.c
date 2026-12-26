@@ -64,6 +64,10 @@ struct _BanyanListing
   double offset_put;     /* where it was put for that: when it is elsewhere by now, the user has moved it */
   guint offset_id;       /* it is on its way there */
   int offset_frames;
+
+  guint keep_id; /* what is selected is to be in sight again, in files of another size */
+  guint keep;    /* its place */
+  int keep_frames;
 };
 
 enum
@@ -478,9 +482,51 @@ listing_take_sizes (BanyanListing *self)
   self->look->spacing = g_settings_get_int (self->view_settings, "grid-spacing");
 }
 
+/* The first file that is selected and seen; FALSE: there is none. */
+static gboolean
+listing_find_seen (BanyanListing *self, guint *position)
+{
+  GtkWidget *scrolled = gtk_widget_get_parent (self->view);
+  graphene_rect_t place;
+
+  for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+    {
+      GtkWidget *cell = gtk_widget_get_first_child (row);
+
+      if (!BANYAN_IS_CELL (cell) || banyan_cell_get_file (BANYAN_CELL (cell)) == NULL || !gtk_widget_get_mapped (cell))
+        continue;
+      *position = banyan_cell_get_position (BANYAN_CELL (cell));
+      if (gtk_selection_model_is_selected (self->selection, *position) && gtk_widget_compute_bounds (cell, scrolled, &place)
+          && place.origin.y + place.size.height > 0 && place.origin.y < (float) gtk_widget_get_height (scrolled))
+        return TRUE;
+    }
+  return FALSE;
+}
+
+static gboolean
+listing_keep_in_sight (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+
+  /* Where the files are in their new size the list knows at the end of a frame. */
+  if (++self->keep_frames < 2)
+    {
+      gtk_widget_queue_allocate (widget);
+      return G_SOURCE_CONTINUE;
+    }
+  self->keep_id = 0;
+  if (self->keep < listing_n_files (self) && gtk_selection_model_is_selected (self->selection, self->keep))
+    listing_scroll_to (self, self->keep, GTK_LIST_SCROLL_NONE);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 listing_sizes_changed (BanyanListing *self)
 {
+  /* One size after another may come faster than the list is laid out. */
+  if (self->keep_id == 0 && gtk_widget_get_mapped (GTK_WIDGET (self)) && listing_find_seen (self, &self->keep))
+    self->keep_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), listing_keep_in_sight, NULL, NULL);
+  self->keep_frames = 0;
   listing_take_sizes (self);
   if (self->room > 0)
     banyan_listing_set_room (self, self->room);

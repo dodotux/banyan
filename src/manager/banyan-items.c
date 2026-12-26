@@ -28,6 +28,17 @@ static const BanyanItem views[] = {
   { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
 };
 
+/* What has a key and no button. */
+static const struct
+{
+  const char *action;
+  const char *accels[4];
+} keys[] = {
+  { "win.zoom-in", { "<Control>plus", "<Control>equal", "<Control>KP_Add", NULL } },
+  { "win.zoom-out", { "<Control>minus", "<Control>KP_Subtract", NULL } },
+  { "win.zoom-reset", { "<Control>0", "<Control>KP_0", NULL } },
+};
+
 /* The view that stands at place I, from 0 on; NULL: there are no more. */
 const BanyanItem *
 banyan_items_get_view (guint i)
@@ -65,6 +76,8 @@ banyan_items_add_accels (GtkApplication *application)
   for (guint i = 0; i < G_N_ELEMENTS (items); i++)
     if (items[i].accel != NULL)
       gtk_application_set_accels_for_action (application, items[i].action, (const char *[]) { items[i].accel, NULL });
+  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
+    gtk_application_set_accels_for_action (application, keys[i].action, (const char *const *) keys[i].accels);
   for (guint i = 0; i < G_N_ELEMENTS (views); i++)
     {
       g_autofree char *action = g_strdup_printf ("%s::%s", views[i].action, views[i].name);

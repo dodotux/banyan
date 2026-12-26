@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * A mouse that can hold its button, for the tests that drag something (wlrctl clicks and no more). By
+ * A mouse that can hold its button and has a wheel, for the tests that drag something (wlrctl clicks and no more). By
  * zwlr_virtual_pointer_v1, of which only what is used here is described.
  *
  * Usage: pointer WIDTH HEIGHT STEP...   WIDTH, HEIGHT: of the screen
- *        STEP: to X Y | down | up | wait MSEC; between two "to" it goes little by little, as a hand does
+ *        STEP: to X Y | down | up | wheel CLICKS (less than 0: up) | wait MSEC; between two "to" it goes little by little, as a hand does
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,9 +21,9 @@ static const struct wl_interface pointer_interface;
 static const struct wl_interface *types[] = { NULL, NULL, NULL, NULL, NULL, &wl_seat_interface, &pointer_interface };
 static const struct wl_message pointer_requests[] = {
   { "motion", "uff", types }, { "motion_absolute", "uuuuu", types }, { "button", "uuu", types }, { "axis", "uuf", types },
-  { "frame", "", types },
+  { "frame", "", types }, { "axis_source", "u", types }, { "axis_stop", "uu", types }, { "axis_discrete", "uufi", types },
 };
-static const struct wl_interface pointer_interface = { "zwlr_virtual_pointer_v1", 1, 5, pointer_requests, 0, NULL };
+static const struct wl_interface pointer_interface = { "zwlr_virtual_pointer_v1", 1, 8, pointer_requests, 0, NULL };
 static const struct wl_message manager_requests[] = { { "create_virtual_pointer", "?on", types + 5 } };
 static const struct wl_interface manager_interface = { "zwlr_virtual_pointer_manager_v1", 1, 1, manager_requests, 0, NULL };
 
@@ -77,6 +77,15 @@ press (uint32_t state)
   done ();
 }
 
+/* Turned by one click, 15 degrees as most do. */
+static void
+turn (int by)
+{
+  wl_proxy_marshal_flags (pointer, 5, NULL, 1, 0, 0);
+  wl_proxy_marshal_flags (pointer, 7, NULL, 1, 0, now (), 0, wl_fixed_from_int (15 * by), by);
+  done ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -105,6 +114,9 @@ main (int argc, char **argv)
       press (1);
     else if (strcmp (argv[i], "up") == 0)
       press (0);
+    else if (strcmp (argv[i], "wheel") == 0 && i + 1 < argc)
+      for (int by = atoi (argv[++i]); by != 0; by += by < 0 ? 1 : -1)
+        turn (by < 0 ? -1 : 1);
     else if (strcmp (argv[i], "wait") == 0 && i + 1 < argc)
       usleep ((useconds_t) atoi (argv[++i]) * 1000);
     else if (strcmp (argv[i], "to") == 0 && i + 2 < argc)

@@ -359,6 +359,27 @@ window_change_view (BanyanWindow *self, GVariant *name, GSimpleAction *action)
 }
 
 static void
+window_zoom_in (BanyanWindow *self)
+{
+  if (self->pane != NULL)
+    banyan_pane_zoom (BANYAN_PANE (self->pane), 1);
+}
+
+static void
+window_zoom_out (BanyanWindow *self)
+{
+  if (self->pane != NULL)
+    banyan_pane_zoom (BANYAN_PANE (self->pane), -1);
+}
+
+static void
+window_zoom_reset (BanyanWindow *self)
+{
+  if (self->pane != NULL)
+    banyan_pane_zoom (BANYAN_PANE (self->pane), 0);
+}
+
+static void
 window_edit_path (BanyanWindow *self)
 {
   if (self->path != NULL)
@@ -460,6 +481,9 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   self->back = window_add_action (self, "back", NULL, G_CALLBACK (window_back));
   self->forward = window_add_action (self, "forward", NULL, G_CALLBACK (window_forward));
   g_object_unref (window_add_action (self, "favorite", NULL, G_CALLBACK (window_favorite)));
+  g_object_unref (window_add_action (self, "zoom-in", NULL, G_CALLBACK (window_zoom_in)));
+  g_object_unref (window_add_action (self, "zoom-out", NULL, G_CALLBACK (window_zoom_out)));
+  g_object_unref (window_add_action (self, "zoom-reset", NULL, G_CALLBACK (window_zoom_reset)));
   g_object_unref (window_add_action (self, "add-favorite", G_VARIANT_TYPE_STRING, G_CALLBACK (window_add_favorite)));
   g_object_unref (window_add_action (self, "add-place", G_VARIANT_TYPE_STRING, G_CALLBACK (window_add_place)));
   self->show_preview = g_simple_action_new_stateful ("preview", NULL, g_variant_new_boolean (FALSE));

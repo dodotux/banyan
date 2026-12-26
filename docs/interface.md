@@ -276,6 +276,8 @@ Only this table is promised in the first step.
 | Right | columns and list: into the selected folder |
 | Left, Backspace | columns: to the column before; from the first column, to the folder it is in. List: to the folder above, where the one left is selected; among icons only Backspace |
 | Ctrl+1, Ctrl+2, Ctrl+3 | the icons, the list, the columns |
+| Ctrl with +, = or - | the icons or the rows of the view that is shown larger or smaller, by a step: icons of 48, 64, 96, 128, 160, 192 and 256 pixels, rows of 24, 28 and 32, in the list 40 and 56 too. The wheel with Ctrl does the same. It writes the settings of that view |
+| Ctrl+0 | the size of them as at first |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application |
 | F2 | rename |

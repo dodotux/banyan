@@ -187,6 +187,8 @@ gsettings set "$view" row-height 32
 gsettings set "$view" striped-rows true
 gsettings set "$view" column-headings false
 sleep 0.5
+ctrl minus; sleep 0.3; [ "$(gsettings get "$view" row-height)" = 28 ] || fail "Ctrl with - makes the rows of the columns smaller"
+ctrl plus; sleep 0.3; ctrl plus; sleep 0.3; [ "$(gsettings get "$view" row-height)" = 32 ] || fail "and + larger, to 32"
 from_here; key Left
 expect "the settings of the view reach an open window" "active '17'"
 if gsettings set "$view" row-height 57 2>/dev/null; then fail "a row of 57 is refused"; fi

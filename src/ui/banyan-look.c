@@ -81,6 +81,26 @@ banyan_look_emblem (const BanyanLook *self)
   return size >= THUMB_MIN ? MIN ((size / 3 + 2) / 4 * 4, EMBLEM_MAX) : size / 2;
 }
 
+/* The size after NOW by so many steps, less than 0: a smaller one; as far as there are any. Of the icons or, in the other
+ * looks, of a row; there each step has another icon (banyan_look_icon()). */
+int
+banyan_look_zoom (BanyanLookKind kind, int now, int by)
+{
+  static const int icons[] = { BANYAN_ICON_MIN, 64, 96, 128, 160, 192, BANYAN_ICON_MAX };
+  static const int rows[] = { BANYAN_ROW_HEIGHT_MIN, 28, BANYAN_ROW_HEIGHT_MAX, 40, BANYAN_LIST_ROW_HEIGHT_MAX };
+  const int *steps = kind == BANYAN_LOOK_ICONS ? icons : rows;
+  int n = kind == BANYAN_LOOK_ICONS ? G_N_ELEMENTS (icons) : kind == BANYAN_LOOK_LIST ? G_N_ELEMENTS (rows) : 3, at = 0;
+
+  now = MIN (now, steps[n - 1]);
+  if (by == 0)
+    return now;
+  /* The first step that is not smaller, or for the way up that is larger. */
+  while (at < n && (by > 0 ? steps[at] <= now : steps[at] < now))
+    at++;
+  at += by > 0 ? by - 1 : by;
+  return steps[CLAMP (at, 0, n - 1)];
+}
+
 /* How wide a large icon is with the words below it, at least. */
 int
 banyan_look_tile (const BanyanLook *self)

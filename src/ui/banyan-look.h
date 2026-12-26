@@ -59,6 +59,7 @@ int banyan_field_width (BanyanField field);
 int banyan_look_icon (const BanyanLook *self);
 gboolean banyan_look_thumb (const BanyanLook *self, int *width, int *height);
 int banyan_look_emblem (const BanyanLook *self);
+int banyan_look_zoom (BanyanLookKind kind, int now, int by);
 int banyan_look_tile (const BanyanLook *self);
 guint banyan_look_seen (const BanyanLook *self, int room);
 void banyan_fields_fill (const int *own, int room, int *widths);
