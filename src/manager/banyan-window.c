@@ -8,6 +8,7 @@
 #include "banyan-frame.h"
 #include "banyan-pane.h"
 #include "banyan-path.h"
+#include "banyan-preview-pane.h"
 #include "banyan-sidebar.h"
 #include "banyan-status.h"
 #include "banyan-toolbar.h"
@@ -22,12 +23,16 @@ struct _BanyanWindow
   BanyanState *state;
   GtkWidget *frame;
   GtkWidget *toolbar;
-  GtkWidget *sidebar; /* NULL until it is shown the first time */
+  GtkWidget *sidebar; /* NULL until it is shown the first time, and so is the preview pane */
+  GtkWidget *preview;
   GtkWidget *pane;
   GtkWidget *path;
   GtkWidget *status;
   GSimpleAction *back;
   GSimpleAction *forward;
+  GSimpleAction *show_preview; /* its state: the pane is seen */
+  gboolean preview_over;       /* over the files, as there is no room beside them; of this window alone */
+  guint preview_id;
   guint focus_id;
   gboolean focus_files; /* wherever the focus is by then */
 };
@@ -64,6 +69,8 @@ window_pane_changed (BanyanWindow *self)
   banyan_path_set (BANYAN_PATH (self->path), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
   if (self->sidebar != NULL)
     banyan_sidebar_follow (BANYAN_SIDEBAR (self->sidebar), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
+  if (self->preview != NULL)
+    banyan_preview_pane_follow (BANYAN_PREVIEW_PANE (self->preview), banyan_pane_get_selection (BANYAN_PANE (self->pane)));
   banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
 }
 
@@ -156,6 +163,91 @@ window_favorite (BanyanWindow *self)
     banyan_places_add (self->places, BANYAN_SECTION_FAVORITES, folder);
 }
 
+/* The preview pane as it is asked for: beside the files as the settings say, for all windows, and where there is no room for
+ * that over them, in this window. */
+static gboolean
+window_wants_preview (BanyanWindow *self)
+{
+  return banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame)) ? g_settings_get_boolean (self->settings, "preview-pane")
+                                                                       : self->preview_over;
+}
+
+static void
+window_show_panels (BanyanWindow *self)
+{
+  gboolean preview = g_settings_get_boolean (self->settings, "preview-pane");
+  gboolean fits = banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame));
+
+  /* It is made when it is first seen. */
+  if (self->preview == NULL && window_wants_preview (self))
+    {
+      GtkSelectionModel *selection = banyan_pane_get_selection (BANYAN_PANE (self->pane));
+
+      self->preview = banyan_preview_pane_new (self->settings);
+      if (selection != NULL)
+        banyan_preview_pane_follow (BANYAN_PREVIEW_PANE (self->preview), selection);
+      banyan_frame_set_preview (BANYAN_FRAME (self->frame), self->preview);
+    }
+  if (self->preview != NULL && fits)
+    gtk_widget_remove_css_class (self->preview, "over");
+  else if (self->preview != NULL)
+    gtk_widget_add_css_class (self->preview, "over");
+  banyan_frame_show_panels (BANYAN_FRAME (self->frame),
+                            &(BanyanPanels) {
+                                .sidebar = g_settings_get_boolean (self->settings, "sidebar") ? banyan_state_get_sidebar (self->state) : 0,
+                                .preview = preview,
+                                .preview_over = self->preview_over,
+                            });
+}
+
+/* The settings, the key or the width of the window have changed what is to be seen of the pane. */
+static void
+window_update_preview (BanyanWindow *self)
+{
+  if (self->pane == NULL)
+    return;
+  /* With room beside the files again there is nothing over them. */
+  if (banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame)))
+    self->preview_over = FALSE;
+  window_show_panels (self);
+  g_simple_action_set_state (self->show_preview, g_variant_new_boolean (window_wants_preview (self)));
+}
+
+static gboolean
+window_preview_idle (gpointer data)
+{
+  BanyanWindow *self = data;
+
+  self->preview_id = 0;
+  window_update_preview (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+window_flip_preview (BanyanWindow *self)
+{
+  if (self->pane == NULL)
+    return;
+  if (banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame)))
+    /* The windows hear of that, and this one is one of them. */
+    g_settings_set_boolean (self->settings, "preview-pane", !g_settings_get_boolean (self->settings, "preview-pane"));
+  else
+    {
+      self->preview_over = !self->preview_over;
+      window_update_preview (self);
+    }
+}
+
+/* Escape, when nothing else had a use for it. */
+static gboolean
+window_key_pressed (BanyanWindow *self, guint keyval)
+{
+  if (keyval != GDK_KEY_Escape || !self->preview_over)
+    return GDK_EVENT_PROPAGATE;
+  window_flip_preview (self);
+  return GDK_EVENT_STOP;
+}
+
 /* As the settings say; the sidebar is made when it is first shown. */
 static void
 window_show_sidebar (BanyanWindow *self)
@@ -186,16 +278,22 @@ window_show_sidebar (BanyanWindow *self)
   focus = gtk_window_get_focus (GTK_WINDOW (self));
   if (!show && self->sidebar != NULL && focus != NULL && gtk_widget_is_ancestor (focus, self->sidebar))
     gtk_widget_grab_focus (self->pane);
-  banyan_frame_show_panels (BANYAN_FRAME (self->frame),
-                            &(BanyanPanels) { .sidebar = show ? banyan_state_get_sidebar (self->state) : 0 });
+  window_show_panels (self);
 }
 
 /* The panels are on their way, or the window has another width. */
 static void
 window_slid (BanyanWindow *self, int from, int to, double done)
 {
+  g_autoptr (GVariant) seen = NULL;
+
   if (self->pane == NULL)
     return;
+  /* Not here: the window is being laid out. */
+  seen = g_action_get_state (G_ACTION (self->show_preview));
+  if (self->preview_id == 0
+      && (g_variant_get_boolean (seen) != window_wants_preview (self) || (self->preview_over && banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame)))))
+    self->preview_id = g_idle_add_full (G_PRIORITY_HIGH_IDLE, window_preview_idle, self, NULL);
   banyan_pane_slide (BANYAN_PANE (self->pane), from, to, done);
   if (self->sidebar != NULL)
     banyan_sidebar_set_whole (BANYAN_SIDEBAR (self->sidebar), banyan_frame_get_sidebar_whole (BANYAN_FRAME (self->frame)));
@@ -296,11 +394,13 @@ banyan_window_dispose (GObject *object)
   for (guint i = 0; i < G_N_ELEMENTS (of_settings); i++)
     g_action_map_remove_action (G_ACTION_MAP (self), of_settings[i]);
   /* They go with the content of the window, and what is said on the way is not for them. */
-  self->pane = self->path = self->status = self->frame = self->sidebar = self->toolbar = NULL;
+  self->pane = self->path = self->status = self->frame = self->sidebar = self->preview = self->toolbar = NULL;
   g_clear_object (&self->places);
   g_clear_object (&self->state);
   g_clear_object (&self->settings);
   g_clear_handle_id (&self->focus_id, g_source_remove);
+  g_clear_handle_id (&self->preview_id, g_source_remove);
+  g_clear_object (&self->show_preview);
   g_clear_object (&self->back);
   g_clear_object (&self->forward);
   G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
@@ -352,6 +452,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
                                                                       g_variant_new_string (banyan_view_kind_name (view)));
   g_autoptr (GSimpleAction) location = window_add_action (self, "location", NULL, G_CALLBACK (window_edit_path));
   GtkGesture *click = gtk_gesture_click_new ();
+  GtkEventController *keys = gtk_event_controller_key_new ();
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
@@ -361,6 +462,12 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_object_unref (window_add_action (self, "favorite", NULL, G_CALLBACK (window_favorite)));
   g_object_unref (window_add_action (self, "add-favorite", G_VARIANT_TYPE_STRING, G_CALLBACK (window_add_favorite)));
   g_object_unref (window_add_action (self, "add-place", G_VARIANT_TYPE_STRING, G_CALLBACK (window_add_place)));
+  self->show_preview = g_simple_action_new_stateful ("preview", NULL, g_variant_new_boolean (FALSE));
+  g_signal_connect_object (self->show_preview, "activate", G_CALLBACK (window_flip_preview), self, G_CONNECT_SWAPPED);
+  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (self->show_preview));
+  gtk_event_controller_set_propagation_phase (keys, GTK_PHASE_BUBBLE);
+  g_signal_connect_swapped (keys, "key-pressed", G_CALLBACK (window_key_pressed), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), keys);
   g_signal_connect_object (places, "failed", G_CALLBACK (window_favorites_failed), self, G_CONNECT_SWAPPED);
   gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), 0);
   gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (click), GTK_PHASE_CAPTURE);
@@ -387,6 +494,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (show_view));
   g_action_map_add_action (G_ACTION_MAP (self), show_hidden);
   g_action_map_add_action (G_ACTION_MAP (self), sidebar);
+  g_signal_connect_object (settings, "changed::preview-pane", G_CALLBACK (window_update_preview), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (settings, "changed::sidebar", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);
   window_show_sidebar (self);
   return self;

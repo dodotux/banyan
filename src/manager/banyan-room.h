@@ -28,6 +28,7 @@ typedef struct
   int sidebar_most; /* so wide it may be made in this window */
   int preview;
   int preview_over;
+  gboolean preview_fits; /* there is room for the pane beside the columns, whether it is shown or not */
   int columns;
   gboolean narrow_bar; /* the toolbar has to fold what it can */
 } BanyanRoom;

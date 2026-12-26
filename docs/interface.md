@@ -104,10 +104,10 @@ line for every key from the first day.
   | `sort-by` | enum `name`, `size`, `modified`, `type`; `name` | the order of a folder |
   | `sort-reversed` | `b`, `false` | reverse that order |
   | `folders-first` | `b`, `true` | folders before files |
-  | `preview-pane` | `b` | the preview pane is shown |
+  | `preview-pane` | `b`, `false` | the preview pane is shown beside the files, in windows with room for it |
   | `thumbnails` | enum `never`, `local`, `always`; `local` | which files are shown with a thumbnail: none, those on the disks of this computer, all |
   | `view` | enum `icons`, `list`, `columns`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
-  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options']` | the toolbar's items, in order (below) |
+  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options', 'preview']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
   | `sidebar` | `b`, `true` | the sidebar is shown |
   | `sidebar-sections` | `as`, `['places', 'favorites', 'devices']` | the sections of the sidebar, in order; one that is not named is not shown |
@@ -122,7 +122,7 @@ line for every key from the first day.
   `device:…` (`/dev/…`), `name:…`. A copy of a disk has the same number as the first one: whichever is there
   first goes by that, the other by the next of these that no disk has. A place on the net that is connected by `mount:` and its address. A favorite goes by its address.
 - **The toolbar's items**: `back` and `forward`; `path`; `sidebar` and `show-hidden`, buttons that stay down while the
-  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `views`, a button for each view; `view-options`; `space` and `flexible-space`, which takes the room that is left. A name
+  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `views`, a button for each view; `view-options`; `preview`, a button that stays down while the preview pane is seen; `space` and `flexible-space`, which takes the room that is left. A name
   Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons
   of the window are no items: they are always there. A window that is open follows both keys at once, and
   without `path` Ctrl+L still brings its text.
@@ -217,6 +217,14 @@ line for every key from the first day.
   narrow window the type goes first, then the time. A time of today or yesterday is given as such, one of this year
   with the hour, any other with the year; a link shows what it leads to; a folder has no size. The type is what the
   file turns out to be, the order goes by what its name suggests.
+- **The preview pane** tells of what is selected in the active column, in the list or among the icons: of a file its
+  picture, name, type, size and the time of its last change; of a link what it leads to, and where; of a folder how
+  many files are in it, those that are listed, up to 10 000, with the first four pictures of them, and never how large
+  it is; of several files how many they are and their size together, with three of their pictures. With nothing selected
+  it tells of the open folder. An arrow that is held down asks only about the file it stops at.
+- **Where it stands**: right of the files, 260 pixels wide, or 230 in a window under 1050, where the sidebar has its
+  icons alone. A window under 874 has no room for it: there it lies over the files when it is asked for, in that window
+  alone, while they can be used on. While it is not seen it asks and keeps nothing.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
@@ -269,6 +277,7 @@ Only this table is promised in the first step.
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | F9 | show or hide the sidebar |
+| Ctrl+Shift+P | show or hide the preview pane; Escape hides one that lies over the files |
 | Ctrl+D | the selected folder, or the open one, becomes a favorite |
 | Shift+F10, Menu | what can be done with the row that has the focus |
 | Ctrl+L | the path as text: to copy, or to type another |

@@ -87,6 +87,9 @@ new_png = executable('new-png', 'new-png.c', dependencies: gtk)
 test('pictures', sh, args: [files('pictures.sh'), banyan, new_png], timeout: 120,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+test('preview', sh, args: [files('preview.sh'), banyan, new_png], timeout: 120,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
 test('menu', sh, args: [files('style.sh'), executable('test-menu', 'test-menu.c', dependencies: ui)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
 test('style', sh, args: [files('style.sh'), executable('test-style', 'test-style.c', dependencies: gtk)], timeout: 60,

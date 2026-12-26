@@ -65,7 +65,7 @@ gsettings set org.dodotux.banyan sidebar false
 
 start "$bin" "$h/isles/one.nothing-opens-this"
 expect "the columns to begin with" "columns 'Home/isles'" "selected 'one.nothing-opens-this'" \
-	"toolbar icons back forward path views view-options"
+	"toolbar icons back forward path views view-options preview"
 sleep 0.3; super 1; sleep 0.3
 key Left; sleep 0.2
 expect "with the keys in the first of them" "active 'Home'"

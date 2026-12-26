@@ -23,8 +23,10 @@ test_both (void)
   check (1050, 190, TRUE, FALSE, "190+600+260 over 0");
   check (1049, 190, TRUE, FALSE, "44+775+230 over 0");
   check (874, 190, TRUE, FALSE, "44+600+230 over 0");
-  check (873, 190, TRUE, FALSE, "44+829+0 over 0");
-  check (873, 190, TRUE, TRUE, "44+829+0 over 260");
+  /* Without room for the pane the sidebar is as it would be without it. */
+  check (873, 190, TRUE, FALSE, "190+683+0 over 0");
+  check (873, 190, TRUE, TRUE, "190+683+0 over 260");
+  check (789, 190, TRUE, TRUE, "44+745+0 over 260");
   /* Asked for over the columns, it does not come where there is room beside them. */
   check (874, 190, FALSE, TRUE, "190+684+0 over 0");
 }

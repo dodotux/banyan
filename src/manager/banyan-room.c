@@ -17,20 +17,23 @@
 void
 banyan_room_share (int width, const BanyanPanels *panels, BanyanRoom *room)
 {
-  int icons = panels->sidebar > 0 ? BANYAN_SIDEBAR_ICONS : 0, preview = panels->preview ? PREVIEW : 0;
+  int icons = panels->sidebar > 0 ? BANYAN_SIDEBAR_ICONS : 0;
+  gboolean fits = width >= icons + THREE_COLUMNS + PREVIEW_NARROW;
+  /* A pane that does not come takes nothing from the sidebar. */
+  int preview = panels->preview && fits ? PREVIEW : 0;
   int most = MIN (width - THREE_COLUMNS - preview, BANYAN_SIDEBAR_MAX);
   gboolean names = panels->sidebar >= BANYAN_SIDEBAR_MIN;
-  gboolean fits = width >= icons + THREE_COLUMNS + PREVIEW_NARROW;
   int sidebar = names ? MIN (panels->sidebar, most) : icons;
 
   if (most < (names ? MIN (panels->sidebar, BANYAN_SIDEBAR_WIDTH) : icons))
     {
       sidebar = icons;
-      preview = panels->preview && fits ? PREVIEW_NARROW : 0;
+      preview = preview > 0 ? PREVIEW_NARROW : 0;
     }
   room->sidebar = sidebar;
   room->sidebar_most = most;
   room->preview = preview;
+  room->preview_fits = fits;
   room->preview_over = panels->preview_over && !fits ? PREVIEW : 0;
   room->columns = width - sidebar - preview;
   room->narrow_bar = width - sidebar < BAR_NARROW;

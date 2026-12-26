@@ -56,14 +56,19 @@
       <description>The one chosen last in any window. Those that are open keep their own.</description>
     </key>
     <key name="toolbar-items" type="as">
-      <default>['back', 'forward', 'path', 'views', 'view-options']</default>
+      <default>['back', 'forward', 'path', 'views', 'view-options', 'preview']</default>
       <summary>What stands in the toolbar</summary>
-      <description>From left to right. Known are 'back', 'forward', 'path', 'sidebar', 'favorite', 'show-hidden', 'views', 'view-options', 'space' and 'flexible-space'; other names are passed over.</description>
+      <description>From left to right. Known are 'back', 'forward', 'path', 'sidebar', 'favorite', 'show-hidden', 'views', 'view-options', 'preview', 'space' and 'flexible-space'; other names are passed over.</description>
     </key>
     <key name="toolbar-style" enum="org.dodotux.banyan.toolbar-style">
       <default>'icons'</default>
       <summary>How a toolbar button is shown</summary>
       <description>As an icon, as text, or both.</description>
+    </key>
+    <key name="preview-pane" type="b">
+      <default>false</default>
+      <summary>Show the preview pane</summary>
+      <description>Whether what is selected is shown beside the files, in windows that have room for that.</description>
     </key>
     <key name="sidebar" type="b">
       <default>true</default>

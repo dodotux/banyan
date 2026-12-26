@@ -337,6 +337,8 @@ banyan_frame_set_preview (BanyanFrame *self, GtkWidget *preview)
   g_return_if_fail (BANYAN_IS_FRAME (self) && self->preview == NULL);
 
   self->preview = preview;
+  /* It comes with the next layout, and not for a moment before. */
+  gtk_widget_set_child_visible (preview, FALSE);
   gtk_widget_insert_before (preview, GTK_WIDGET (self), NULL);
 }
 
@@ -349,6 +351,15 @@ banyan_frame_show_panels (BanyanFrame *self, const BanyanPanels *panels)
     gtk_widget_queue_resize (GTK_WIDGET (self));
   self->panels = *panels;
   gtk_widget_queue_allocate (GTK_WIDGET (self));
+}
+
+/* Beside the middle; else it can only lie over that. Known when "slide" is emitted. */
+gboolean
+banyan_frame_has_room_for_preview (BanyanFrame *self)
+{
+  g_return_val_if_fail (BANYAN_IS_FRAME (self), FALSE);
+
+  return self->to.preview_fits;
 }
 
 /* The width the content of the sidebar is made for: what it has, but while the names come or go, that with all

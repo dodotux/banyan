@@ -16,6 +16,7 @@ static const BanyanItem items[] = {
   { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files" },
   { "views", BANYAN_ITEM_VIEWS, "win.view", NULL, NULL, NULL, NULL },
   { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options" },
+  { "preview", BANYAN_ITEM_TOGGLE, "win.preview", "<Control><Shift>p", "sidebar-show-right-symbolic", "Preview", "Preview" },
   { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL },
   { "flexible-space", BANYAN_ITEM_FLEXIBLE_SPACE, NULL, NULL, NULL, NULL, NULL },
 };

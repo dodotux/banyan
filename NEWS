@@ -28,3 +28,5 @@ Banyan 0.1.0 (not released)
 - Thumbnails among the icons and in the list, from a row of 36 pixels on; a row of the list may be 56 pixels high. They
   are the ones all programs share, made by the thumbnailers of the system, one process for a file and each in a sandbox.
   One for JPEG files comes with Banyan. The setting thumbnails says which files have them.
+- A preview pane, by its button in the toolbar or with Ctrl+Shift+P: the picture and what is to be told of a file, a
+  folder, a link or several files. In a narrow window it lies over the files.

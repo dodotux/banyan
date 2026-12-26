@@ -92,7 +92,7 @@ sleep 0.8; refuse "and there are none" "thumbnail of"
 from_here; gsettings set org.dodotux.banyan thumbnails local
 expect "until they say so again" "thumbnail of '$h/pics/p0001.jpg'"
 
-from_here; ctrl 2
+settle; from_here; ctrl 2
 expect "the list" "list 'pics'" "folder 'pics' ready"
 sleep 0.8; refuse "with small icons has none" "thumbnail of"
 from_here; gsettings set $view/list/ row-height 35; sleep 0.8

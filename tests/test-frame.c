@@ -146,6 +146,28 @@ test_at_once (void)
   assert_place (preview, whole - 260, 33, 260, gtk_widget_get_height (frame) - 33 - 26);
 }
 
+/* In a narrow window it lies over the middle, which keeps its place. */
+static void
+test_over (void)
+{
+  int h = gtk_widget_get_height (frame), narrow;
+
+  animate (FALSE);
+  show (FALSE, FALSE);
+  g_assert_true (banyan_frame_has_room_for_preview (BANYAN_FRAME (frame)));
+  gtk_window_set_default_size (GTK_WINDOW (window), 700, 600);
+  run (300);
+  narrow = gtk_widget_get_width (frame);
+  g_assert_cmpint (narrow, <, 830);
+  g_assert_false (banyan_frame_has_room_for_preview (BANYAN_FRAME (frame)));
+  g_assert_false (gtk_widget_get_child_visible (preview));
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 0, TRUE, TRUE });
+  run (300);
+  g_assert_cmpint (gtk_widget_get_width (middle), ==, narrow);
+  assert_place (preview, narrow - 260, 33, 260, h - 33 - 26);
+  g_assert_true (gtk_widget_pick (frame, narrow - 100, 200, GTK_PICK_DEFAULT) == preview);
+}
+
 static GtkWidget *
 part (void)
 {
@@ -176,6 +198,7 @@ main (int argc, char **argv)
   g_test_add_func ("/frame/slide", test_slide);
   g_test_add_func ("/frame/turn", test_turn);
   g_test_add_func ("/frame/at-once", test_at_once);
+  g_test_add_func ("/frame/over", test_over);
   code = g_test_run ();
   gtk_window_destroy (GTK_WINDOW (window));
   g_array_unref (widths);
