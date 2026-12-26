@@ -69,22 +69,22 @@ test_own (void)
   check (1200, 4000, 0, 0, "400+800+0 over 0");
 }
 
-/* The same of the pane: what it has over the usual goes after that of the sidebar and before the names there. */
+/* The same of the pane, but one that was made wider leaves the files 400 and not 600: that is what the user chose. */
 static void
 test_own_preview (void)
 {
-  check (1137, 190, 600, 0, "190+600+347 over 0");
-  check (1137, 300, 600, 0, "190+600+347 over 0");
+  check (1137, 190, 600, 0, "190+400+547 over 0");
+  check (1137, 300, 600, 0, "190+400+547 over 0");
   check (1137, 300, 300, 0, "237+600+300 over 0");
   check (1137, 190, 200, 0, "190+747+200 over 0");
-  check (1050, 190, 600, 0, "190+600+260 over 0");
-  /* The names are gone: their room is for who asks for more. */
-  check (1049, 190, 600, 0, "44+600+405 over 0");
+  check (1050, 190, 600, 0, "190+400+460 over 0");
+  check (1049, 190, 600, 0, "44+405+600 over 0");
   check (1049, 190, 259, 0, "190+600+259 over 0");
-  check (958, 190, 600, 0, "44+600+314 over 0");
+  check (958, 190, 600, 0, "44+400+514 over 0");
   check (958, 190, 260, 0, "44+654+260 over 0");
   check (903, 190, 260, 0, "44+600+259 over 0");
-  check (874, 190, 600, 0, "44+600+230 over 0");
+  check (903, 190, 261, 0, "44+598+261 over 0");
+  check (874, 190, 600, 0, "44+400+430 over 0");
   check (874, 190, 200, 0, "44+630+200 over 0");
   check (873, 190, 200, 0, "190+683+0 over 0");
   check (2000, 400, 600, 0, "400+1000+600 over 0");
@@ -112,12 +112,12 @@ check_most (int width, int sidebar, int preview, int over, int sidebar_most, int
 static void
 test_most (void)
 {
-  check_most (1137, 190, 260, 0, 277, 347);
-  check_most (1137, 190, 600, 0, 190, 347);
+  check_most (1137, 190, 260, 0, 277, 547);
+  check_most (1137, 190, 600, 0, 190, 547);
   /* Out of its icons the sidebar gets the room it needs from the pane. */
-  check_most (1137, 44, 600, 0, 190, 493);
-  check_most (1049, 190, 600, 0, 189, 405);
-  check_most (958, 190, 260, 0, 98, 314);
+  check_most (1137, 44, 600, 0, 190, 600);
+  check_most (1049, 190, 600, 0, 189, 600);
+  check_most (958, 190, 260, 0, 98, 514);
   check_most (2000, 190, 260, 0, 400, 600);
   check_most (873, 190, 0, 260, 273, 483);
   check_most (480, 190, 0, 260, -120, 260);

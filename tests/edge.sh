@@ -112,9 +112,9 @@ drag 716 600
 sleep 0.3; refuse "on the side of the files there is nothing to drag" "preview is"
 from_here; hand to 721 590 wait 60 down wait 60 to 600 590 wait 60 up wait 100; sleep 0.2
 refuse "nor beside the status line" "preview is"
-drag 720 600
-expect "three columns of 200 stay" "preview is 314 wide" "room 600:"
-drag 646 900
+drag 720 300
+expect "400 pixels of the files stay" "preview is 514 wide" "room 400:"
+drag 446 900
 expect "it has 200 at least" "preview is 200 wide" "room 714:"
 drag 760 730
 expect "wider" "preview is 230 wide"

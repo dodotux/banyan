@@ -128,12 +128,12 @@ expect "the setting shows it" "preview of 'photo.jpg'"
 # A pane that was made wider, the next time.
 sleep 0.3; wtype -M alt -k F4 -m alt; wait "$pid"
 mkdir -p "$h/.local/state/dodo/banyan"
-printf '[window]\npreview-width=300\n' >"$h/.local/state/dodo/banyan/state"
+printf '[window]\npreview-width=600\n' >"$h/.local/state/dodo/banyan/state"
 start "$bin" "$h/isles/photo.jpg"; sleep 0.3; super 1
-expect "a wider pane" "panels stand: 190 300 0" "preview has a picture"
-sleep 0.4; grep -qx "begin photo 512" "$BWRAP_LOG" || fail "asks for a larger picture"
+expect "a wider pane" "panels stand: 190 547 0" "preview has a picture"
+sleep 0.4; grep -qx "begin photo 1024" "$BWRAP_LOG" || fail "asks for a larger picture"
 from_here; super 4
-expect "and for a smaller one where it has to be narrower" "panels stand: 44 234 0" "preview wants a picture of 205"
+expect "and for a smaller one where it has to be narrower" "panels stand: 44 434 0" "preview wants a picture of 405"
 
 # One picture after another, which are among the icons already.
 super 1; go "~/isles/a"
