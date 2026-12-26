@@ -109,7 +109,11 @@ expect "what comes to it is seen" "selected 'zz'"
 from_here
 rm -r "$w/home/t/z/b"
 expect "a deleted folder closes" "/Home/t/z'" "active 'z'"
-finish_window() { sleep 0.2; wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null; }
+# The next window is not to be as large as this one was made.
+finish_window() {
+	sleep 0.2; wtype -M alt -k F4 -m alt; wait "$pid" 2>/dev/null
+	printf '[window]\nwidth=960\nheight=600\n' >"$w/home/.local/state/dodo/banyan/state"
+}
 finish_window
 
 mkdir -p "$w/home/t/z/b/c/d"

@@ -16,6 +16,9 @@
 #                                   to its end
 #   report_criticals FILE           a check: FILE, the output of banyan, holds no critical and no error
 #
+# A window begins there with 960 by 600, as the tests know where things are in one: Banyan remembers that size. A test
+# that writes a state of its own, or none, sets own_state.
+#
 # GTK_A11Y=none: the session has no accessibility bus, and GTK would warn about it. The settings go to a
 # file in the empty home (GSETTINGS_BACKEND=keyfile), so gsettings in the session changes them for banyan
 # and nothing outside is touched. GSK_RENDERER and WLR_RENDERER may be given from outside.
@@ -34,6 +37,10 @@ run_session() {
 	: "${work:?}" "${bin:?}" "${here:?}"
 	mkdir -p "$work/home"
 	mkdir -m 700 "$work/run"
+	if [ -z "${own_state:-}" ] && [ ! -e "$work/home/.local/state/dodo/banyan/state" ]; then
+		mkdir -p "$work/home/.local/state/dodo/banyan"
+		printf '[window]\nwidth=960\nheight=600\n' >"$work/home/.local/state/dodo/banyan/state"
+	fi
 	env -u DISPLAY -u WAYLAND_DISPLAY -u GTK_THEME -u XDG_CONFIG_DIRS -u XDG_CURRENT_DESKTOP w="$work" bin="$bin" here="$here" \
 		HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
 		XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" \

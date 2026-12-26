@@ -23,6 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
 also=wlrctl
+export own_state=yes
 need_session
 work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-edge.XXXXXX") || { echo "edge.sh: cannot make a work directory" >&2; exit 2; }
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
@@ -192,7 +193,7 @@ again() {
 }
 again 718 241 280
 printf '[window\n\377 sidebar-width=nonsense' >"$home/.local/state/dodo/banyan/state"
-again 768 191 260
+again 948 191 260
 report_criticals "$work/all"
 [ "$failures" = 0 ] || { echo "--- the end of banyan's output"; tail -n 12 "$work/out"; }
 echo "== $failures failed"

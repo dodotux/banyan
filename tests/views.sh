@@ -42,7 +42,7 @@ mkdir -p "$work/home/isles/a/deep" "$work/home/isles/b" "$work/home/shut" "$work
 chmod 000 "$work/home/shut"
 # Widths nobody can have chosen.
 mkdir -p "$work/home/.local/state/dodo/banyan"
-printf '[list]\nmodified-width=99999\nsize-width=nonsense\ntype-width=-1\n' >"$work/home/.local/state/dodo/banyan/state"
+printf '[window]\nwidth=960\nheight=600\n[list]\nmodified-width=99999\nsize-width=nonsense\ntype-width=-1\n' >"$work/home/.local/state/dodo/banyan/state"
 # The window in the corner of the screen, 1280 by 720 without a compositor's frame.
 mkdir -p "$work/home/.config/labwc"
 cat >"$work/home/.config/labwc/rc.xml" <<'RC'

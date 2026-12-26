@@ -46,7 +46,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	tests="cli window browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons pictures preview"
+	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons pictures preview"
 	for t in $tests; do
 		with=
 		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;

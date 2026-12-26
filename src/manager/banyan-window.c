@@ -404,6 +404,28 @@ window_is_active (BanyanWindow *self)
   banyan_pane_refresh (BANYAN_PANE (self->pane));
 }
 
+/* It has another size, or is maximized or not: the next window begins so. Its own size below that GTK keeps. */
+static void
+window_resized (BanyanWindow *self)
+{
+  int width, height;
+
+  if (self->pane == NULL)
+    return;
+  gtk_window_get_default_size (GTK_WINDOW (self), &width, &height);
+  banyan_state_set_window (self->state, width, height, gtk_window_is_maximized (GTK_WINDOW (self)));
+}
+
+static gboolean
+banyan_window_close_request (GtkWindow *window)
+{
+  BanyanWindow *self = BANYAN_WINDOW (window);
+
+  window_resized (self);
+  banyan_state_keep_window (self->state);
+  return GTK_WINDOW_CLASS (banyan_window_parent_class)->close_request (window);
+}
+
 static void
 banyan_window_map (GtkWidget *widget)
 {
@@ -440,6 +462,7 @@ banyan_window_class_init (BanyanWindowClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = banyan_window_dispose;
   GTK_WIDGET_CLASS (klass)->map = banyan_window_map;
+  GTK_WINDOW_CLASS (klass)->close_request = banyan_window_close_request;
 }
 
 static void
@@ -448,7 +471,6 @@ banyan_window_init (BanyanWindow *self)
   GtkWidget *none = gtk_header_bar_new ();
 
   gtk_window_set_title (GTK_WINDOW (self), "Banyan");
-  gtk_window_set_default_size (GTK_WINDOW (self), 960, 600);
   /* A title bar that is not seen: the window has a frame of its own and none from the compositor, and the
    * toolbar can stand right of the sidebar, where a title bar cannot. */
   gtk_widget_set_visible (none, FALSE);
@@ -482,6 +504,8 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_autoptr (GSimpleAction) location = window_add_action (self, "location", NULL, G_CALLBACK (window_edit_path));
   GtkGesture *click = gtk_gesture_click_new ();
   GtkEventController *keys = gtk_event_controller_key_new ();
+  int width, height;
+  gboolean maximized;
 
   self->settings = g_object_ref (settings);
   self->places = g_object_ref (places);
@@ -531,5 +555,12 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect_object (settings, "changed::preview-pane", G_CALLBACK (window_update_preview), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (settings, "changed::sidebar", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);
   window_show_sidebar (self);
+  banyan_state_get_window (state, &width, &height, &maximized);
+  gtk_window_set_default_size (GTK_WINDOW (self), width, height);
+  if (maximized)
+    gtk_window_maximize (GTK_WINDOW (self));
+  g_signal_connect (self, "notify::default-width", G_CALLBACK (window_resized), NULL);
+  g_signal_connect (self, "notify::default-height", G_CALLBACK (window_resized), NULL);
+  g_signal_connect (self, "notify::maximized", G_CALLBACK (window_resized), NULL);
   return self;
 }

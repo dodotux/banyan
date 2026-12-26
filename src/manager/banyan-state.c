@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * What Banyan remembers by itself from one time to the next, the widths of the sidebar, of the preview pane
- * and of the fields of the list: no setting, but a file under $XDG_STATE_HOME, in a form promised to nobody (docs/interface.md, "Settings and state"). One for all
+ * What Banyan remembers by itself from one time to the next, the size of a window, the widths of the sidebar,
+ * of the preview pane and of the fields of the list: no setting, but a file under $XDG_STATE_HOME, in a form promised to nobody (docs/interface.md, "Settings and state"). One for all
  * windows. It is read once; without it, or with one that makes no sense, everything is as at first, and when it
  * cannot be written the windows that are open go by it all the same.
  *
@@ -12,9 +12,19 @@
 #include "banyan-room.h"
 
 #define GROUP "window"
+#define WIDTH "width"
+#define HEIGHT "height"
+#define MAXIMIZED "maximized"
 #define SIDEBAR "sidebar-width"
 #define PREVIEW "preview-width"
 #define LIST "list"
+
+/* Of the first window: the sidebar with its names, three columns and the preview pane stand side by side. */
+#define FIRST_WIDTH 1140
+#define FIRST_HEIGHT 720
+/* No window can be smaller, and no screen is larger. */
+#define WINDOW_MIN 200
+#define WINDOW_MAX 32767
 
 static const char *const field_keys[BANYAN_N_FIELDS] = {
   [BANYAN_FIELD_MODIFIED] = "modified-width",
@@ -28,6 +38,9 @@ struct _BanyanState
 
   char *path;
   GKeyFile *file;
+  int width; /* of the window that was given one last, when it is not maximized */
+  int height;
+  gboolean maximized;
   int sidebar;
   int preview;
   int fields[BANYAN_N_FIELDS];
@@ -43,6 +56,31 @@ enum
 static guint signals[N_SIGNALS];
 
 G_DEFINE_FINAL_TYPE (BanyanState, banyan_state, G_TYPE_OBJECT)
+
+/* How large the next window is to be. */
+void
+banyan_state_get_window (BanyanState *self, int *width, int *height, gboolean *maximized)
+{
+  g_return_if_fail (BANYAN_IS_STATE (self));
+
+  *width = self->width;
+  *height = self->height;
+  *maximized = self->maximized;
+}
+
+/* A window is so large now. Not written yet: that would be at every step of its edge. */
+void
+banyan_state_set_window (BanyanState *self, int width, int height, gboolean maximized)
+{
+  g_return_if_fail (BANYAN_IS_STATE (self));
+
+  if (width == self->width && height == self->height && maximized == self->maximized)
+    return;
+  self->width = width;
+  self->height = height;
+  self->maximized = maximized;
+  g_debug ("window is %d by %d%s", width, height, maximized ? ", maximized" : "");
+}
 
 /* The width the user gave the sidebar, for BanyanPanels. */
 int
@@ -73,6 +111,22 @@ state_set_width (BanyanState *self, int *now, const char *key, int width)
   g_key_file_set_integer (self->file, GROUP, key, width);
   state_write (self);
   g_signal_emit (self, signals[CHANGED], 0);
+}
+
+/* The window is closed. */
+void
+banyan_state_keep_window (BanyanState *self)
+{
+  g_return_if_fail (BANYAN_IS_STATE (self));
+
+  if (g_key_file_get_integer (self->file, GROUP, WIDTH, NULL) == self->width
+      && g_key_file_get_integer (self->file, GROUP, HEIGHT, NULL) == self->height
+      && g_key_file_get_boolean (self->file, GROUP, MAXIMIZED, NULL) == self->maximized)
+    return;
+  g_key_file_set_integer (self->file, GROUP, WIDTH, self->width);
+  g_key_file_set_integer (self->file, GROUP, HEIGHT, self->height);
+  g_key_file_set_boolean (self->file, GROUP, MAXIMIZED, self->maximized);
+  state_write (self);
 }
 
 void
@@ -142,6 +196,14 @@ banyan_state_init (BanyanState *self)
   self->path = g_build_filename (g_get_user_state_dir (), "dodo", "banyan", "state", NULL);
   self->file = g_key_file_new ();
   g_key_file_load_from_file (self->file, self->path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+  self->width = g_key_file_get_integer (self->file, GROUP, WIDTH, NULL);
+  self->height = g_key_file_get_integer (self->file, GROUP, HEIGHT, NULL);
+  self->maximized = g_key_file_get_boolean (self->file, GROUP, MAXIMIZED, NULL);
+  if (self->width < WINDOW_MIN || self->width > WINDOW_MAX || self->height < WINDOW_MIN || self->height > WINDOW_MAX)
+    {
+      self->width = FIRST_WIDTH;
+      self->height = FIRST_HEIGHT;
+    }
   self->sidebar = g_key_file_get_integer (self->file, GROUP, SIDEBAR, NULL);
   if (self->sidebar < BANYAN_SIDEBAR_ICONS || self->sidebar > BANYAN_SIDEBAR_MAX)
     self->sidebar = BANYAN_SIDEBAR_WIDTH;

@@ -156,8 +156,8 @@ line for every key from the first day.
   The rows and what goes with them are of the columns and the list, the size and the spacing of the icons view.
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
-- **State** is not settings: the widths of the sidebar, of the preview pane and of the fields of the list live in
-  `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one, and the size of a window and the widths of the columns will.
+- **State** is not settings: the size of a window, the widths of the sidebar, of the preview pane and of the fields of the
+  list live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one, and the widths of the columns will.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
   see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`, written
@@ -168,6 +168,8 @@ line for every key from the first day.
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
   (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+- **A window begins as large** as the one that was given a size last, while that is open and after the last one was closed, and
+  maximized if that was; the first of all has 1140 by 720. Where on the screen it stands is up to the compositor.
 - **A disk goes by its name** in the title, the path and the headings of the columns, as in the sidebar: the folder it
   is connected at is often called by a number. So it does while a folder of it is open and the disk is gone.
 - **The sidebar** begins with the name of the whole, *My Island*, beside the sign of Banyan; below it are its parts,
