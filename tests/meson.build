@@ -2,7 +2,7 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
-# how wide the columns are, room on who gives way in a narrow window, places on what the sidebar offers,
+# how wide the columns are, thumb-file on the thumbnails all programs share, room on who gives way in a narrow window, places on what the sidebar offers,
 # bookmarks on how those of the user are written,
 # look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
@@ -18,7 +18,7 @@ test('room', executable('test-room', 'test-room.c', '../src/manager/banyan-room.
 test('history', executable('test-history', 'test-history.c', '../src/manager/banyan-history.c',
     '../src/manager/banyan-place.c', include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
-foreach name : ['sort', 'folder']
+foreach name : ['sort', 'folder', 'thumb-file']
   test(name, executable('test-' + name, 'test-@0@.c'.format(name), dependencies: core),
     protocol: 'tap', args: ['--tap'], timeout: 180)
 endforeach

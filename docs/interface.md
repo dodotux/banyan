@@ -160,8 +160,8 @@ line for every key from the first day.
   to no one, and the size of a window, the widths of the columns and of the preview pane will.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
-  see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`,
-  read only).
+  see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`, written
+  too, see "Thumbnails").
 
 ## The window
 
@@ -221,6 +221,19 @@ line for every key from the first day.
   comes back to the window.
 - Any theme will do. The colours a theme does not name are made from those every GTK theme has.
 
+## Thumbnails
+
+They are those all programs of the user share, the thumbnail specification of freedesktop.org: PNG files under
+`$XDG_CACHE_HOME/thumbnails`, in the sizes 128, 256, 512 and 1024.
+
+- **One is shown when it is of the file as it is now**: the address in it is that of the file, and the time in it
+  the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it. One of a larger size
+  does for a smaller one.
+- **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
+  alone is given on, without colour profiles and texts.
+- **What Banyan writes there** is a thumbnail made for it, as a whole or not at all, for the user alone (`0600`),
+  with the address and the time in whole seconds, which every program takes. Nothing there is deleted.
+
 ## Keys
 
 Only this table is promised in the first step.
@@ -269,6 +282,8 @@ Only this table is promised in the first step.
 
 Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
 trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
+
+In the thumbnail cache it writes thumbnails (see "Thumbnails").
 
 Of the user's settings outside its own it writes one file, the GTK bookmarks, when a favorite is added, moved or
 removed, and never by itself. Only the line of that folder changes, in the file as it is at that moment: what

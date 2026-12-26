@@ -34,6 +34,7 @@ core_lib = static_library('banyan-core',
   'src/core/banyan-places.c',
   'src/core/banyan-reader.c',
   'src/core/banyan-sort.c',
+  'src/core/banyan-thumb-file.c',
   dependencies: gio)
 core = declare_dependency(link_with: core_lib, include_directories: 'src/core', dependencies: gio)
 
