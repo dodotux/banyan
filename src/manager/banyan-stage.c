@@ -327,6 +327,9 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
     }
   for (guint i = 0; i < n_before; i++)
     slot_clear (&before[i]);
+  /* The settings want none by now. */
+  if (n_before > 0 && self->n_slots == 0)
+    g_debug ("preview shows an icon");
   gtk_widget_queue_draw (GTK_WIDGET (self));
   stage_take_pictures (self);
 }
@@ -344,7 +347,7 @@ stage_fit_pictures (gpointer data)
       Slot *slot = &self->slots[i];
       BanyanThumb *thumb;
 
-      if (slot->thumb == NULL || banyan_thumb_is_of (slot->thumb, slot->modified, pixels))
+      if (slot->thumb == NULL || banyan_thumb_is_of (slot->thumb, slot->file, slot->modified, pixels))
         continue;
       thumb = banyan_thumb_hold (slot->file, slot->modified, pixels, FALSE, thumb_came, self);
       if (thumb == NULL)
@@ -452,13 +455,33 @@ banyan_stage_get_request_mode (GtkWidget *widget)
 }
 
 static void
-banyan_stage_size_allocate (GtkWidget *widget, int width, int height, int baseline)
+stage_fit_later (BanyanStage *self)
 {
-  BanyanStage *self = BANYAN_STAGE (widget);
-
   g_clear_handle_id (&self->fit_id, g_source_remove);
   if (self->n_slots > 0)
     self->fit_id = g_timeout_add (FIT_MSEC, stage_fit_pictures, self);
+}
+
+static void
+banyan_stage_size_allocate (GtkWidget *widget, int width, int height, int baseline)
+{
+  stage_fit_later (BANYAN_STAGE (widget));
+}
+
+/* A screen of another scale has other pixels. */
+static void
+banyan_stage_realize (GtkWidget *widget)
+{
+  GTK_WIDGET_CLASS (banyan_stage_parent_class)->realize (widget);
+  g_signal_connect_object (gtk_native_get_surface (gtk_widget_get_native (widget)), "notify::scale", G_CALLBACK (stage_fit_later), widget,
+                           G_CONNECT_SWAPPED);
+}
+
+static void
+banyan_stage_unrealize (GtkWidget *widget)
+{
+  g_signal_handlers_disconnect_by_data (gtk_native_get_surface (gtk_widget_get_native (widget)), widget);
+  GTK_WIDGET_CLASS (banyan_stage_parent_class)->unrealize (widget);
 }
 
 static void
@@ -478,6 +501,8 @@ banyan_stage_class_init (BanyanStageClass *klass)
   GTK_WIDGET_CLASS (klass)->measure = banyan_stage_measure;
   GTK_WIDGET_CLASS (klass)->get_request_mode = banyan_stage_get_request_mode;
   GTK_WIDGET_CLASS (klass)->size_allocate = banyan_stage_size_allocate;
+  GTK_WIDGET_CLASS (klass)->realize = banyan_stage_realize;
+  GTK_WIDGET_CLASS (klass)->unrealize = banyan_stage_unrealize;
   gtk_widget_class_set_css_name (GTK_WIDGET_CLASS (klass), "stage");
 }
 

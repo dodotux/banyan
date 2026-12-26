@@ -249,9 +249,9 @@ They are those all programs of the user share, the thumbnail specification of fr
   the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it; and where it says how large the file was, that is how large it is. One of a larger size
   does for a smaller one.
 - **How many are kept**: those in sight, and 8 MiB of those that were, for the way back, until the folder is left; no
-  more than 32 MiB in all, beyond which files have the icon of their type. One that is larger than its place on the screen
-  is kept as large as that, in steps of 64 pixels from 256 on. When icons change their size, a file has the thumbnail it had
-  until the one for its new size is there. A picture is drawn as large as its place, and one that is smaller itself as it is.
+  more than 32 MiB in all, beyond which files have the picture they had in another size, or the icon of their type, until there is room again. One that is larger than its place on the screen
+  is kept as large as that, in steps of 64 pixels from 256 on. When icons change their size, the window comes to a screen of another scale, or the file gets another name, it has the thumbnail it had
+  until the new one is there. A picture is drawn as large as its place, and one that is smaller itself as it is.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,

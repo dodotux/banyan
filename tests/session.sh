@@ -28,7 +28,7 @@ need_session() {
 	for t in labwc wtype dbus-run-session gsettings timeout ${also:-}; do
 		command -v "$t" >/dev/null && continue
 		if [ -n "${CI:-}" ]; then echo "$me: $t is missing: NOT tested" >&2; exit 2; fi
-		echo "$me: SKIP: $t is missing (Debian: labwc, wtype, wlrctl, dbus-daemon, libglib2.0-bin)" >&2
+		echo "$me: SKIP: $t is missing (Debian: labwc, wtype, wlrctl, wlr-randr, dbus-daemon, libglib2.0-bin)" >&2
 		exit 77
 	done
 }

@@ -573,6 +573,22 @@ banyan_listing_map (GtkWidget *widget)
     self->load_id = g_idle_add_full (G_PRIORITY_DEFAULT, listing_load, self, NULL);
 }
 
+/* On a screen of another scale the thumbnails are to be of another size. */
+static void
+banyan_listing_realize (GtkWidget *widget)
+{
+  GTK_WIDGET_CLASS (banyan_listing_parent_class)->realize (widget);
+  g_signal_connect_object (gtk_native_get_surface (gtk_widget_get_native (widget)), "notify::scale", G_CALLBACK (listing_look_changed),
+                           widget, G_CONNECT_SWAPPED);
+}
+
+static void
+banyan_listing_unrealize (GtkWidget *widget)
+{
+  g_signal_handlers_disconnect_by_data (gtk_native_get_surface (gtk_widget_get_native (widget)), widget);
+  GTK_WIDGET_CLASS (banyan_listing_parent_class)->unrealize (widget);
+}
+
 /* The heading says what banyan_dir_title() calls the folder by now. */
 void
 banyan_listing_update_title (BanyanListing *self)
@@ -628,6 +644,8 @@ banyan_listing_class_init (BanyanListingClass *klass)
   G_OBJECT_CLASS (klass)->dispose = banyan_listing_dispose;
   G_OBJECT_CLASS (klass)->finalize = banyan_listing_finalize;
   widget_class->map = banyan_listing_map;
+  widget_class->realize = banyan_listing_realize;
+  widget_class->unrealize = banyan_listing_unrealize;
   gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
   gtk_widget_class_set_css_name (widget_class, "listing");
 

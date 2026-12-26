@@ -35,7 +35,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
 		libjpeg62-turbo-dev libpng-dev \
-		labwc wtype wlrctl dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
+		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan

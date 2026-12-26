@@ -4,8 +4,12 @@
  * The thumbnails that are shown, one picture for each file and size, whoever holds it. Whoever shows a file holds its
  * thumbnail as long as it is in sight and no longer. The pictures nobody holds stay for the way back, KEPT_BYTES of
  * them, until the folder is left; all of them together never take more than MOST_BYTES: beyond that a file has the icon
- * of its type. So many fit since none is kept larger than its place on the screen: a window full of them takes less than
+ * of its type, until there is room again. So many fit since none is kept larger than its place on the screen: a window full of them takes less than
  * the window.
+ *
+ * A file that is to be shown in another size has the picture it had until the new one has come (banyan_thumb_stand_in()).
+ * That one is held like any other until then, and counts: with two windows full of pictures the new ones may find no room,
+ * and those before stay.
  *
  * Files that pass by while a list is scrolled are not asked for: only when nothing new has come into sight for
  * REST_MSEC; but for the one the user looks at now. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
@@ -37,6 +41,7 @@ typedef struct
   GPtrArray *holds;     /* BanyanThumb */
   GdkTexture *texture;  /* NULL: not there yet, or there is none */
   gsize bytes;
+  gsize refused;        /* it came and there was no room for so many bytes; 0: it was not refused */
   BanyanThumbAsk *ask;
   GList *waits;         /* its place in "waiting"; NULL: it was asked for */
   guint64 used;
@@ -45,9 +50,9 @@ typedef struct
 struct _BanyanThumb
 {
   Picture *picture;
-  int pixels;
-  BanyanThumbCame came;
+  BanyanThumbCame came; /* NULL: it stands in for another one */
   gpointer data;
+  BanyanThumb *before;  /* what is shown until the picture has come; NULL: nothing */
 };
 
 static BanyanThumbQueue *queue;
@@ -56,6 +61,7 @@ static GHashTable *pictures; /* its key -> Picture */
 static GQueue waiting;       /* Picture: to be asked for once nothing new comes into sight */
 static guint rest_id;
 static gsize n_bytes, n_kept_bytes; /* of all of them, and of those nobody holds */
+static guint n_refused;
 static guint64 clock_;
 
 static void
@@ -70,6 +76,7 @@ picture_free (gpointer data)
   n_bytes -= picture->bytes;
   if (picture->holds->len == 0)
     n_kept_bytes -= picture->bytes;
+  n_refused -= picture->refused > 0;
   g_clear_object (&picture->texture);
   g_ptr_array_unref (picture->holds);
   g_object_unref (picture->file);
@@ -144,6 +151,13 @@ scale_down (GdkTexture *whole, double scale)
  * until a better one comes. */
 G_DEFINE_QUARK (banyan-thumb-of-larger, of_larger)
 
+/* All of those a PNG may turn out to have. */
+static gboolean
+is_deep (GdkMemoryFormat format)
+{
+  return format == GDK_MEMORY_R16G16B16 || format == GDK_MEMORY_R16G16B16A16 || format == GDK_MEMORY_R16G16B16A16_PREMULTIPLIED;
+}
+
 /* In a thread. */
 static GObject *
 decode (GBytes *png, int side)
@@ -170,10 +184,63 @@ decode (GBytes *png, int side)
       g_object_unref (whole);
       whole = scaled;
     }
+  /* What has 16 bits for a colour would take twice as much as is counted. */
+  if (scale >= 1 && is_deep (gdk_texture_get_format (whole)))
+    {
+      GdkTexture *flat = scale_down (whole, 1);
+
+      if (flat == NULL)
+        return NULL;
+      g_object_unref (whole);
+      whole = flat;
+    }
   /* A thumbnail is as large as those of its kind may be, unless the picture itself is smaller. */
   if (scale < 1 || longer == banyan_thumb_pixels (banyan_thumb_size_for (longer)))
     g_object_set_qdata (G_OBJECT (whole), of_larger_quark (), GINT_TO_POINTER (TRUE));
   return (GObject *) g_steal_pointer (&whole);
+}
+
+/* It waits for its turn, and not for room any more. */
+static void
+picture_wait (Picture *picture)
+{
+  n_refused -= picture->refused > 0;
+  picture->refused = 0;
+  g_queue_push_tail (&waiting, picture);
+  picture->waits = waiting.tail;
+}
+
+static void
+picture_refuse (Picture *picture, gsize bytes)
+{
+  n_refused += picture->refused == 0;
+  picture->refused = bytes;
+  g_debug ("no room for '%s'", g_file_peek_path (picture->file));
+}
+
+/* How many bytes go with those that stand in for PICTURE, once it is there: with all who hold one it goes. */
+static gsize
+picture_replaces (Picture *picture)
+{
+  gsize bytes = 0;
+
+  for (guint i = 0; i < picture->holds->len; i++)
+    {
+      BanyanThumb *before = ((BanyanThumb *) picture->holds->pdata[i])->before;
+      guint n = 0;
+
+      if (before == NULL)
+        continue;
+      for (guint k = 0; k < picture->holds->len; k++)
+        {
+          BanyanThumb *other = ((BanyanThumb *) picture->holds->pdata[k])->before;
+
+          n += other != NULL && other->picture == before->picture;
+        }
+      if (n == before->picture->holds->len)
+        bytes += before->picture->bytes / n;
+    }
+  return bytes;
 }
 
 static void
@@ -181,26 +248,29 @@ picture_came (GObject *thumb, gpointer data)
 {
   Picture *picture = data;
   g_autoptr (GPtrArray) holds = g_ptr_array_copy (picture->holds, NULL, NULL);
+  gsize bytes;
 
   picture->ask = NULL;
   if (thumb == NULL)
     return;
-  picture->texture = GDK_TEXTURE (g_object_ref (thumb));
-  picture->bytes = 4 * (gsize) gdk_texture_get_width (picture->texture) * (gsize) gdk_texture_get_height (picture->texture);
-  n_bytes += picture->bytes;
-  make_room ();
+  bytes = 4 * (gsize) gdk_texture_get_width (GDK_TEXTURE (thumb)) * (gsize) gdk_texture_get_height (GDK_TEXTURE (thumb));
   /* A window full of them was asked for before the first had come. The pane, which is first, has but a few. */
-  if (n_bytes > MOST_BYTES && !picture->first)
+  if (!picture->first && n_bytes - n_kept_bytes + bytes > MOST_BYTES + picture_replaces (picture))
     {
-      n_bytes -= picture->bytes;
-      picture->bytes = 0;
-      g_clear_object (&picture->texture);
+      picture_refuse (picture, bytes);
       return;
     }
+  picture->texture = GDK_TEXTURE (g_object_ref (thumb));
+  picture->bytes = bytes;
+  n_bytes += bytes;
+  for (guint i = 0; i < holds->len; i++)
+    g_clear_pointer (&((BanyanThumb *) holds->pdata[i])->before, banyan_thumb_let_go);
+  make_room ();
   g_debug ("thumbnail of '%s', %" G_GSIZE_FORMAT " KiB in all", g_file_peek_path (picture->file), n_bytes / 1024);
   /* They draw it later, and hold it until then. */
   for (guint i = 0; i < holds->len; i++)
-    ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
+    if (((BanyanThumb *) holds->pdata[i])->came != NULL)
+      ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
 }
 
 static void
@@ -216,13 +286,90 @@ picture_ask (Picture *picture)
   picture->ask = banyan_thumb_queue_ask (queue, picture->file, picture->side, picture->first, picture_came, picture);
 }
 
+/* Those that found no room and have it now. */
+static void
+wait_for_refused (void)
+{
+  gsize there = n_bytes - n_kept_bytes;
+  GHashTableIter iter;
+  gpointer value;
+
+  if (n_refused == 0)
+    return;
+  g_hash_table_iter_init (&iter, pictures);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      Picture *picture = value;
+
+      if (picture->refused == 0 || there + picture->refused > MOST_BYTES + picture_replaces (picture))
+        continue;
+      there += picture->refused;
+      picture_wait (picture);
+    }
+}
+
 static gboolean
 ask_for_those_in_sight (gpointer data)
 {
   rest_id = 0;
+  wait_for_refused ();
   while (!g_queue_is_empty (&waiting))
-    picture_ask (g_queue_peek_head (&waiting));
+    {
+      Picture *picture = g_queue_peek_head (&waiting);
+
+      if (picture->first || n_bytes - n_kept_bytes < MOST_BYTES + picture_replaces (picture))
+        {
+          picture_ask (picture);
+          continue;
+        }
+      /* There is no use in making it. */
+      g_queue_delete_link (&waiting, picture->waits);
+      picture->waits = NULL;
+      picture_refuse (picture, 1);
+    }
   return G_SOURCE_REMOVE;
+}
+
+/* Once nothing new has come into sight for a while. */
+static void
+rest_anew (void)
+{
+  g_clear_handle_id (&rest_id, g_source_remove);
+  rest_id = g_timeout_add (REST_MSEC, ask_for_those_in_sight, NULL);
+}
+
+static BanyanThumb *
+picture_hold (Picture *picture, BanyanThumbCame came, gpointer data)
+{
+  BanyanThumb *self = g_new (BanyanThumb, 1);
+
+  if (picture->holds->len == 0)
+    n_kept_bytes -= picture->bytes;
+  *self = (BanyanThumb) { picture, came, data, NULL };
+  g_ptr_array_add (picture->holds, self);
+  return self;
+}
+
+/* The largest one of FILE that is in memory. */
+static Picture *
+picture_find (GFile *file, gint64 modified)
+{
+  Picture *best = NULL;
+  GHashTableIter iter;
+  gpointer value;
+
+  if (pictures == NULL)
+    return NULL;
+  g_hash_table_iter_init (&iter, pictures);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      Picture *picture = value;
+
+      if (picture->texture != NULL && picture->modified == modified && (best == NULL || picture->bytes > best->bytes)
+          && g_file_equal (picture->file, file))
+        best = picture;
+    }
+  return best;
 }
 
 /* The thumbnail of FILE, as it was changed at MODIFIED, for a place where its longer side has so many PIXELS. CAME is told
@@ -244,8 +391,6 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
   picture = g_hash_table_lookup (pictures, key);
   if (picture == NULL)
     {
-      if (n_bytes - n_kept_bytes >= MOST_BYTES)
-        return NULL;
       picture = g_new0 (Picture, 1);
       picture->key = g_steal_pointer (&key);
       picture->file = g_object_ref (file);
@@ -253,17 +398,13 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
       picture->modified = modified;
       picture->holds = g_ptr_array_new ();
       g_hash_table_insert (pictures, picture->key, picture);
-      g_queue_push_tail (&waiting, picture);
-      picture->waits = waiting.tail;
-      g_clear_handle_id (&rest_id, g_source_remove);
-      rest_id = g_timeout_add (REST_MSEC, ask_for_those_in_sight, NULL);
+      picture_wait (picture);
+      rest_anew ();
     }
-  else if (picture->holds->len == 0)
-    n_kept_bytes -= picture->bytes;
-  self = g_new (BanyanThumb, 1);
-  *self = (BanyanThumb) { picture, pixels, came, data };
-  g_ptr_array_add (picture->holds, self);
+  self = picture_hold (picture, came, data);
   picture->first = picture->first || first;
+  if (first && picture->refused > 0)
+    picture_wait (picture);
   if (first && picture->waits != NULL)
     picture_ask (picture);
   return self;
@@ -273,25 +414,37 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
 GdkTexture *
 banyan_thumb_peek (GFile *file, gint64 modified)
 {
-  GdkTexture *best = NULL;
-  gsize bytes = 0;
-  GHashTableIter iter;
-  gpointer value;
+  Picture *picture = where != BANYAN_THUMBS_NEVER ? picture_find (file, modified) : NULL;
 
-  if (pictures == NULL || where == BANYAN_THUMBS_NEVER)
-    return NULL;
-  g_hash_table_iter_init (&iter, pictures);
-  while (g_hash_table_iter_next (&iter, NULL, &value))
+  return picture != NULL ? picture->texture : NULL;
+}
+
+/* Until the picture of SELF has come, that of BEFORE is shown, a hold on one of the same file as it is now, whose name may have
+ * been another; SELF has it from now on. Without one (NULL) any other of the file that is in memory. TRUE: there is one. */
+gboolean
+banyan_thumb_stand_in (BanyanThumb *self, BanyanThumb *before)
+{
+  /* That may not have come itself. */
+  if (before != NULL && before->picture->texture == NULL)
     {
-      Picture *picture = value;
+      BanyanThumb *its = g_steal_pointer (&before->before);
 
-      if (picture->texture != NULL && picture->bytes > bytes && picture->modified == modified && g_file_equal (picture->file, file))
-        {
-          best = picture->texture;
-          bytes = picture->bytes;
-        }
+      banyan_thumb_let_go (before);
+      before = its;
     }
-  return best;
+  if (before != NULL && (self->picture->texture != NULL || before->picture->modified != self->picture->modified))
+    g_clear_pointer (&before, banyan_thumb_let_go);
+  if (before == NULL && self->picture->texture == NULL)
+    {
+      Picture *other = picture_find (self->picture->file, self->picture->modified);
+
+      if (other != NULL)
+        before = picture_hold (other, NULL, NULL);
+    }
+  if (before != NULL)
+    before->came = NULL;
+  self->before = before;
+  return before != NULL;
 }
 
 /* What is not there by then is not wanted any more. */
@@ -300,6 +453,7 @@ banyan_thumb_let_go (BanyanThumb *self)
 {
   Picture *picture = self->picture;
 
+  g_clear_pointer (&self->before, banyan_thumb_let_go);
   g_ptr_array_remove_fast (picture->holds, self);
   g_free (self);
   if (picture->holds->len > 0)
@@ -309,7 +463,11 @@ banyan_thumb_let_go (BanyanThumb *self)
   if (picture->texture == NULL)
     g_hash_table_remove (pictures, picture->key);
   else
-    make_room ();
+    {
+      make_room ();
+      if (n_refused > 0 && rest_id == 0)
+        rest_anew ();
+    }
 }
 
 /* NULL: it is not there, yet or at all. */
@@ -319,10 +477,18 @@ banyan_thumb_get_texture (BanyanThumb *self)
   return self->picture->texture;
 }
 
-gboolean
-banyan_thumb_is_of (BanyanThumb *self, gint64 modified, int pixels)
+/* The same, or what stands in for it. */
+GdkTexture *
+banyan_thumb_get_shown (BanyanThumb *self)
 {
-  return self->picture->modified == modified && self->picture->side == side_for (pixels);
+  return self->picture->texture != NULL || self->before == NULL ? self->picture->texture : self->before->picture->texture;
+}
+
+/* Whether SELF is what is to be held now; FILE: one that was called something else has another thumbnail. */
+gboolean
+banyan_thumb_is_of (BanyanThumb *self, GFile *file, gint64 modified, int pixels)
+{
+  return where != BANYAN_THUMBS_NEVER && self->picture->modified == modified && self->picture->side == side_for (pixels) && g_file_equal (self->picture->file, file);
 }
 
 /* Where TEXTURE is drawn in BOX: in its middle, as large as it fits, but no larger than the picture itself. */

@@ -19,6 +19,7 @@ me=pictures.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
+also=wlr-randr
 need_session
 work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-pictures.XXXXXX") || { echo "pictures.sh: cannot make a work directory" >&2; exit 2; }
 trap 'rm -rf "$work"' EXIT
@@ -84,12 +85,28 @@ expect "a picture that is written has a new one" "thumbnail of '$h/pics/p0002.jp
 made "once" 1 1
 grep -q '^begin anew' "$BWRAP_LOG" || fail "and that is of the new picture"
 grep '^begin' "$BWRAP_LOG" | grep -qv ' 256$' && fail "each of them 256 pixels large"
+# As a browser does it: under another name until it is whole.
+from_here; echo "good whole" >"$h/pics/p0000.crdownload"
+expect "a file that nobody makes a thumbnail of" "status '1001 items'"
+sleep 2.5; from_here; mv "$h/pics/p0000.crdownload" "$h/pics/p0000.jpg"
+expect "has one when it is called a picture" "thumbnail of '$h/pics/p0000.jpg'"
+from_here; mv "$h/pics/p0000.jpg" "$h/pics/p0000b.jpg"
+expect "one that is called something else keeps its picture" "'p0000b.jpg' as it was" "thumbnail of '$h/pics/p0000b.jpg'"
+rm "$h/pics/p0000b.jpg"; made "both made once" 2 2
 from_here; gsettings set $view/icons/ icon-size 256
 expect "the smaller picture stays until the larger one has come" "'p0001.jpg' as it was"
 expect "among the largest icons" "thumbnail of '$h/pics/p0001.jpg'"
 settle; before=$n_runs
 grep -q '^begin p0001 512$' "$BWRAP_LOG" || fail "they are made larger"
 gsettings set $view/icons/ icon-size 128; sleep 0.4
+
+# On a screen of another scale, without anything done to the files: 176 pixels are 264 then.
+gsettings set $view/icons/ icon-size 176; gsettings set org.dodotux.banyan preview-pane true; settle; sleep 0.4
+from_here; wlr-randr --output HEADLESS-1 --scale 1.5
+expect "on another screen they are made for that, whichever are in sight" "jpg' as it was" "thumbnail of '$h/pics/p000" "preview wants a picture"
+wlr-randr --output HEADLESS-1 --scale 1; sleep 0.4
+gsettings set org.dodotux.banyan preview-pane false
+gsettings set $view/icons/ icon-size 128; sleep 0.4; settle
 
 from_here; key BackSpace
 expect "they go with the folder" "path 'Home'" "thumbnails forgotten, 0 KiB in all"

@@ -18,7 +18,7 @@
 static char *dir;
 static gint64 modified[N_FILES];
 static GWeakRef seen[N_FILES];
-static gint64 large_modified, square_modified, small_modified;
+static gint64 large_modified, square_modified, small_modified, deep_modified;
 static int n_came;
 
 static GFile *
@@ -55,6 +55,23 @@ until_come (int n)
     }
 }
 
+static gboolean
+wait_over (gpointer data)
+{
+  *(gboolean *) data = TRUE;
+  return G_SOURCE_REMOVE;
+}
+
+static void
+wait_msec (guint msec)
+{
+  gboolean over = FALSE;
+
+  g_timeout_add (msec, wait_over, &over);
+  while (!over)
+    g_main_context_iteration (NULL, TRUE);
+}
+
 static guint
 n_alive (void)
 {
@@ -81,6 +98,7 @@ test_shared (void)
 {
   BanyanThumb *one = hold (0), *other = hold (0), *again;
   GdkTexture *texture;
+  g_autoptr (GFile) file = file_get (0), next = file_get (1);
 
   n_came = 0;
   g_assert_null (banyan_thumb_get_texture (one));
@@ -88,9 +106,10 @@ test_shared (void)
   texture = banyan_thumb_get_texture (one);
   g_assert_nonnull (texture);
   g_assert_true (banyan_thumb_get_texture (other) == texture);
-  g_assert_true (banyan_thumb_is_of (one, modified[0], SIDE));
-  g_assert_false (banyan_thumb_is_of (one, modified[0] + 1, SIDE));
-  g_assert_false (banyan_thumb_is_of (one, modified[0], SIDE / 2));
+  g_assert_true (banyan_thumb_is_of (one, file, modified[0], SIDE));
+  g_assert_false (banyan_thumb_is_of (one, file, modified[0] + 1, SIDE));
+  g_assert_false (banyan_thumb_is_of (one, file, modified[0], SIDE / 2));
+  g_assert_false (banyan_thumb_is_of (one, next, modified[0], SIDE));
   banyan_thumb_let_go (one);
   banyan_thumb_let_go (other);
   /* On the way back it is there at once. */
@@ -112,19 +131,30 @@ test_limits (void)
 
   n_came = 0;
   /* As they come into sight, so many at a time: 128 of them are 32 MiB. */
-  while (n < N_FILES)
+  while (n < 128)
     {
       guint before = n;
 
-      while (n < N_FILES && n < before + 32 && (thumbs[n] = hold (n)) != NULL)
-        n++;
-      if (n == before)
-        break;
+      while (n < before + 32)
+        {
+          thumbs[n] = hold (n);
+          n++;
+        }
       until_come ((int) n);
       for (guint i = before; i < n; i++)
         look (thumbs[i], i);
     }
-  g_assert_cmpuint (n, ==, 128);
+  /* There is no room for one more, until one of them goes. */
+  thumbs[n] = hold (n);
+  wait_msec (300);
+  g_assert_null (banyan_thumb_get_texture (thumbs[n]));
+  banyan_thumb_let_go (thumbs[0]);
+  until_come ((int) n + 1);
+  g_assert_nonnull (banyan_thumb_get_texture (thumbs[n]));
+  banyan_thumb_let_go (thumbs[n]);
+  thumbs[0] = hold (0);
+  until_come ((int) n + 2);
+  look (thumbs[0], 0);
   /* Out of sight: 32 of them are 8 MiB, those seen last. */
   for (guint i = 0; i < n; i++)
     banyan_thumb_let_go (thumbs[i]);
@@ -138,6 +168,111 @@ test_limits (void)
   banyan_thumb_let_go (thumbs[0]);
   banyan_thumbs_forget ();
   g_assert_cmpuint (n_alive (), ==, 0);
+}
+
+/* All that is in memory, whoever has it. */
+static gsize
+bytes_shown (BanyanThumb **thumbs, guint n)
+{
+  g_autoptr (GHashTable) textures = g_hash_table_new (NULL, NULL);
+  gsize bytes = 0;
+
+  for (guint i = 0; i < n; i++)
+    {
+      GdkTexture *texture = banyan_thumb_get_shown (thumbs[i]);
+
+      if (texture != NULL && g_hash_table_add (textures, texture))
+        bytes += 4 * (gsize) gdk_texture_get_width (texture) * (gsize) gdk_texture_get_height (texture);
+    }
+  return bytes;
+}
+
+/* Two windows full of small ones are to have large ones: 200 of them would be 50 MiB. Each file has the one or the other,
+ * and together they take no more than all may; when some go, large ones come for others. */
+static void
+test_stand_in (void)
+{
+  BanyanThumb *thumbs[N_FILES];
+  guint large = 0, n = 0;
+
+  n_came = 0;
+  for (guint i = 0; i < N_FILES; i++)
+    {
+      g_autoptr (GFile) file = file_get (i);
+
+      thumbs[i] = banyan_thumb_hold (file, modified[i], SIDE / 2, FALSE, came, NULL);
+    }
+  until_come (N_FILES);
+  for (guint i = 0; i < N_FILES; i++)
+    {
+      BanyanThumb *before = thumbs[i];
+
+      thumbs[i] = hold (i);
+      g_assert_true (banyan_thumb_stand_in (thumbs[i], before));
+      g_assert_nonnull (banyan_thumb_get_shown (thumbs[i]));
+    }
+  wait_msec (1500);
+  for (guint i = 0; i < N_FILES; i++)
+    {
+      g_assert_nonnull (banyan_thumb_get_shown (thumbs[i]));
+      large += banyan_thumb_get_texture (thumbs[i]) != NULL;
+    }
+  g_assert_cmpuint (bytes_shown (thumbs, N_FILES), <=, 32 * 1024 * 1024);
+  g_assert_cmpuint (bytes_shown (thumbs, N_FILES), >, 31 * 1024 * 1024);
+  g_assert_cmpuint (large, ==, 104);
+  /* One of the windows is closed. */
+  for (guint i = 0; i < N_FILES / 2; i++)
+    banyan_thumb_let_go (thumbs[i]);
+  wait_msec (1500);
+  for (guint i = N_FILES / 2; i < N_FILES; i++)
+    n += banyan_thumb_get_texture (thumbs[i]) != NULL;
+  g_assert_cmpuint (n, ==, N_FILES / 2);
+  for (guint i = N_FILES / 2; i < N_FILES; i++)
+    banyan_thumb_let_go (thumbs[i]);
+  banyan_thumbs_forget ();
+}
+
+/* Turned to another size and back on the way, what was there first is there still; without one another size is taken that is
+ * in memory; and nothing stands in for a file that was changed. */
+static void
+test_stand_in_twice (void)
+{
+  g_autoptr (GFile) file = file_get (3);
+  BanyanThumb *first = hold (3), *second, *third, *other, *changed;
+  GdkTexture *texture;
+
+  n_came = 0;
+  until_come (1);
+  texture = banyan_thumb_get_texture (first);
+  second = banyan_thumb_hold (file, modified[3], 100, FALSE, came, NULL);
+  g_assert_true (banyan_thumb_stand_in (second, first));
+  third = banyan_thumb_hold (file, modified[3], 300, FALSE, came, NULL);
+  g_assert_true (banyan_thumb_stand_in (third, second));
+  g_assert_true (banyan_thumb_get_shown (third) == texture);
+  other = banyan_thumb_hold (file, modified[3], 100, FALSE, came, NULL);
+  g_assert_true (banyan_thumb_stand_in (other, NULL));
+  g_assert_true (banyan_thumb_get_shown (other) == texture);
+  changed = banyan_thumb_hold (file, modified[3] + 1, SIDE, FALSE, came, NULL);
+  g_assert_false (banyan_thumb_stand_in (changed, third));
+  g_assert_null (banyan_thumb_get_shown (changed));
+  banyan_thumb_let_go (changed);
+  banyan_thumb_let_go (other);
+  banyan_thumbs_forget ();
+}
+
+/* One of 16 bits is kept with 8: what is counted is what it takes. */
+static void
+test_deep (void)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, "deep.jpg", NULL);
+  BanyanThumb *thumb = banyan_thumb_hold (file, deep_modified, 128, FALSE, came, NULL);
+
+  n_came = 0;
+  until_come (1);
+  g_assert_cmpint (gdk_texture_get_width (banyan_thumb_get_texture (thumb)), ==, 100);
+  g_assert_cmpint (gdk_texture_get_format (banyan_thumb_get_texture (thumb)), ==, GDK_MEMORY_DEFAULT);
+  banyan_thumb_let_go (thumb);
+  banyan_thumbs_forget ();
 }
 
 /* A window full of them, asked for before the first has come. */
@@ -184,7 +319,7 @@ check_size (gboolean square, int pixels, int width, int height)
   g_assert_cmphex (data[0], ==, 0xff336699);
   g_assert_cmphex (data[width * height / 2 + width / 2], ==, 0xff336699);
   g_assert_cmphex (data[width * height - 1], ==, 0xff336699);
-  g_assert_true (banyan_thumb_is_of (thumb, its, pixels));
+  g_assert_true (banyan_thumb_is_of (thumb, file, its, pixels));
   banyan_thumb_let_go (thumb);
   banyan_thumbs_forget ();
 }
@@ -318,20 +453,22 @@ file_new (GFile *file)
   return (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC + its.st_mtim.tv_nsec / 1000;
 }
 
+/* DEEP: with 16 bits for a colour. */
 static gint64
-large_new (const char *name, int width, int height)
+picture_new (const char *name, int width, int height, gboolean deep)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
   gint64 its = file_new (file);
   g_autofree char *uri = g_file_get_uri (file);
-  guint32 *pixels = g_new (guint32, (gsize) width * (gsize) height);
+  gsize wide = (gsize) width * (deep ? 8 : 4);
+  guint32 *pixels = g_malloc (wide * (gsize) height);
   g_autoptr (GBytes) bytes = NULL, png = NULL;
   g_autoptr (GdkTexture) texture = NULL;
 
-  for (int i = 0; i < width * height; i++)
+  for (gsize i = 0; i < wide * (gsize) height / 4; i++)
     pixels[i] = 0xff336699;
-  bytes = g_bytes_new_take (pixels, (gsize) width * (gsize) height * 4);
-  texture = gdk_memory_texture_new (width, height, GDK_MEMORY_DEFAULT, bytes, (gsize) width * 4);
+  bytes = g_bytes_new_take (pixels, wide * (gsize) height);
+  texture = gdk_memory_texture_new (width, height, deep ? GDK_MEMORY_R16G16B16A16 : GDK_MEMORY_DEFAULT, bytes, wide);
   png = gdk_texture_save_to_png_bytes (texture);
   g_assert_true (banyan_thumb_write (uri, its, 1, BANYAN_THUMB_XX_LARGE, png, NULL));
   return its;
@@ -361,12 +498,16 @@ main (int argc, char **argv)
       g_assert_true (banyan_thumb_write (uri, modified[i], 1, BANYAN_THUMB_LARGE, png, NULL));
       g_weak_ref_init (&seen[i], NULL);
     }
-  large_modified = large_new ("large.jpg", 1000, 750);
-  square_modified = large_new ("square.jpg", 1000, 1000);
-  small_modified = large_new ("small.jpg", 100, 75);
+  large_modified = picture_new ("large.jpg", 1000, 750, FALSE);
+  square_modified = picture_new ("square.jpg", 1000, 1000, FALSE);
+  small_modified = picture_new ("small.jpg", 100, 75, FALSE);
+  deep_modified = picture_new ("deep.jpg", 100, 75, TRUE);
   g_test_add_func ("/thumbs/shared", test_shared);
   g_test_add_func ("/thumbs/limits", test_limits);
   g_test_add_func ("/thumbs/at-once", test_at_once);
+  g_test_add_func ("/thumbs/stand-in", test_stand_in);
+  g_test_add_func ("/thumbs/stand-in-twice", test_stand_in_twice);
+  g_test_add_func ("/thumbs/deep", test_deep);
   g_test_add_func ("/thumbs/size", test_size);
   g_test_add_func ("/thumbs/place", test_place);
   g_test_add_func ("/thumbs/passing", test_passing);
