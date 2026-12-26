@@ -59,6 +59,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	for t in $tests; do echo "--- $t"; cat "/tmp/$t.log"; done
 	for t in $tests; do [ -f "/tmp/$t.passed" ]; done
 	echo "--- the budget"
-	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall
+	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall \
+		/tmp/build/tests/libin-use.so
 '
 echo "ci-build: built and tested"

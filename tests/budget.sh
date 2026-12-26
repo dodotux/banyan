@@ -14,11 +14,14 @@
 #   folder-10k   what a column with 10 000 files adds, beyond one with 250
 #   after-10k    what is left of it once that column has closed, beyond what the small one left
 #   folder-100k  the same for 100 000 files
-#   after-100k   what is left after the third visit to that folder: a leak would show here
+#   after-100k   what is left after the third visit to that folder
 #   list, icons  what a window on a folder of 250 files adds in these views, as "window" and "rows" do
 #                together in the columns
 #   list-100k, icons-100k   the same with 100 000 files, beyond that
 #   switched     what is left after the view of a window has changed sixty times
+#   again        what malloc has given out more after the fifteenth visit to 100 000 files than after the fifth
+#                (in-use.c): a leak shows here, as each visit adds to it. What a process weighs still grows then
+#                by the holes in its heap. Not in budget.tsv: AGAIN_KB at most
 # in KiB of USS, the memory that would come free if the process ended; the median of the three counts.
 # Only what Banyan adds is judged: a new GTK that weighs more is not our growth. Also: CPU ticks in 10 s
 # with nothing happening, how long the window stands still while 100 000 files are read (budget-stall) in each view,
@@ -43,7 +46,7 @@
 # a window that stands still for STALL_MS. An architecture with no numbers is said to be NOT compared.
 # To accept a growth, put the printed lines into tests/budget.tsv and say in the commit what it buys.
 #
-# Usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL [NUMBERS]
+# Usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE [NUMBERS]
 #        NUMBERS: the file to compare with (default: tests/budget.tsv)
 # Exit: 0 within the budget, 1 over it, 2 could not measure, 77 skipped (a tool is missing, outside CI).
 set -eu
@@ -51,17 +54,19 @@ export LC_ALL=C
 export GLIBC_TUNABLES=glibc.malloc.hugetlb=0
 SLACK=600
 STALL_MS=100
-usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL [NUMBERS]" >&2; exit 2; }
-[ "$#" = 3 ] || [ "$#" = 4 ] || usage
-for p in "$1" "$2" "$3"; do [ -x "$p" ] || usage; done
+AGAIN_KB=200
+usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE [NUMBERS]" >&2; exit 2; }
+[ "$#" = 4 ] || [ "$#" = 5 ] || usage
+for p in "$1" "$2" "$3" "$4"; do [ -x "$p" ] || usage; done
 full() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bin=$(full "$1")
 empty=$(full "$2")
 stall=$(full "$3")
-export empty stall
+in_use=$(full "$4")
+export empty stall in_use
 me=budget.sh
 here=$(cd "$(dirname "$0")" && pwd)
-numbers=${4:-$here/budget.tsv}
+numbers=${5:-$here/budget.tsv}
 [ -f "$numbers" ] || { echo "budget.sh: no file $numbers" >&2; exit 2; }
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
@@ -90,6 +95,10 @@ fill "$home/9" 250
 for d in five five/1 five/1/2 five/1/2/3 five/1/2/3/4; do fill "$home/$d" 250; done
 fill "$home/10k" 10000
 fill "$home/100k" 100000
+# The one that is visited again and again, with nothing on the way to it.
+mkdir -p "$home/xdg/again/100k"
+: >"$home/xdg/again/last"
+fill "$home/xdg/again/100k" 100000
 
 # What runs inside the session: "STATE NUMBER" lines in $w/numbers.
 cat >"$work/session.sh" <<'SESSION'
@@ -174,11 +183,22 @@ for run in 1 2 3; do
 	stop
 	gsettings reset org.dodotux.banyan view
 done
+: >"$w/in-use"
+start env LD_PRELOAD="$in_use" BANYAN_IN_USE="$w/in-use" "$bin" "$w/home/xdg/again"
+wait_for "folder 'again' ready"; sleep 0.5
+for visit in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+	go Home 100k 0.5
+	: >"$w/out"; key End; wait_for "columns 'Home/xdg/again'"; sleep 0.7
+	case $visit in 5 | 15) kill -USR1 "$pid"; sleep 0.3 ;; esac
+done
+[ "$(wc -l <"$w/in-use")" = 2 ] || fail "malloc did not say what is in use"
+echo "again $(($(tail -n 1 "$w/in-use") - $(head -n 1 "$w/in-use")))" >>"$w/numbers"
+stop
 : >"$w/done"
 labwc --exit
 SESSION
 
-run_session 300 "$work/session.sh" && lrc=0 || lrc=$?
+run_session 360 "$work/session.sh" && lrc=0 || lrc=$?
 if [ ! -f "$work/done" ]; then
 	echo "budget.sh: measured nothing: $(cat "$work/failed" 2>/dev/null || echo "the session did not finish (labwc exit $lrc)")" >&2
 	tail -n 10 "$work/labwc.log" "$work/out" >&2
@@ -230,6 +250,10 @@ judge icons $(($(median in-icons) - empty_kb)) 6144
 judge list-100k $(($(median in-list-100k) - $(median in-list))) 35840
 judge icons-100k $(($(median in-icons-100k) - $(median in-icons))) 35840
 judge switched $(($(median switched) - $(median unswitched))) 1024
+t=$(awk '$1 == "again" { print $2 }' "$work/numbers")
+case $t in '' | *[!0-9-]*) echo "budget.sh: no number for again" >&2; exit 2 ;; esac
+if [ "$t" -le "$AGAIN_KB" ]; then ok "again: $t KiB more in use after ten more visits to 100 000 files, limit $AGAIN_KB"
+else bad "again: $t KiB more in use after ten more visits to 100 000 files, limit $AGAIN_KB: a leak"; fi
 t=$(median ticks)
 t=$((t + $(median list-ticks) + $(median icons-ticks)))
 if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s, and in 5 s more in each other view"; else bad "$t CPU ticks with nothing happening"; fi

@@ -84,6 +84,7 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # Memory, idle CPU and the time the window stands still, against the recorded numbers. Run by
 # tools/ci-build.sh on the plain build only, one program at a time: another one beside it, or a
 # sanitizer, would change the numbers. Not a test() here for that reason.
+in_use = shared_module('in-use', 'in-use.c', override_options: ['b_sanitize=none'])
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
 budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c', '../src/manager/banyan-single.c',
   '../src/manager/banyan-state.c',
