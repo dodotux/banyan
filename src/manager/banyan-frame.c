@@ -190,12 +190,14 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
     }
   if (self->preview != NULL)
     {
-      /* As wide as it is at either end of the way, and moved past the edge: its text does not flow anew. */
-      int whole = MAX (MAX (self->from.preview, self->from.preview_over), MAX (to.preview, to.preview_over));
+      int from = MAX (self->from.preview, self->from.preview_over), there = MAX (to.preview, to.preview_over);
+      /* One that comes or goes is moved past the edge, as wide as it is when it stands: its text does not flow anew. One that
+       * gets another width has it step by step, or what is in it would jump at the end. */
+      int whole = self->done < 1 && (from == 0 || there == 0) ? MAX (from, there) : shown;
 
       gtk_widget_set_child_visible (self->preview, shown > 0);
       if (shown > 0)
-        place (self->preview, width - shown, bar, self->done < 1 ? whole : shown, body);
+        place (self->preview, width - shown, bar, whole, body);
     }
 }
 
