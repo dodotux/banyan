@@ -432,6 +432,8 @@ test_never (void)
   banyan_thumbs_set_where (BANYAN_THUMBS_NEVER);
   g_assert_null (hold (1));
   g_assert_null (banyan_thumb_peek (file, modified[1]));
+  /* Whoever has one lets go of it. */
+  g_assert_false (banyan_thumb_is_of (thumb, file, modified[1], SIDE));
   banyan_thumb_let_go (thumb);
   banyan_thumbs_forget ();
   banyan_thumbs_set_where (BANYAN_THUMBS_ALWAYS);
