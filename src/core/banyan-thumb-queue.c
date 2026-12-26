@@ -26,9 +26,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include <glib/gstdio.h>
-
 #include "banyan-mounts.h"
+#include "banyan-scrap.h"
 
 #define AT_ONCE_LOOK 4
 #define AT_ONCE_MAKE 4
@@ -65,6 +64,7 @@ typedef struct
   guint wait_id;   /* RESTS: for that; MAKES: for the end of its time */
   char **program;  /* the words of its command */
   char *dir;       /* where the program puts what it makes */
+  gboolean good;   /* it said that it has made it */
   GSubprocess *process;
 } Job;
 
@@ -180,18 +180,16 @@ programs_find (const char *type)
 
 /* The jobs */
 
-/* Its program has ended, or never begun. */
+/* Its program has ended, or never begun. What that has written a thread has taken away already, unless Banyan is on its
+ * way out. */
 static void
 job_tidy (Job *job)
 {
   g_autofree char *dir = g_steal_pointer (&job->dir);
-  g_autofree char *made = dir != NULL ? g_build_filename (dir, "thumb.png", NULL) : NULL;
 
   g_clear_object (&job->process);
-  if (dir == NULL)
-    return;
-  g_unlink (made);
-  g_rmdir (dir);
+  if (dir != NULL)
+    banyan_scrap_dir (dir);
 }
 
 static void
@@ -280,7 +278,8 @@ typedef struct
   int side;
   BanyanThumbsWhere where;
   BanyanThumbDecode decode;
-  char *made; /* what the thumbnailer was to write; NULL: none has run */
+  char *dir;     /* where the thumbnailer was to write; NULL: none has run */
+  gboolean good; /* it said that it has */
   gint64 expected; /* the time of the file when that was begun */
 
   GObject *thumb;
@@ -296,7 +295,7 @@ errand_free (Errand *errand)
   job_unref (errand->job);
   g_object_unref (errand->file);
   g_strfreev (errand->program);
-  g_free (errand->made);
+  g_free (errand->dir);
   g_free (errand);
 }
 
@@ -319,7 +318,8 @@ errand_start (Job *job, GTaskThreadFunc func, GAsyncReadyCallback done)
   errand->side = job->side;
   errand->where = job->queue->where;
   errand->decode = job->queue->decode;
-  errand->made = job->dir != NULL ? g_build_filename (job->dir, "thumb.png", NULL) : NULL;
+  errand->dir = g_strdup (job->dir);
+  errand->good = job->good;
   errand->expected = job->modified;
   g_task_set_priority (task, G_PRIORITY_DEFAULT_IDLE);
   g_task_set_task_data (task, errand, errand_give_back);
@@ -390,28 +390,25 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_task_return_boolean (task, TRUE);
 }
 
-/* What the program made becomes the thumbnail of the file as it was before, if it still is that. */
+/* What the program made becomes the thumbnail of the file as it was before, if it still is that. Whatever else it has left
+ * goes, and what one has left that failed. */
 static void
 take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
 {
   Errand *errand = data;
   g_autoptr (GFileInfo) info = file_look (errand);
   g_autofree char *uri = g_file_get_uri (errand->file);
-  g_autoptr (GMappedFile) made = NULL;
-  g_autoptr (GBytes) bytes = NULL, png = NULL;
+  g_autofree char *made = g_build_filename (errand->dir, "thumb.png", NULL);
+  g_autoptr (GBytes) png = NULL;
   g_autoptr (GError) error = NULL;
 
-  if (info != NULL && errand->modified == errand->expected)
-    made = g_mapped_file_new (errand->made, FALSE, NULL);
-  if (made != NULL && g_mapped_file_get_length (made) > 0)
-    {
-      bytes = g_mapped_file_get_bytes (made);
-      png = banyan_thumb_clean (bytes);
-      if (png != NULL)
-        errand->thumb = errand->decode (png, errand->side);
-      if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, banyan_thumb_size_for (errand->side), png, &error))
-        g_debug ("thumbnail not kept: %s", error->message);
-    }
+  if (errand->good && info != NULL && errand->modified == errand->expected)
+    png = banyan_thumb_take (made);
+  if (png != NULL)
+    errand->thumb = errand->decode (png, errand->side);
+  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, banyan_thumb_size_for (errand->side), png, &error))
+    g_debug ("thumbnail not kept: %s", error->message);
+  banyan_scrap_dir (errand->dir);
   g_task_return_boolean (task, TRUE);
 }
 
@@ -578,14 +575,10 @@ made (GObject *source, GAsyncResult *result, gpointer data)
     {
       job->queue->n_making--;
       g_clear_handle_id (&job->wait_id, g_source_remove);
-      if (good)
-        {
-          job->step = TAKES;
-          job->queue->n_looking++;
-          errand_start (job, take_thread, taken);
-        }
-      else
-        job_fail (job);
+      job->good = good;
+      job->step = TAKES;
+      job->queue->n_looking++;
+      errand_start (job, take_thread, taken);
     }
   job_unref (job);
 }

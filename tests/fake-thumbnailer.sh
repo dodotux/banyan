@@ -15,6 +15,14 @@ slow) sleep 0.3; cp "$FAKE_PNG" "$2" ;;
 big) cp "$FAKE_PNG.big" "$2" ;;
 garbage) echo garbage >"$2" ;;
 nothing) ;;
+pipe) mkfifo "$2" ;;
+link) ln -s "$FAKE_PNG" "$2" ;;
+folder) mkdir -p "$2/below" ;;
+litter) echo part >"$2.part"; mkdir -p "${2%/*}/a/b"; echo part >"${2%/*}/a/b/part"; cp "$FAKE_PNG" "$2" ;;
+litterhang) echo part >"$2.part"; exec sleep 60 ;;
+goeson) # what it has begun writes on for a while when it is killed itself
+	(i=0; while [ "$i" -lt 300 ]; do echo part >"$2.$i"; i=$((i + 1)); done) 2>/dev/null &
+	echo "pid $$" >>"$BWRAP_LOG"; exec sleep 60 ;;
 crash) kill -s KILL $$ ;;
 hang) echo "pid $$" >>"$BWRAP_LOG"; exec sleep 60 ;;
 esac

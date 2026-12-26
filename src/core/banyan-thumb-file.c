@@ -227,15 +227,15 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const char *text_
   return NULL;
 }
 
-/* What is in the file at PATH; NULL: nothing that may be a thumbnail. */
+/* What is in the file at PATH, opened with FLAGS too; NULL: nothing that may be a thumbnail. */
 static GByteArray *
-file_read (const char *path)
+file_read (const char *path, int flags)
 {
   g_autoptr (GByteArray) data = NULL;
   struct stat status;
   gsize got = 0;
   /* A pipe somebody put there must hold nobody up. */
-  int fd = open (path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  int fd = open (path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | flags);
 
   if (fd < 0)
     return NULL;
@@ -274,7 +274,7 @@ banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
     {
       Expected expected = { uri, modified, FALSE, FALSE };
       g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
-      g_autoptr (GByteArray) data = file_read (path);
+      g_autoptr (GByteArray) data = file_read (path, 0);
       GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL, 0) : NULL;
 
       if (png != NULL)
@@ -283,14 +283,15 @@ banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
   return NULL;
 }
 
-/* The picture of PNG alone, which may be decoded; NULL: it is no thumbnail. */
+/* The picture alone of the PNG a thumbnailer has left at PATH, which may be decoded; NULL: it is no thumbnail. The file
+ * may have got the better of the program that looked into it: what is there may be a link out of its sandbox, a pipe, or
+ * a file that is made shorter while it is read. */
 GBytes *
-banyan_thumb_clean (GBytes *png)
+banyan_thumb_take (const char *path)
 {
   Expected anything = { NULL, 0, FALSE, FALSE };
-  gsize length;
-  const guint8 *data = g_bytes_get_data (png, &length);
-  GByteArray *clean = length <= MOST_BYTES ? png_dup (data, length, &anything, NULL, 0) : NULL;
+  g_autoptr (GByteArray) data = file_read (path, O_NOFOLLOW);
+  GByteArray *clean = data != NULL ? png_dup (data->data, data->len, &anything, NULL, 0) : NULL;
 
   return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
 }

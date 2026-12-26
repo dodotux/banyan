@@ -276,7 +276,7 @@ test_first (void)
 static void
 test_bad (void)
 {
-  static const char *const bad[] = { "crash", "nothing", "garbage", "big", "hang" };
+  static const char *const bad[] = { "crash", "nothing", "garbage", "big", "hang", "pipe", "link", "folder", "litterhang" };
   g_autoptr (GFile) good = file_new ("fine.jpg", "good fine", 60);
 
   for (guint i = 0; i < G_N_ELEMENTS (bad); i++)
@@ -294,6 +294,15 @@ test_bad (void)
       g_assert_true (has_thumb (file));
     }
   g_assert_true (has_thumb (good));
+}
+
+/* What it writes beside the thumbnail goes with the folder: end() looks. */
+static void
+test_litter (void)
+{
+  g_autoptr (GFile) file = file_new ("litter.jpg", "litter litter", 60);
+
+  g_assert_true (has_thumb (file));
 }
 
 static void
@@ -419,6 +428,22 @@ test_left (void)
   queue = banyan_thumb_queue_new (decode);
 }
 
+/* Killed, a program may have left another one that is not gone at once. */
+static void
+test_left_writing (void)
+{
+  g_autoptr (GFile) file = file_new ("goeson.jpg", "goeson goeson", 60);
+  g_autoptr (GDir) dir = NULL;
+  Wait wait;
+
+  ask (&wait, file, FALSE);
+  while (n_lines ("pid") == 0)
+    g_main_context_iteration (NULL, FALSE);
+  /* Here it is that end() looks. */
+  dir = g_dir_open (temporary, 0, NULL);
+  g_assert_nonnull (g_dir_read_name (dir));
+}
+
 static void
 run (gconstpointer data)
 {
@@ -457,7 +482,8 @@ main (int argc, char **argv)
       g_printerr ("test-thumb-queue: TESTS_DIR is to be the folder tests/\n");
       return 2;
     }
-  top = g_dir_make_tmp ("banyan-queue.XXXXXX", NULL);
+  /* Not by g_get_tmp_dir(), which would remember a folder before it is given another one below. */
+  top = g_mkdtemp (g_build_filename (g_getenv ("TMPDIR") != NULL ? g_getenv ("TMPDIR") : "/tmp", "banyan-queue.XXXXXX", NULL));
   log_path = g_build_filename (top, "log", NULL);
   files = g_build_filename (top, "files", NULL);
   temporary = g_build_filename (top, "tmp", NULL);
@@ -497,12 +523,14 @@ main (int argc, char **argv)
   ADD ("many", test_many);
   ADD ("first", test_first);
   ADD ("bad", test_bad);
+  ADD ("litter", test_litter);
   ADD ("nobody", test_nobody);
   ADD ("where", test_where);
   ADD ("no-sandbox", test_no_sandbox);
   ADD ("rest", test_rest);
   ADD ("changed-meanwhile", test_changed_meanwhile);
   ADD ("left", test_left);
+  ADD ("left-writing", test_left_writing);
   status = g_test_run ();
   clean = g_strdup_printf ("rm -rf '%s'", top);
   if (system (clean) != 0)
