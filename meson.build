@@ -26,6 +26,7 @@ gtk = dependency('gtk4', version: '>= 4.14')
 subdir('data')
 
 core_lib = static_library('banyan-core',
+  'src/core/banyan-about.c',
   'src/core/banyan-bookmarks.c',
   'src/core/banyan-disks.c',
   'src/core/banyan-file.c',
