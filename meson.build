@@ -5,6 +5,7 @@
 #   src/core/     the model of a folder: GIO only, no display; the desktop will use it too
 #   src/ui/       widgets shared with the desktop
 #   src/manager/  the program
+#   src/thumbnailer/  makes the thumbnails of JPEG files, a program of its own
 # core and ui see no header of the manager: each is given only the directories it may include.
 project('banyan', 'c',
   version: '0.1.0',
@@ -80,5 +81,16 @@ banyan = executable('banyan',
   'src/manager/banyan-window.c',
   dependencies: ui,
   install: true)
+
+# Without it another thumbnailer of the system takes these files.
+jpeg = dependency('libjpeg', required: get_option('jpeg-thumbnailer'))
+png = dependency('libpng', version: '>= 1.6', required: get_option('jpeg-thumbnailer'))
+if jpeg.found() and png.found()
+  thumbnailer = executable('banyan-thumbnailer', 'src/thumbnailer/banyan-thumbnailer.c', dependencies: [jpeg, png],
+    install: true, install_dir: get_option('libexecdir'))
+  configure_file(input: 'src/thumbnailer/banyan.thumbnailer.in', output: 'banyan.thumbnailer',
+    configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-thumbnailer'},
+    install_dir: get_option('datadir') / 'thumbnailers')
+endif
 
 subdir('tests')

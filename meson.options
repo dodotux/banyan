@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+option('jpeg-thumbnailer', type: 'feature', value: 'auto',
+  description: 'banyan-thumbnailer, the thumbnails of JPEG files in a fraction of the memory (libjpeg, libpng)')

@@ -3,7 +3,7 @@
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
 # how wide the columns are, thumb-file on the thumbnails all programs share, thumb-queue on
-# who makes them, room on who gives way in a narrow window, places on what the sidebar offers,
+# who makes them, jpeg on banyan-thumbnailer, room on who gives way in a narrow window, places on what the sidebar offers,
 # bookmarks on how those of the user are written,
 # look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
@@ -35,6 +35,10 @@ test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies:
 # With a thumbnailer that has a second, not twenty.
 test('thumb-queue', executable('test-thumb-queue', 'test-thumb-queue.c', '../src/core/banyan-thumb-queue.c', c_args: '-DMAKE_SEC=1',
     dependencies: core), protocol: 'tap', args: ['--tap', '-k'], env: ['TESTS_DIR=' + meson.current_source_dir()], timeout: 60)
+if jpeg.found() and png.found()
+  test('jpeg', executable('test-jpeg', 'test-jpeg.c', dependencies: [gio, jpeg, png]), args: ['--tap', '-k'], protocol: 'tap',
+    env: ['THUMBNAILER=' + thumbnailer.full_path(), 'ASAN_OPTIONS=exitcode=99'], depends: thumbnailer, timeout: 90)
+endif
 test('places', executable('test-places', 'test-places.c', 'fake-disks.c', dependencies: core),
   protocol: 'tap', args: ['--tap'], env: ['GSETTINGS_SCHEMA_DIR=' + schema_dir])
 

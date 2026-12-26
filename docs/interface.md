@@ -86,7 +86,7 @@ the arrows and the paging are always drawn by our own code, in one look.
 | Process | What it does with the content of files | When it crashes |
 |---|---|---|
 | `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
-| a thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
+| `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
 | `banyan-preview` | the frame, paging, the arrows; shows pictures, text, sound and video itself; documents through plugins | the preview window closes; Banyan goes on |
 | a plugin (`dodo-preview-pdf`, …) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
 
@@ -236,6 +236,10 @@ They are those all programs of the user share, the thumbnail specification of fr
   name after it; of two that take a type the one whose name comes first). A type nobody takes, and a file whose
   thumbnailer crashes, takes longer than 20 s or writes no thumbnail, has the icon of its type; such a file is not tried
   again until it is changed or Banyan is started anew. They are read once, when the first thumbnail is to be made.
+- **JPEG files have one of ours**, `<libexecdir>/banyan-thumbnailer INPUT OUTPUT SIZE`, with its
+  `<datadir>/thumbnailers/banyan.thumbnailer`: any program that goes by such files may use it. It takes a few MiB for a
+  photo, and turns it as the camera was held. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
+  one takes these files.
 - **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, without its name, and one empty folder
   to write to. Without `bwrap` none are made, and those that are there are shown.
 - **Only for what is wanted now**, up to 4 at a time and never more than half the processors. A file changed less
