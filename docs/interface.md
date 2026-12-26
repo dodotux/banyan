@@ -248,7 +248,8 @@ They are those all programs of the user share, the thumbnail specification of fr
   does for a smaller one.
 - **How many are kept**: those in sight, and 8 MiB of those that were, for the way back, until the folder is left; no
   more than 32 MiB in all, beyond which files have the icon of their type. One that is larger than its place on the screen
-  is kept as large as that, in steps of 64 pixels from 256 on.
+  is kept as large as that, in steps of 64 pixels from 256 on. When icons change their size, a file has the thumbnail it had
+  until the one for its new size is there.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,

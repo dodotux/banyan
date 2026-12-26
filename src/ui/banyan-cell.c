@@ -40,6 +40,7 @@ struct _BanyanCell
   BanyanFile *file;
   gulong changed_id;
   BanyanThumb *thumb; /* NULL: the file has its icon */
+  GdkTexture *meanwhile; /* until that has come: another one of the file as it is now; NULL: none is in memory */
   BanyanLook *look; /* owned with the listing and its other cells */
 };
 
@@ -79,6 +80,8 @@ draw_picture (BanyanCell *self, GtkSnapshot *snapshot, int size, int x, int y, i
   graphene_rect_t there = GRAPHENE_RECT_INIT ((float) x, (float) y, (float) size, (float) size);
   int width, height;
 
+  if (texture == NULL)
+    texture = self->meanwhile;
   if (texture != NULL && banyan_look_thumb (self->look, &width, &height))
     {
       GdkRGBA color;
@@ -251,8 +254,16 @@ banyan_cell_measure (GtkWidget *widget, GtkOrientation orientation, int for_size
 }
 
 static void
+cell_drop_thumb (BanyanCell *self)
+{
+  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
+  g_clear_object (&self->meanwhile);
+}
+
+static void
 thumb_came (gpointer data)
 {
+  g_clear_object (&BANYAN_CELL (data)->meanwhile);
   gtk_widget_queue_draw (GTK_WIDGET (data));
 }
 
@@ -269,13 +280,15 @@ thumb_pixels (GtkWidget *widget, int width, int height)
   return height > THUMB_LARGE ? pixels : MIN (256, pixels);
 }
 
-/* Holds the thumbnail the file has now, if it is in sight and may have one, and no other. */
+/* Holds the thumbnail the file has now, if it is in sight and may have one, and no other. LOOK: the file is the same, and how
+ * it is shown is not. */
 static void
-cell_follow_thumb (BanyanCell *self)
+cell_follow_thumb (BanyanCell *self, gboolean look)
 {
   const BanyanDetails *details = self->file != NULL ? banyan_file_get_details (self->file) : NULL;
   int width, height, pixels = 0;
   g_autoptr (GFile) location = NULL;
+  BanyanThumb *before = self->thumb;
 
   /* Nobody makes one of a text, which has the icon of its kind without a question; nor of nothing. */
   if (details != NULL && details->size > 0 && banyan_look_thumb (self->look, &width, &height)
@@ -287,26 +300,41 @@ cell_follow_thumb (BanyanCell *self)
           && !g_str_has_prefix (banyan_type_of_name (banyan_file_get_name (self->file), kind), "text/"))
         pixels = thumb_pixels (GTK_WIDGET (self), width, height);
     }
-  if (self->thumb != NULL && pixels > 0 && banyan_thumb_is_of (self->thumb, details->modified, pixels))
+  if (!look && self->thumb != NULL && pixels > 0 && banyan_thumb_is_of (self->thumb, details->modified, pixels))
     return;
-  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
   if (pixels == 0)
-    return;
+    {
+      cell_drop_thumb (self);
+      return;
+    }
   location = banyan_cell_dup_location (self);
   self->thumb = banyan_thumb_hold (location, details->modified, pixels, FALSE, thumb_came, self);
+  /* In another size there may be one already. That before is let go of after this, or it would not be. */
+  if (!look || self->thumb == NULL || banyan_thumb_get_texture (self->thumb) != NULL)
+    g_clear_object (&self->meanwhile);
+  if (self->thumb != NULL && banyan_thumb_get_texture (self->thumb) == NULL)
+    {
+      GdkTexture *other = banyan_thumb_peek (location, details->modified);
+
+      if (other != NULL)
+        g_set_object (&self->meanwhile, other);
+    }
+  if (self->meanwhile != NULL)
+    g_debug ("'%s' as it was", banyan_file_get_name (self->file));
+  g_clear_pointer (&before, banyan_thumb_let_go);
 }
 
 static void
 banyan_cell_map (GtkWidget *widget)
 {
   GTK_WIDGET_CLASS (banyan_cell_parent_class)->map (widget);
-  cell_follow_thumb (BANYAN_CELL (widget));
+  cell_follow_thumb (BANYAN_CELL (widget), FALSE);
 }
 
 static void
 banyan_cell_unmap (GtkWidget *widget)
 {
-  g_clear_pointer (&BANYAN_CELL (widget)->thumb, banyan_thumb_let_go);
+  cell_drop_thumb (BANYAN_CELL (widget));
   GTK_WIDGET_CLASS (banyan_cell_parent_class)->unmap (widget);
 }
 
@@ -327,7 +355,7 @@ banyan_cell_update (BanyanCell *self)
 
       gtk_list_item_set_accessible_description (self->item, fields != NULL ? fields : "");
     }
-  cell_follow_thumb (self);
+  cell_follow_thumb (self, FALSE);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
@@ -336,7 +364,7 @@ cell_let_go (BanyanCell *self)
 {
   if (self->file == NULL)
     return;
-  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
+  cell_drop_thumb (self);
   g_clear_signal_handler (&self->changed_id, self->file);
   banyan_folder_drop_details (self->folder, self->file);
   g_clear_object (&self->file);
@@ -390,8 +418,7 @@ banyan_cell_look_changed (BanyanCell *self)
   g_return_if_fail (BANYAN_IS_CELL (self));
 
   cell_space (self);
-  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
-  cell_follow_thumb (self);
+  cell_follow_thumb (self, TRUE);
   gtk_widget_queue_resize (GTK_WIDGET (self));
 }
 
