@@ -258,7 +258,7 @@ They are those all programs of the user share, the thumbnail specification of fr
   `TryExec`, `MimeType`; looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, where a file hides those of the same
   name after it; of two that take a type the one whose name comes first). A type nobody takes, and a file whose
   thumbnailer crashes, takes longer than 20 s or writes no thumbnail, has the icon of its type; such a file is not tried
-  again until it is changed or Banyan is started anew. They are read once, when the first thumbnail is to be made.
+  again for ten minutes, unless it is changed. They are read once, when the first thumbnail is to be made.
 - **JPEG files have one of ours**, `<libexecdir>/banyan-thumbnailer INPUT OUTPUT SIZE`, with its
   `<datadir>/thumbnailers/banyan.thumbnailer`: any program that goes by such files may use it. It takes a few MiB for a
   photo, and turns it as the camera was held. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another

@@ -16,6 +16,7 @@ G_BEGIN_DECLS
   G_FILE_ATTRIBUTE_STANDARD_ICON "," G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
   G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC
 
+gint64 banyan_modified_from_info (GFileInfo *info);
 gboolean banyan_details_from_info (BanyanDetails *details, GFileInfo *info);
 void banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *order);
 void banyan_facts_fit (BanyanFacts *facts, const char *name, const BanyanOrder *order);

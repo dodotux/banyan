@@ -99,7 +99,8 @@ banyan_mounts_is_remote (const BanyanMounts *self, dev_t device)
 {
   static const char *const remote[] = {
     "nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs", "afs", "ceph", "9p", "davfs", "fuse.sshfs", "fuse.gvfsd-fuse", "fuse.rclone",
-    "fuse.glusterfs", "fuse.s3fs", "fuse.curlftpfs", "fuse.davfs2", NULL,
+    "fuse.glusterfs", "fuse.s3fs", "fuse.curlftpfs", "fuse.davfs2", "fuse.gcsfuse", "fuse.goofys", "fuse.juicefs",
+    "fuse.google-drive-ocamlfuse", "fuse.onedriver", "fuse.ceph-fuse", "fuse.kio-fuse", "lustre", "beegfs", NULL,
   };
   g_autofree char *number = g_strdup_printf ("%u:%u", major (device), minor (device));
 

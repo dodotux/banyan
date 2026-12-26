@@ -34,8 +34,8 @@ endforeach
 test('side-drop', executable('test-side-drop', 'test-side-drop.c', '../src/manager/banyan-side-drop.c',
     include_directories: '../src/manager', dependencies: core), protocol: 'tap', args: ['--tap'])
 test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
-# With a thumbnailer that has a second, not twenty.
-test('thumb-queue', executable('test-thumb-queue', 'test-thumb-queue.c', '../src/core/banyan-thumb-queue.c', c_args: '-DMAKE_SEC=1',
+# With a thumbnailer that has a second, not twenty, and three until one that failed is tried again, not ten minutes.
+test('thumb-queue', executable('test-thumb-queue', 'test-thumb-queue.c', '../src/core/banyan-thumb-queue.c', c_args: ['-DMAKE_SEC=1', '-DFAILED_SEC=3'],
     dependencies: core), protocol: 'tap', args: ['--tap', '-k'], env: ['TESTS_DIR=' + meson.current_source_dir()], timeout: 60)
 if jpeg.found() and png.found()
   test('jpeg', executable('test-jpeg', 'test-jpeg.c', dependencies: [gio, jpeg, png]), args: ['--tap', '-k'], protocol: 'tap',

@@ -54,8 +54,9 @@ kind_of_type (GFileType type)
     }
 }
 
-static gint64
-modified_from_info (GFileInfo *info)
+/* When it was changed, in microseconds since the epoch, or the farthest time that fits. */
+gint64
+banyan_modified_from_info (GFileInfo *info)
 {
   /* Times before 1970 are negative in there. */
   gint64 seconds = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
@@ -84,7 +85,7 @@ banyan_details_from_info (BanyanDetails *details, GFileInfo *info)
       details->type = g_intern_string (words);
     }
   details->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  details->modified = modified_from_info (info);
+  details->modified = banyan_modified_from_info (info);
   return TRUE;
 }
 
@@ -96,7 +97,7 @@ banyan_facts_from_info (BanyanFacts *facts, GFileInfo *info, const BanyanOrder *
   if (!banyan_order_needs_facts (order))
     return;
   facts->size = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  facts->modified = modified_from_info (info);
+  facts->modified = banyan_modified_from_info (info);
 }
 
 /* All the FACTS of NAME become those ORDER compares. */

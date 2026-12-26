@@ -12,7 +12,8 @@
  *           MAKE_SEC;
  *   take    a thread checks what was made, keeps it and hands it out.
  * A file that was changed a moment ago may still be written: it is looked at again once it has rested. One that no
- * thumbnail could be made of is remembered and not tried again until it is changed.
+ * thumbnail could be made of is remembered and not tried again until it is changed, or for FAILED_SEC: it may have been
+ * no fault of the file, but of a disk that was full.
  *
  * Asking twice for the same costs nothing more. What nobody waits for any more is taken out of the queue; a program
  * that runs by then comes to its end, for its work is kept. None outlives this object. Nothing runs when nothing is
@@ -23,17 +24,22 @@
  */
 #include "banyan-thumb-queue.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "banyan-mounts.h"
+#include "banyan-reader.h"
 #include "banyan-scrap.h"
 
 #define AT_ONCE_LOOK 4
 #define AT_ONCE_MAKE 4
 #ifndef MAKE_SEC /* tests have no time for that */
 #define MAKE_SEC 20
+#endif
+#ifndef FAILED_SEC
+#define FAILED_SEC (10 * 60)
 #endif
 /* A file has rested when it was not changed for so long. */
 #define REST_MSEC 2000
@@ -93,8 +99,15 @@ struct _BanyanThumbQueue
   guint n_looking;
   guint n_making;
   guint most_making;
-  GHashTable *failed; /* address -> the time of the file no thumbnail could be made of */
+  GHashTable *failed; /* address -> Failed */
 };
+
+/* No thumbnail could be made of a file. */
+typedef struct
+{
+  gint64 modified; /* as it was then */
+  gint64 until;    /* so long it is not tried again, by the clock of the machine */
+} Failed;
 
 G_DEFINE_FINAL_TYPE (BanyanThumbQueue, banyan_thumb_queue, G_TYPE_OBJECT)
 
@@ -267,12 +280,12 @@ static void
 job_fail (Job *job)
 {
   BanyanThumbQueue *self = job->queue;
-  gint64 *modified = g_new (gint64, 1);
+  Failed *failed = g_new (Failed, 1);
 
   if (g_hash_table_size (self->failed) >= MOST_FAILED)
     g_hash_table_remove_all (self->failed);
-  *modified = job->modified;
-  g_hash_table_replace (self->failed, g_file_get_uri (job->file), modified);
+  *failed = (Failed) { job->modified, g_get_monotonic_time () + (gint64) FAILED_SEC * G_USEC_PER_SEC };
+  g_hash_table_replace (self->failed, g_file_get_uri (job->file), failed);
   job_end (job, NULL);
 }
 
@@ -364,9 +377,22 @@ file_look (Errand *errand)
         return NULL;
     }
   errand->bytes = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  errand->modified = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED) * G_USEC_PER_SEC
-                     + g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
+  errand->modified = banyan_modified_from_info (info);
   return errand->modified >= 0 ? g_steal_pointer (&info) : NULL;
+}
+
+/* Whether PATH leads into the folder of the thumbnails, by whatever way. */
+static gboolean
+is_thumbnail (const char *path)
+{
+  g_autofree char *cache = g_build_filename (g_get_user_cache_dir (), "thumbnails", NULL);
+  char *there = realpath (path, NULL), *folder = realpath (cache, NULL);
+  gsize length = folder != NULL ? strlen (folder) : 0;
+  gboolean is = there != NULL && folder != NULL && strncmp (there, folder, length) == 0 && there[length] == '/';
+
+  free (there);
+  free (folder);
+  return is;
 }
 
 static void
@@ -376,7 +402,6 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_autoptr (GFileInfo) info = file_look (errand);
   g_autofree char *uri = g_file_get_uri (errand->file);
   g_autofree char *path = g_file_get_path (errand->file);
-  g_autofree char *cache = g_build_filename (g_get_user_cache_dir (), "thumbnails", "", NULL);
   g_autoptr (GBytes) png = NULL;
   const char *type;
 
@@ -386,7 +411,7 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
     errand->thumb = errand->decode (png, errand->side);
   type = info != NULL ? g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE) : NULL;
   /* Thumbnails of thumbnails would have no end. */
-  if (type != NULL && errand->thumb == NULL && path != NULL && !g_str_has_prefix (path, cache))
+  if (type != NULL && errand->thumb == NULL && path != NULL && !is_thumbnail (path))
     {
       g_autofree char *mime = g_content_type_get_mime_type (type);
       gint64 age = (g_get_real_time () - errand->modified) / 1000;
@@ -451,7 +476,7 @@ looked (GObject *source, GAsyncResult *result, gpointer data)
   Job *job = errand->job;
   BanyanThumbQueue *self = job->queue;
   g_autofree char *uri = NULL;
-  const gint64 *failed;
+  const Failed *failed;
 
   if (self == NULL)
     return;
@@ -460,7 +485,7 @@ looked (GObject *source, GAsyncResult *result, gpointer data)
   uri = g_file_get_uri (job->file);
   failed = g_hash_table_lookup (self->failed, uri);
   if (job->asks->len == 0 || errand->thumb != NULL || errand->program == NULL
-      || (failed != NULL && *failed == job->modified))
+      || (failed != NULL && failed->modified == job->modified && g_get_monotonic_time () < failed->until))
     {
       job_end (job, errand->thumb);
       return;

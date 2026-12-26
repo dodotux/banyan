@@ -309,6 +309,39 @@ test_bad (void)
   g_assert_true (has_thumb (good));
 }
 
+/* It may have been the fault of something else: once that is over the file has its thumbnail, if not at once. */
+static void
+test_again (void)
+{
+  g_autoptr (GFile) file = file_new ("again.jpg", "good again", 60);
+  g_autofree char *png = g_strdup (g_getenv ("FAKE_PNG"));
+
+  g_setenv ("FAKE_PNG", "/none", TRUE);
+  g_assert_false (has_thumb (file));
+  g_setenv ("FAKE_PNG", png, TRUE);
+  g_assert_false (has_thumb (file));
+  g_assert_cmpuint (n_lines ("run"), ==, 1);
+  g_usleep (3 * G_USEC_PER_SEC);
+  g_assert_true (has_thumb (file));
+}
+
+/* A time that does not fit in microseconds; not every file system keeps it. */
+static void
+test_far (void)
+{
+  g_autoptr (GFile) file = file_new ("far.jpg", "good far", 60);
+  struct timespec times[2] = { { 0, UTIME_OMIT }, { G_GINT64_CONSTANT (9000000000000000), 0 } };
+  struct stat its;
+
+  if (utimensat (AT_FDCWD, g_file_peek_path (file), times, 0) != 0 || fstatat (AT_FDCWD, g_file_peek_path (file), &its, 0) != 0
+      || its.st_mtim.tv_sec != times[1].tv_sec)
+    {
+      g_test_skip ("the file system keeps no such time");
+      return;
+    }
+  g_assert_true (has_thumb (file));
+}
+
 /* What it writes beside the thumbnail goes with the folder: end() looks. */
 static void
 test_litter (void)
@@ -326,7 +359,7 @@ test_nobody (void)
   g_autoptr (GFile) none = g_file_get_child (text, "none.jpg");
   g_autoptr (GFile) folder = g_file_new_for_path (files);
   g_autofree char *cached = g_build_filename (g_get_user_cache_dir (), "thumbnails", "large", "0.jpg", NULL);
-  g_autofree char *dir = g_path_get_dirname (cached);
+  g_autofree char *dir = g_path_get_dirname (cached), *way = NULL;
   g_autoptr (GFile) thumbnail = g_file_new_for_path (cached);
   struct utimbuf times = { 1, 1 };
 
@@ -338,6 +371,13 @@ test_nobody (void)
   g_assert_true (g_file_set_contents (cached, "good cached", -1, NULL));
   g_assert_cmpint (utime (cached, &times), ==, 0);
   g_assert_false (has_thumb (thumbnail));
+  /* Nor by another way there. */
+  way = g_build_filename (files, "way", NULL);
+  g_assert_cmpint (symlink (dir, way), ==, 0);
+  g_object_unref (thumbnail);
+  thumbnail = g_file_new_build_filename (way, "0.jpg", NULL);
+  g_assert_false (has_thumb (thumbnail));
+  g_unlink (way);
   g_unlink (cached);
   g_assert_cmpuint (n_lines ("run"), ==, 0);
 }
@@ -363,8 +403,13 @@ test_where (void)
   banyan_thumb_queue_set_where (queue, BANYAN_THUMBS_ALWAYS);
   g_assert_true (has_thumb (file));
   g_assert_true (has_thumb (here));
-  /* A disk of the computer that comes by the same way. */
+  /* Other kinds of them. */
   banyan_thumb_queue_set_where (queue, BANYAN_THUMBS_LOCAL);
+  g_assert_true (g_file_set_contents (mounts, "23 22 0:999 / /far rw - fuse.gcsfuse bucket rw\n", -1, NULL));
+  g_object_unref (file);
+  file = file_new ("remote/another.jpg", "good another", 60);
+  g_assert_false (has_thumb (file));
+  /* A disk of the computer that comes by the same way. */
   g_assert_true (g_file_set_contents (mounts, "23 22 0:999 / /near rw - fuseblk /dev/y rw\n", -1, NULL));
   g_assert_true (has_thumb (file));
   g_clear_pointer (&mounts, g_free);
@@ -535,6 +580,8 @@ main (int argc, char **argv)
   ADD ("many", test_many);
   ADD ("first", test_first);
   ADD ("bad", test_bad);
+  ADD ("again", test_again);
+  ADD ("far", test_far);
   ADD ("litter", test_litter);
   ADD ("nobody", test_nobody);
   ADD ("where", test_where);
