@@ -62,6 +62,8 @@ made() {
 go() { from_here; ctrl l; wtype -s 80 "$1" -k Return -s 30; }
 gsettings set org.dodotux.banyan sidebar false
 gsettings set org.dodotux.banyan view icons
+# Large ones: a thumbnailer for each of many small ones would take the processors from the tests beside this one.
+gsettings set $view/icons/ icon-size 128
 before=0
 
 start "$bin" "$h/texts"
@@ -69,11 +71,11 @@ expect "a folder of texts" "folder 'texts' ready"
 made "asks nobody" 0 0
 go "~/pics"
 expect "a folder of pictures: the first one has a thumbnail" "thumbnail of '$h/pics/p0001.jpg'"
-# Eight in a row, and five or six rows in 1280 by 720.
-made "those in sight are made, and no others" 32 64
+# Five in a row, and three or four rows in the window.
+made "those in sight are made, and no others" 12 25
 from_here; key End
 expect "at its end the last one has" "thumbnail of '$h/pics/p1000.jpg'"
-made "with those beside it, and none on the way" 32 64
+made "with those beside it, and none on the way" 11 25
 from_here; key Home; sleep 0.6
 refuse "back at the beginning they are there" "thumbnail of"
 made "without being made again" 0 0
