@@ -19,6 +19,11 @@
 #                together in the columns
 #   list-100k, icons-100k   the same with 100 000 files, beyond that
 #   switched     what is left after the view of a window has changed sixty times
+#   thumbs       what the thumbnails add of the pictures in sight, 256 by 192 pixels each, to a window with icons
+#   after-thumbs   what is left of them, and of all it took to have them, once the user has gone to another folder:
+#                beyond what the same way from a folder of texts leaves
+#   preview      what the preview pane adds, with a picture
+#   after-preview  what is left of it when it was hidden again
 #   again        what malloc has given out more after the fifteenth visit to 100 000 files than after the fifth
 #                (in-use.c): a leak shows here, as each visit adds to it. What a process weighs still grows then
 #                by the holes in its heap. Not in budget.tsv: AGAIN_KB at most
@@ -46,7 +51,7 @@
 # a window that stands still for STALL_MS. An architecture with no numbers is said to be NOT compared.
 # To accept a growth, put the printed lines into tests/budget.tsv and say in the commit what it buys.
 #
-# Usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE [NUMBERS]
+# Usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE NEW_PNG [NUMBERS]
 #        NUMBERS: the file to compare with (default: tests/budget.tsv)
 # Exit: 0 within the budget, 1 over it, 2 could not measure, 77 skipped (a tool is missing, outside CI).
 set -eu
@@ -55,18 +60,19 @@ export GLIBC_TUNABLES=glibc.malloc.hugetlb=0
 SLACK=600
 STALL_MS=100
 AGAIN_KB=200
-usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE [NUMBERS]" >&2; exit 2; }
-[ "$#" = 4 ] || [ "$#" = 5 ] || usage
-for p in "$1" "$2" "$3" "$4"; do [ -x "$p" ] || usage; done
+usage() { echo "budget.sh: usage: tests/budget.sh BANYAN BUDGET_EMPTY BUDGET_STALL IN_USE NEW_PNG [NUMBERS]" >&2; exit 2; }
+[ "$#" = 5 ] || [ "$#" = 6 ] || usage
+for p in "$1" "$2" "$3" "$4" "$5"; do [ -x "$p" ] || usage; done
 full() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bin=$(full "$1")
 empty=$(full "$2")
 stall=$(full "$3")
 in_use=$(full "$4")
+new_png=$(full "$5")
 export empty stall in_use
 me=budget.sh
 here=$(cd "$(dirname "$0")" && pwd)
-numbers=${5:-$here/budget.tsv}
+numbers=${6:-$here/budget.tsv}
 [ -f "$numbers" ] || { echo "budget.sh: no file $numbers" >&2; exit 2; }
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
@@ -99,6 +105,15 @@ fill "$home/100k" 100000
 mkdir -p "$home/xdg/again/100k"
 : >"$home/xdg/again/last"
 fill "$home/xdg/again/100k" 100000
+
+# Pictures, whose thumbnails tests/fake-thumbnailer.sh makes before anything is measured.
+mkdir -p "$home/xdg/pics" "$home/.local/share/thumbnailers"
+for i in $(seq -w 1 250); do echo "good p$i" >"$home/xdg/pics/p$i.jpg"; done
+touch -d 2026-01-02 "$home"/xdg/pics/*
+printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;\n' "$here" \
+	>"$home/.local/share/thumbnailers/a-fake.thumbnailer"
+export BWRAP_LOG="$work/thumbs.log" FAKE_PNG="$work/fake.png" PATH="$here/fake-bwrap:$PATH"
+"$new_png" "$FAKE_PNG" 256 192 || { echo "budget.sh: cannot make a picture" >&2; exit 2; }
 
 # What runs inside the session: "STATE NUMBER" lines in $w/numbers.
 cat >"$work/session.sh" <<'SESSION'
@@ -183,6 +198,27 @@ for run in 1 2 3; do
 	stop
 	gsettings reset org.dodotux.banyan view
 done
+pics=$w/home/xdg/pics
+gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/icons/ icon-size 128
+leave() {
+	: >"$w/out"; wtype -s 50 -M ctrl -k l -m ctrl -s 50; wtype -s 80 "~/9" -k Return -s 30
+	wait_for "folder '9' ready"; sleep 1.5
+}
+for run in 0 1 2 3; do
+	gsettings set org.dodotux.banyan view icons
+	start "$bin" "$w/home/five/1/2/3/4"; wait_for "folder '4' ready"; sleep 1.5; [ "$run" = 0 ] || uss no-thumbs
+	leave; [ "$run" = 0 ] || uss out-texts
+	stop
+	start "$bin" "$pics"; wait_for "thumbnail of '$pics/p001.jpg'"; sleep 1.5
+	if [ "$run" = 0 ]; then sleep 1.5; else uss in-thumbs; fi
+	leave; [ "$run" = 0 ] || uss out-thumbs
+	stop
+	gsettings reset org.dodotux.banyan view
+	start "$bin" "$pics/p001.jpg"; wait_for "selected 'p001.jpg'"; sleep 1.5; [ "$run" = 0 ] || uss no-preview
+	gsettings set org.dodotux.banyan preview-pane true; wait_for "preview has a picture"; sleep 1.5; [ "$run" = 0 ] || uss in-preview
+	gsettings set org.dodotux.banyan preview-pane false; wait_for "preview gone"; sleep 1.5; [ "$run" = 0 ] || uss out-preview
+	stop
+done
 : >"$w/in-use"
 start env LD_PRELOAD="$in_use" BANYAN_IN_USE="$w/in-use" "$bin" "$w/home/xdg/again"
 wait_for "folder 'again' ready"; sleep 0.5
@@ -198,7 +234,7 @@ stop
 labwc --exit
 SESSION
 
-run_session 360 "$work/session.sh" && lrc=0 || lrc=$?
+run_session 420 "$work/session.sh" && lrc=0 || lrc=$?
 if [ ! -f "$work/done" ]; then
 	echo "budget.sh: measured nothing: $(cat "$work/failed" 2>/dev/null || echo "the session did not finish (labwc exit $lrc)")" >&2
 	tail -n 10 "$work/labwc.log" "$work/out" >&2
@@ -250,6 +286,11 @@ judge icons $(($(median in-icons) - empty_kb)) 6144
 judge list-100k $(($(median in-list-100k) - $(median in-list))) 35840
 judge icons-100k $(($(median in-icons-100k) - $(median in-icons))) 35840
 judge switched $(($(median switched) - $(median unswitched))) 1024
+judge thumbs $(($(median in-thumbs) - $(median no-thumbs))) 12288
+judge after-thumbs $(($(median out-thumbs) - $(median out-texts))) 1024
+judge preview $(($(median in-preview) - $(median no-preview))) 8192
+# The widgets, and what the first picture takes once: its threads and the reader of PNG. Shown and hidden again it stays there.
+judge after-preview $(($(median out-preview) - $(median no-preview))) 1536
 t=$(awk '$1 == "again" { print $2 }' "$work/numbers")
 case $t in '' | *[!0-9-]*) echo "budget.sh: no number for again" >&2; exit 2 ;; esac
 if [ "$t" -le "$AGAIN_KB" ]; then ok "again: $t KiB more in use after ten more visits to 100 000 files, limit $AGAIN_KB"
