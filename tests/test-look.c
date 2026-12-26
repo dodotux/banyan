@@ -89,11 +89,11 @@ test_tiles (void)
 
   g_assert_cmpint (banyan_look_icon (look), ==, 64);
   g_assert_cmpint (banyan_look_emblem (look), ==, 20);
-  g_assert_cmpint (banyan_look_tile (look), ==, 112);
-  g_assert_cmpuint (banyan_look_seen (look, 1120), ==, 10);
-  g_assert_cmpuint (banyan_look_seen (look, 1119), ==, 9);
-  look->spacing = 28;
-  g_assert_cmpuint (banyan_look_seen (look, 1120), ==, 8);
+  g_assert_cmpint (banyan_look_tile (look), ==, 96);
+  g_assert_cmpuint (banyan_look_seen (look, 960), ==, 10);
+  g_assert_cmpuint (banyan_look_seen (look, 959), ==, 9);
+  look->spacing = 24;
+  g_assert_cmpuint (banyan_look_seen (look, 960), ==, 8);
   look->icon_size = 128;
   g_assert_cmpint (banyan_look_emblem (look), ==, 44);
   g_assert_cmpuint (banyan_look_seen (look, 100), ==, 1);

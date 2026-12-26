@@ -825,11 +825,21 @@ void
 banyan_listing_set_room (BanyanListing *self, int width)
 {
   guint seen;
+  int wide;
 
   self->room = width;
   if (self->look->kind != BANYAN_LOOK_ICONS)
     return;
   seen = banyan_look_seen (self->look, width - 2 * GRID_PAD);
+  wide = (width - 2 * GRID_PAD) / (int) seen - self->look->spacing;
+  if (wide != self->look->wide)
+    {
+      self->look->wide = wide;
+      /* Their names may need more lines, or less. */
+      for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+        if (BANYAN_IS_CELL (gtk_widget_get_first_child (row)))
+          gtk_widget_queue_resize (gtk_widget_get_first_child (row));
+    }
   if (gtk_grid_view_get_max_columns (GTK_GRID_VIEW (self->view)) == seen)
     return;
   gtk_grid_view_set_max_columns (GTK_GRID_VIEW (self->view), seen);

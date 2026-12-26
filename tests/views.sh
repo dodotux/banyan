@@ -225,6 +225,8 @@ of_view() {
 	expect "$view: which leaves it" "left, scrolled to "
 	far=$(tail -n "+$((mark + 1))" "$w/out" | sed -n 's/.*left, scrolled to //p' | head -n 1)
 	[ "$far" -gt 100000 ] || fail "$view: and does not scroll it: $far"
+	# 11112 rows of icons of 64, each with a name of one line: 80 pixels and that line.
+	[ "$view" = list ] || [ $(((far + 520) / 11112)) -le 100 ] || fail "a row of short names is as high as one of long ones: $(((far + 520) / 11112))"
 	go "~/many"
 	expect "$view: back there" "folder 'many' ready: 100000 files"
 	from_here; key End
@@ -238,11 +240,11 @@ of_view() {
 	sleep 0.3
 }
 
-# Below the bar (33): the names of the fields (28) and rows of 24, or eight icons in a row.
+# Below the bar (33): the names of the fields (28) and rows of 24, or nine icons in a row.
 # Between two icons 4 pixels are left; between the rows of a list nothing is, and the click selects.
 case $view in
 list) gap_x=400 gap_y=300 gap_says="selected 'file "; of_view 2 60 101 ;;
-icons) gap_x=125 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
+icons) gap_x=112 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
 esac
 
 of_list() {
@@ -294,7 +296,7 @@ sleep 0.3; refuse "and it stays so" "fields 332 150 56 400"
 }
 
 of_icons() {
-expect "a row of icons" "8 in a row"
+expect "a row of icons" "9 in a row"
 sleep 0.3; from_here; one_click 800 90
 expect "a click after the last one selects nothing" "selected nothing"
 sleep 0.3; from_here; key Home Right

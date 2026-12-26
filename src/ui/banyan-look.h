@@ -48,6 +48,7 @@ typedef struct
   int row_height; /* of a column and of the list */
   int icon_size; /* and these two in the grid of icons */
   int spacing;
+  int wide; /* how wide an icon and its name are, which share the room; 0: not known, as wide as they are at least */
   int own[BANYAN_N_FIELDS]; /* how wide each field is to be; that of the name is what is left */
 } BanyanLook;
 

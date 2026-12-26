@@ -212,7 +212,7 @@ line for every key from the first day.
 - **A click where no file is** selects nothing, in any view; with Ctrl or Shift it changes nothing. Below the files of a
   column it closes the columns after that one, a step for "back"; after the last column it closes none.
 - **The icons** stand as many in a row as there is room for, each with up to two lines of its name; a longer one is
-  cut in the middle. A file that has a thumbnail is shown with it, as high as an icon and up to 28 pixels wider; any
+  cut in the middle. A row is as high as its names need. A file that has a thumbnail is shown with it, as high as an icon and up to 28 pixels wider; any
   other with the icon of its type.
 - **The list** has thumbnails in rows of 36 pixels and more, where one can tell what is on them. A click on the name of a field
   sorts by it, another one turns the order round. The edge before a field is dragged to make it wider or narrower,

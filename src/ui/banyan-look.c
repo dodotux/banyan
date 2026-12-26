@@ -10,8 +10,8 @@
 
 static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 88, [BANYAN_FIELD_TYPE] = 150 };
 
-/* Beside a large icon, for the words below it. */
-#define TILE_SIDES 48
+/* Beside a large icon, for the words below it: most names of folders fit below the smallest. */
+#define TILE_SIDES 32
 
 /* As it is until the user drags its edge. */
 int

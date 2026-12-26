@@ -20,9 +20,9 @@
 #define CHEVRON 12
 #define NAME_MIN 40
 /* Of a large icon: above it and below its name, between the two, beside the name, and the lines that has. */
-#define TILE_PAD 8
-#define TILE_GAP 6
-#define TILE_SIDE 6
+#define TILE_PAD 4
+#define TILE_GAP 4
+#define TILE_SIDE 3
 #define TILE_LINES 2
 /* Icons beyond this size are for looking at pictures. */
 #define THUMB_LARGE 128
@@ -39,6 +39,7 @@ struct _BanyanCell
   BanyanFolder *folder;
   BanyanFile *file;
   gulong changed_id;
+  guint name; /* the hash of what it is called: below an icon another name may need another height */
   BanyanThumb *thumb; /* NULL: the file has its icon */
   GdkTexture *meanwhile; /* until that has come: another one of the file as it is now; NULL: none is in memory */
   BanyanLook *look; /* owned with the listing and its other cells */
@@ -133,18 +134,13 @@ draw_fields (BanyanCell *self, GtkSnapshot *snapshot, const int *widths, const G
     }
 }
 
-/* A large icon, and below it up to two lines of the name. */
-static void
-draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
+/* The name of the file below a large icon, in up to two lines, where the icon and the name have so much WIDTH. */
+static PangoLayout *
+tile_name (BanyanCell *self, int width)
 {
-  GtkWidget *widget = GTK_WIDGET (self);
-  int width = gtk_widget_get_width (widget), size = banyan_look_icon (self->look), x = (width - size) / 2;
   g_autofree char *name = banyan_file_dup_display_name (self->file);
-  g_autoptr (PangoLayout) layout = gtk_widget_create_pango_layout (widget, name);
-  GdkRGBA color;
+  PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), name);
 
-  draw_picture (self, snapshot, size, x, TILE_PAD, banyan_look_emblem (self->look), 0);
-  gtk_widget_get_color (widget, &color);
   pango_layout_set_single_paragraph_mode (layout, TRUE);
   pango_layout_set_width (layout, MAX (0, width - 2 * TILE_SIDE) * PANGO_SCALE);
   /* A name may be one long word, and its end tells files apart. */
@@ -152,21 +148,39 @@ draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
   pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_MIDDLE);
   pango_layout_set_height (layout, -TILE_LINES);
   pango_layout_set_alignment (layout, PANGO_ALIGN_CENTER);
+  return layout;
+}
+
+static void
+draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
+{
+  GtkWidget *widget = GTK_WIDGET (self);
+  int width = gtk_widget_get_width (widget), size = banyan_look_icon (self->look), x = (width - size) / 2;
+  g_autoptr (PangoLayout) layout = tile_name (self, width);
+  GdkRGBA color;
+
+  draw_picture (self, snapshot, size, x, TILE_PAD, banyan_look_emblem (self->look), 0);
+  gtk_widget_get_color (widget, &color);
   gtk_snapshot_save (snapshot);
   gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (TILE_SIDE, (float) (TILE_PAD + size + TILE_GAP)));
   gtk_snapshot_append_layout (snapshot, layout, &color);
   gtk_snapshot_restore (snapshot);
 }
 
+/* A row of icons is as high as the longest of its names needs: of short ones none keeps room for a second line. The width is
+ * that of the look: to ask GTK for a height for every width would cost a KiB for each icon. */
 static int
 tile_height (BanyanCell *self)
 {
-  PangoContext *context = gtk_widget_get_pango_context (GTK_WIDGET (self));
-  PangoFontMetrics *metrics = pango_context_get_metrics (context, NULL, NULL);
-  int line = PANGO_PIXELS_CEIL (pango_font_metrics_get_height (metrics));
+  int words = 0;
 
-  pango_font_metrics_unref (metrics);
-  return TILE_PAD + banyan_look_icon (self->look) + TILE_GAP + TILE_LINES * line + TILE_PAD;
+  if (self->file != NULL)
+    {
+      g_autoptr (PangoLayout) layout = tile_name (self, MAX (self->look->wide, banyan_look_tile (self->look)));
+
+      pango_layout_get_pixel_size (layout, NULL, &words);
+    }
+  return TILE_PAD + banyan_look_icon (self->look) + TILE_GAP + words + TILE_PAD;
 }
 
 /* What is left between two large icons lies outside of both. */
@@ -354,6 +368,11 @@ banyan_cell_update (BanyanCell *self)
       g_autofree char *fields = self->file != NULL ? g_strjoin (", ", modified, size, type, NULL) : NULL;
 
       gtk_list_item_set_accessible_description (self->item, fields != NULL ? fields : "");
+    }
+  if (self->look->kind == BANYAN_LOOK_ICONS && name != NULL && self->name != g_str_hash (name))
+    {
+      self->name = g_str_hash (name);
+      gtk_widget_queue_resize (GTK_WIDGET (self));
     }
   cell_follow_thumb (self, FALSE);
   gtk_widget_queue_draw (GTK_WIDGET (self));
