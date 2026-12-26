@@ -207,6 +207,8 @@ line for every key from the first day.
   same file selected (the columns open it beside, when it is a folder): that is no step for "back". Until the user
   does something in it, any other view shows the same place too, and the one before is as it was. Each window has its own view.
 - **In the list and among icons** a click selects, a double click goes into a folder or opens a file.
+- **A click where no file is** selects nothing, in any view; with Ctrl or Shift it changes nothing. Below the files of a
+  column it closes the columns after that one, a step for "back"; after the last column it closes none.
 - **The icons** stand as many in a row as there is room for, each with up to two lines of its name; a longer one is
   cut in the middle. A file that has a thumbnail is shown with it, as high as an icon and up to 28 pixels wider; any
   other with the icon of its type.

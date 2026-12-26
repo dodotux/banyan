@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The views that show one folder at a time, the open one: the list and the icons. A click selects, a double click or
+ * The views that show one folder at a time, the open one: the list and the icons. A click selects, or where no file is
+ * selects nothing, a double click or
  * Enter goes into a folder or opens a file, Backspace goes to the folder above. Where the way to the folder begins
  * is kept, for the path and for the view that comes after this one.
  *
@@ -309,11 +310,16 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
 }
 
 static void
-single_pressed (BanyanSingle *self)
+single_pressed (BanyanSingle *self, int n_press, double x, double y, GtkEventController *controller)
 {
+  BanyanListing *listing;
+
   self->by_key = FALSE;
-  if (self->listing != NULL)
-    banyan_listing_end_name (self->listing);
+  if (self->listing == NULL)
+    return;
+  banyan_listing_end_name (self->listing);
+  if (banyan_grip_is_empty_at (GTK_WIDGET (self), controller, x, y, &listing) && listing == self->listing)
+    banyan_listing_unselect (listing);
 }
 
 /* The view */

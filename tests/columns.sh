@@ -8,10 +8,10 @@
 # back, past the first column too; an empty, a closed and a missing folder say so, and "Try Again" looks
 # once more; a folder that gets another name stays open under it, one that is deleted closes; an arrow held
 # down over 300 folders reads few of them; there are never more than 16 columns; their widths follow the
-# window; and the settings of the view are read by an open window.
+# window; a click where no file is selects nothing, and the columns after it close; and the settings of the view are
+# read by an open window.
 #
-# Not seen here: how it looks, and the mouse, which wtype does not have (dragging an edge: the arithmetic
-# is in tests/test-widths.c).
+# Not seen here: how it looks, and dragging an edge (the arithmetic is in tests/test-widths.c).
 #
 # Usage: tests/columns.sh BANYAN   BANYAN: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
@@ -23,6 +23,7 @@ me=columns.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
+also=wlrctl
 need_session
 work=$(mktemp -d "${TMPDIR:-/tmp}/banyan-columns.XXXXXX") || { echo "columns.sh: cannot make a work directory" >&2; exit 2; }
 trap 'chmod -R u+rwx "$work"; rm -rf "$work"' EXIT
@@ -33,18 +34,20 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 home=$work/home
 mkdir -p "$home/t/a/b/c" "$home/t/closed" "$home/t/empty" "$home/t/hidden-only" "$home/.hidden/in" "$home/many" \
-	"$home/deep/1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18" "$home/.config/labwc"
+	"$home/click/in" "$home/click/none" "$home/deep/1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18" "$home/.config/labwc"
 : >"$home/t/hidden-only/.x"
 : >"$home/t/a/b/file"
+: >"$home/click/in/f1"
 chmod 000 "$home/t/closed"
 (cd "$home/many" && seq -f 'folder %03g' 300 | tr '\n' '\0' | xargs -0 mkdir)
-# Super+1 and Super+2 make the window narrow and wide.
+# Super+1 and Super+2 make the window narrow and wide; Super+3 puts a wide one into the corner of the screen.
 cat >"$home/.config/labwc/rc.xml" <<'XML'
 <labwc_config>
   <keyboard>
     <default/>
     <keybind key="W-1"><action name="ResizeTo" width="500" height="400"/></keybind>
     <keybind key="W-2"><action name="ResizeTo" width="1200" height="600"/></keybind>
+    <keybind key="W-3"><action name="ResizeTo" width="1200" height="600"/><action name="MoveTo" x="0" y="0"/></keybind>
   </keyboard>
 </labwc_config>
 XML
@@ -149,6 +152,31 @@ from_here; super 1
 expect "a narrow window shows two columns" "room 498: 249 249"
 from_here; super 2
 expect "a wide one shows four" "room 1198: 300 300 299 299"
+finish_window
+
+# Columns of 300 pixels: Home, click, in, and nothing after 900.
+one_click() { point "$1" "$2"; click; sleep 0.3; }
+click_with() { wtype -M "$1" -s 900 -m "$1" & sleep 0.3; one_click "$2" "$3"; wait $!; }
+start "$bin" "$w/home/click/in/f1"
+expect "three columns" "columns 'Home/click/in'" "selected 'f1'"
+super 3; sleep 0.5
+from_here; one_click 1050 400
+expect "a click after the last column selects nothing in that" "selected nothing" "status ''"
+refuse "and closes none" "columns '"
+key Home; sleep 0.2
+from_here; click_with ctrl 450 500; click_with shift 450 500; one_click 450 47
+refuse "below the files of a column, with Ctrl or Shift, or on its heading nothing is changed" "columns '"
+refuse "nor selected" "selected"
+from_here; one_click 450 500
+expect "without them those after it close" "columns 'Home/click'" "selected nothing" "active 'click'"
+from_here; wtype -s 50 -M alt -k Left -m alt -s 30
+expect "back opens them" "columns 'Home/click/in'"
+sleep 0.4; from_here; key Down
+expect "and the keys are where the click was; a folder with nothing in it" "columns 'Home/click/none'" "says 'Folder is empty'"
+sleep 0.3; from_here; one_click 750 300
+expect "a click there brings the keys" "active 'none'"
+from_here; one_click 150 500
+expect "in the first column" "columns 'Home'" "active 'Home'"
 finish_window
 
 start "$bin" "$w/home/deep/1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18"

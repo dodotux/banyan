@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * What can be done with a folder that a view shows, whichever view it is: it can be dragged to the sidebar, and
- * the right button or a key asks for its menu.
+ * the right button or a key asks for its menu. And where in a view a click selects nothing.
  */
 #include "banyan-grip.h"
 #include "banyan-cell.h"
@@ -75,6 +75,32 @@ banyan_grip_menu_key (GtkWidget *view)
       || banyan_cell_get_file (BANYAN_CELL (cell)) == NULL || !banyan_file_is_folder (banyan_cell_get_file (BANYAN_CELL (cell))))
     return FALSE;
   open_menu (view, BANYAN_CELL (cell), place.origin.x + 24, place.origin.y + place.size.height);
+  return TRUE;
+}
+
+/* Whether a click of CONTROLLER at X, Y is one that selects nothing: neither a file is there nor anything else that has a
+ * use for it, and no key is held that would add to what is selected. LISTING: whose files are there; NULL: nobody's. */
+gboolean
+banyan_grip_is_empty_at (GtkWidget *view, GtkEventController *controller, double x, double y, BanyanListing **listing)
+{
+  GdkModifierType state = gtk_event_controller_get_current_event_state (controller);
+  GtkWidget *before = NULL;
+
+  *listing = NULL;
+  if ((state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) != 0)
+    return FALSE;
+  for (GtkWidget *widget = gtk_widget_pick (view, x, y, GTK_PICK_DEFAULT); widget != NULL && widget != view;
+       before = widget, widget = gtk_widget_get_parent (widget))
+    {
+      if (BANYAN_IS_CELL (widget) || BANYAN_IS_CELL (gtk_widget_get_first_child (widget)) || GTK_IS_BUTTON (widget)
+          || GTK_IS_SCROLLBAR (widget))
+        return FALSE;
+      if (!BANYAN_IS_LISTING (widget))
+        continue;
+      *listing = BANYAN_LISTING (widget);
+      /* The heading stands above the stack of the files. */
+      return before == NULL || GTK_IS_STACK (before);
+    }
   return TRUE;
 }
 

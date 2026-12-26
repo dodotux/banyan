@@ -862,6 +862,18 @@ banyan_listing_select (BanyanListing *self, const char *name)
   self->placing = FALSE;
 }
 
+/* The user wants nothing to be selected, and the keys to come here; the list stays where it is. */
+void
+banyan_listing_unselect (BanyanListing *self)
+{
+  banyan_listing_take_focus_back (self);
+  /* Nor what is still awaited. */
+  g_clear_pointer (&self->select, g_free);
+  self->select_first = FALSE;
+  g_debug ("selected nothing");
+  gtk_selection_model_unselect_all (self->selection);
+}
+
 /* When nothing is selected, selects the FIRST file or the one with the focus: that is the first at the
  * start, and the next one after what was selected is gone. FALSE: something is selected, or there is no file. */
 gboolean

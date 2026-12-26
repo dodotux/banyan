@@ -8,6 +8,9 @@
  * A column knows the record of the folder it shows in the column before it, so a folder that gets another
  * name stays open under the new one.
  *
+ * A click below the files of a column selects nothing there, and by the same rule what is after it closes; after the last
+ * column it means the files of that one.
+ *
  * The user is in the deepest folder; the keys go to the active column, the one with the focus.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
@@ -900,11 +903,17 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
 }
 
 static void
-columns_pressed (BanyanColumns *self)
+columns_pressed (BanyanColumns *self, int n_press, double x, double y, GtkEventController *controller)
 {
+  BanyanListing *column;
+
   self->by_key = FALSE;
-  if (self->chain->len > 0)
-    banyan_listing_end_name (column_at (self, self->active));
+  if (self->chain->len == 0)
+    return;
+  banyan_listing_end_name (column_at (self, self->active));
+  if (edge_at (self, x) >= 0 || !banyan_grip_is_empty_at (GTK_WIDGET (self), controller, x, y, &column))
+    return;
+  banyan_listing_unselect (column != NULL ? column : column_at (self, (int) self->chain->len - 1));
 }
 
 /* The view */

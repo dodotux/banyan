@@ -5,7 +5,8 @@
 # A view that shows one folder at a time, against docs/interface.md ("The views", "Keys"): in a session of its
 # own (tests/session.sh), by banyan's debug lines and with a mouse (tests/pointer.c). For either of them: it is
 # chosen by its key and by its button in the toolbar, keeps the open folder and the selected file, and the columns
-# after it are as they were; a click selects, a double click and Enter go into a folder and open a file, Backspace
+# after it are as they were; a click selects, one where
+# no file is selects nothing, a double click and Enter go into a folder and open a file, Backspace
 # goes to the folder above; "back" goes past a change of the view; a folder that gets another name goes on under
 # it, one that cannot be read says why; hidden files, a link to a folder, a large folder. The view belongs to its
 # window, and the next window begins with it. Of the list, the names of its fields: a click sorts, an edge is
@@ -60,6 +61,8 @@ go() { from_here; ctrl l; wtype -s 80 "$1" -k Return -s 30; }
 back() { wtype -s 50 -M alt -k Left -m alt -s 30; }
 at() { "$pointer" 1280 720 to "$1" "$2" wait 60; }
 one_click() { "$pointer" 1280 720 to "$1" "$2" wait 60 down up wait 60; }
+# MODIFIER X Y: a click with that key held.
+click_with() { wtype -M "$1" -s 900 -m "$1" & sleep 0.3; one_click "$2" "$3"; wait $!; }
 two_clicks() { "$pointer" 1280 720 to "$1" "$2" wait 60 down up wait 40 down up wait 60; }
 gsettings set org.dodotux.banyan sidebar false
 
@@ -88,6 +91,14 @@ of_view() {
 	expect "$view: a click selects" "selected 'b'"
 	sleep 0.6
 	refuse "$view: and opens nothing" "path 'Home/isles/b'"
+	from_here; click_with ctrl 400 500; click_with shift 400 500
+	refuse "$view: a click below the files changes nothing with Ctrl or Shift" "selected"
+	from_here; one_click 400 500
+	expect "$view: without them it selects nothing" "selected nothing" "status ''"
+	refuse "$view: and leads nowhere" "path '"
+	from_here; key Down
+	expect "$view: the keys go on from the file that was selected" "selected '"
+	key Home; sleep 0.2
 	from_here; two_clicks "$x" "$y"
 	expect "$view: a double click goes into a folder" "path 'Home/isles/b'" "says 'Folder is empty'"
 	sleep 0.2; from_here; key BackSpace
@@ -152,6 +163,16 @@ of_view() {
 	expect "$view: a large folder" "folder 'many' ready: 100000 files"
 	from_here; key End
 	expect "$view: to its end" "selected 'file 100000'"
+	sleep 0.3; from_here; one_click "$gap_x" "$gap_y"
+	expect "$view: a click between the files of a long list" "$gap_says"
+	sleep 0.2; from_here; go "~/isles"
+	expect "$view: which leaves it" "left, scrolled to "
+	far=$(tail -n "+$((mark + 1))" "$w/out" | sed -n 's/.*left, scrolled to //p' | head -n 1)
+	[ "$far" -gt 100000 ] || fail "$view: and does not scroll it: $far"
+	go "~/many"
+	expect "$view: back there" "folder 'many' ready: 100000 files"
+	from_here; key End
+	expect "$view: at its end" "selected 'file 100000'"
 	from_here; ctrl 3
 	expect "$view: which the columns show" "folder 'many' ready"
 	sleep 0.6; from_here; ctrl "$number"
@@ -162,7 +183,11 @@ of_view() {
 }
 
 # Below the bar (33): the names of the fields (28) and rows of 24, or eight icons in a row.
-case $view in list) of_view 2 60 101 ;; icons) of_view 1 180 90 ;; esac
+# Between two icons 4 pixels are left; between the rows of a list nothing is, and the click selects.
+case $view in
+list) gap_x=400 gap_y=300 gap_says="selected 'file "; of_view 2 60 101 ;;
+icons) gap_x=125 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
+esac
 
 of_list() {
 grep -qF "fields 550 150 88 150" "$w/out" || fail "widths that make no sense are not taken"
@@ -211,6 +236,8 @@ sleep 0.3; refuse "and it stays so" "fields 332 150 56 400"
 
 of_icons() {
 expect "a row of icons" "8 in a row"
+sleep 0.3; from_here; one_click 800 90
+expect "a click after the last one selects nothing" "selected nothing"
 sleep 0.3; from_here; key Home Right
 expect "the arrows lead to the icon beside" "selected 'b'"
 from_here; key Left

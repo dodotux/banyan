@@ -34,6 +34,7 @@ GtkSelectionModel *banyan_listing_get_selection (BanyanListing *self);
 BanyanFile *banyan_listing_get_selected (BanyanListing *self);
 char *banyan_listing_dup_selected_name (BanyanListing *self);
 void banyan_listing_select (BanyanListing *self, const char *name);
+void banyan_listing_unselect (BanyanListing *self);
 gboolean banyan_listing_select_one (BanyanListing *self, gboolean first);
 gboolean banyan_listing_type (BanyanListing *self, guint keyval);
 void banyan_listing_end_name (BanyanListing *self);
