@@ -116,7 +116,8 @@ banyan_options_new (GSettings *settings, BanyanViewKind view)
     }
   else
     {
-      add_line (box, "_Row height", scale_new (view_settings, "row-height", BANYAN_ROW_HEIGHT_MIN, BANYAN_ROW_HEIGHT_MAX, 1));
+      add_line (box, "_Row height", scale_new (view_settings, "row-height", BANYAN_ROW_HEIGHT_MIN,
+                                               view == BANYAN_VIEW_KIND_LIST ? BANYAN_LIST_ROW_HEIGHT_MAX : BANYAN_ROW_HEIGHT_MAX, 1));
       add_line (box, "_Striped rows", switch_new (view_settings, "striped-rows"));
     }
   if (view == BANYAN_VIEW_KIND_COLUMNS)

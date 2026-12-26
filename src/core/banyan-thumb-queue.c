@@ -520,6 +520,9 @@ job_dup_command (Job *job, const char *bwrap)
   g_strv_builder_add (words, bwrap);
   for (guint i = 0; i < G_N_ELEMENTS (box); i++)
     g_strv_builder_add (words, box[i]);
+  /* A thumbnailer the user has put elsewhere. */
+  if (!g_str_has_prefix (job->program[0], "/usr/") && !g_str_has_prefix (job->program[0], "/bin/"))
+    g_strv_builder_add_many (words, "--ro-bind", job->program[0], job->program[0], NULL);
   g_strv_builder_add_many (words, "--ro-bind", path, inside, "--bind", job->dir, INSIDE "/made", NULL);
   for (guint i = 0; job->program[i] != NULL; i++)
     {

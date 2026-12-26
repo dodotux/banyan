@@ -13,6 +13,7 @@
  */
 #include "banyan-sidebar.h"
 #include "banyan-drag.h"
+#include "banyan-look.h"
 #include "banyan-menu.h"
 #include "banyan-side-row.h"
 #include "banyan-style.h"
@@ -309,7 +310,7 @@ sidebar_update (BanyanSidebar *self)
 {
   g_autoptr (GArray) lines = sidebar_lines (self);
   BanyanSideRow *row = NULL, *focus = row_with_focus (self);
-  int height = g_settings_get_int (self->view_settings, "row-height");
+  int height = MIN (g_settings_get_int (self->view_settings, "row-height"), BANYAN_ROW_HEIGHT_MAX);
   guint at = 0;
 
   for (BanyanSideRow *r = first_row (self); focus != NULL && r != focus; r = next_row (r))

@@ -3,7 +3,7 @@
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
 # how wide the columns are, thumb-file on the thumbnails all programs share, thumb-queue on
-# who makes them, jpeg on banyan-thumbnailer, room on who gives way in a narrow window, places on what the sidebar offers,
+# who makes them, jpeg on banyan-thumbnailer, thumbs on how many of them are kept, room on who gives way in a narrow window, places on what the sidebar offers,
 # bookmarks on how those of the user are written,
 # look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
@@ -76,6 +76,11 @@ foreach view : ['list', 'icons']
 endforeach
 
 test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer, slow_disk], timeout: 180,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
+test('thumbs', executable('test-thumbs', 'test-thumbs.c', dependencies: ui), protocol: 'tap', args: ['--tap', '-k'], timeout: 60)
+new_png = executable('new-png', 'new-png.c', dependencies: gtk)
+test('pictures', sh, args: [files('pictures.sh'), banyan, new_png], timeout: 120,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
 test('menu', sh, args: [files('style.sh'), executable('test-menu', 'test-menu.c', dependencies: ui)], timeout: 60,

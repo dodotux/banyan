@@ -43,8 +43,38 @@ test_icon (void)
   g_assert_cmpint (banyan_look_icon (look), ==, 16);
   look->row_height = 27;
   g_assert_cmpint (banyan_look_icon (look), ==, 20);
-  look->row_height = 32;
+  look->row_height = 35;
   g_assert_cmpint (banyan_look_icon (look), ==, 24);
+  g_assert_cmpint (banyan_look_emblem (look), ==, 12);
+  look->row_height = 36;
+  g_assert_cmpint (banyan_look_icon (look), ==, 32);
+  g_assert_cmpint (banyan_look_emblem (look), ==, 12);
+  look->row_height = 54;
+  g_assert_cmpint (banyan_look_icon (look), ==, 48);
+  g_assert_cmpint (banyan_look_emblem (look), ==, 16);
+  banyan_look_unref (look);
+}
+
+/* Thumbnails: in the list from a row of 36 on, among icons always, in the columns never. */
+static void
+test_thumb (void)
+{
+  BanyanLook *look = banyan_look_new (BANYAN_LOOK_LIST);
+  int width, height;
+
+  look->row_height = 35;
+  g_assert_false (banyan_look_thumb (look, &width, &height));
+  look->row_height = 36;
+  g_assert_true (banyan_look_thumb (look, &width, &height));
+  g_assert_cmpint (width, ==, 32);
+  g_assert_cmpint (height, ==, 32);
+  look->kind = BANYAN_LOOK_COLUMN;
+  g_assert_false (banyan_look_thumb (look, &width, &height));
+  look->kind = BANYAN_LOOK_ICONS;
+  look->icon_size = 48;
+  g_assert_true (banyan_look_thumb (look, &width, &height));
+  g_assert_cmpint (width, ==, 76);
+  g_assert_cmpint (height, ==, 48);
   banyan_look_unref (look);
 }
 
@@ -138,6 +168,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/look/fields", test_fields);
   g_test_add_func ("/look/icon", test_icon);
+  g_test_add_func ("/look/thumb", test_thumb);
   g_test_add_func ("/look/tiles", test_tiles);
   g_test_add_func ("/look/time", test_time);
   g_test_add_func ("/look/file", test_file);

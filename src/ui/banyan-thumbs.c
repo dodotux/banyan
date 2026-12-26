@@ -1,0 +1,262 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * The thumbnails that are shown, one picture for each file and size, whoever holds it. Whoever shows a file holds its
+ * thumbnail as long as it is in sight and no longer. The pictures nobody holds stay for the way back, KEPT_BYTES of
+ * them, until the folder is left; all of them together never take more than MOST_BYTES: beyond that a file has the icon
+ * of its type.
+ *
+ * Files that pass by while a list is scrolled are not asked for: only when nothing new has come into sight for
+ * REST_MSEC. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
+ * that may have one is in sight. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no
+ * interface.
+ */
+#include "banyan-thumbs.h"
+
+#define MOST_BYTES (32 * 1024 * 1024)
+#define KEPT_BYTES (8 * 1024 * 1024)
+#define REST_MSEC 100
+#define CORNER 3
+#define EDGE_OPACITY 0.18F
+
+typedef struct
+{
+  char *key;
+  GFile *file;
+  BanyanThumbSize size;
+  gint64 modified;
+  gboolean first;
+  GPtrArray *holds;     /* BanyanThumb */
+  GdkTexture *texture;  /* NULL: not there yet, or there is none */
+  gsize bytes;
+  BanyanThumbAsk *ask;
+  GList *waits;         /* its place in "waiting"; NULL: it was asked for */
+  guint64 used;
+} Picture;
+
+struct _BanyanThumb
+{
+  Picture *picture;
+  int pixels;
+  BanyanThumbCame came;
+  gpointer data;
+};
+
+static BanyanThumbQueue *queue;
+static BanyanThumbsWhere where = BANYAN_THUMBS_LOCAL;
+static GHashTable *pictures; /* its key -> Picture */
+static GQueue waiting;       /* Picture: to be asked for once nothing new comes into sight */
+static guint rest_id;
+static gsize n_bytes, n_kept_bytes; /* of all of them, and of those nobody holds */
+static guint64 clock_;
+
+static void
+picture_free (gpointer data)
+{
+  Picture *picture = data;
+
+  if (picture->ask != NULL)
+    banyan_thumb_ask_drop (picture->ask);
+  if (picture->waits != NULL)
+    g_queue_delete_link (&waiting, picture->waits);
+  n_bytes -= picture->bytes;
+  if (picture->holds->len == 0)
+    n_kept_bytes -= picture->bytes;
+  g_clear_object (&picture->texture);
+  g_ptr_array_unref (picture->holds);
+  g_object_unref (picture->file);
+  g_free (picture->key);
+  g_free (picture);
+}
+
+/* The one not looked at for the longest time goes first. */
+static void
+make_room (void)
+{
+  while (n_kept_bytes > 0 && (n_kept_bytes > KEPT_BYTES || n_bytes > MOST_BYTES))
+    {
+      GHashTableIter iter;
+      gpointer value;
+      Picture *oldest = NULL;
+
+      g_hash_table_iter_init (&iter, pictures);
+      while (g_hash_table_iter_next (&iter, NULL, &value))
+        if (((Picture *) value)->holds->len == 0 && (oldest == NULL || ((Picture *) value)->used < oldest->used))
+          oldest = value;
+      g_hash_table_remove (pictures, oldest->key);
+    }
+}
+
+static GObject *
+decode (GBytes *png)
+{
+  return (GObject *) gdk_texture_new_from_bytes (png, NULL);
+}
+
+static void
+picture_came (GObject *thumb, gpointer data)
+{
+  Picture *picture = data;
+  g_autoptr (GPtrArray) holds = g_ptr_array_copy (picture->holds, NULL, NULL);
+
+  picture->ask = NULL;
+  if (thumb == NULL)
+    return;
+  picture->texture = GDK_TEXTURE (g_object_ref (thumb));
+  picture->bytes = 4 * (gsize) gdk_texture_get_width (picture->texture) * (gsize) gdk_texture_get_height (picture->texture);
+  n_bytes += picture->bytes;
+  g_debug ("thumbnail of '%s', %" G_GSIZE_FORMAT " KiB in all", g_file_peek_path (picture->file), n_bytes / 1024);
+  make_room ();
+  /* They draw it later, and hold it until then. */
+  for (guint i = 0; i < holds->len; i++)
+    ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
+}
+
+static gboolean
+ask_for_those_in_sight (gpointer data)
+{
+  Picture *picture;
+
+  rest_id = 0;
+  if (queue == NULL)
+    {
+      queue = banyan_thumb_queue_new (decode);
+      banyan_thumb_queue_set_where (queue, where);
+    }
+  while ((picture = g_queue_pop_head (&waiting)) != NULL)
+    {
+      picture->waits = NULL;
+      picture->ask = banyan_thumb_queue_ask (queue, picture->file, picture->size, picture->first, picture_came, picture);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+/* The thumbnail of FILE, as it was changed at MODIFIED, for a place where its longer side has so many PIXELS. CAME is told
+ * when it is there; it may be there at once. FIRST: before all others. NULL: no thumbnail is to be shown. */
+BanyanThumb *
+banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
+{
+  BanyanThumbSize size = banyan_thumb_size_for (pixels);
+  g_autofree char *uri = NULL, *key = NULL;
+  BanyanThumb *self;
+  Picture *picture;
+
+  if (where == BANYAN_THUMBS_NEVER)
+    return NULL;
+  uri = g_file_get_uri (file);
+  key = g_strdup_printf ("%d %" G_GINT64_FORMAT " %s", (int) size, modified, uri);
+  if (pictures == NULL)
+    pictures = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, picture_free);
+  picture = g_hash_table_lookup (pictures, key);
+  if (picture == NULL)
+    {
+      if (n_bytes - n_kept_bytes >= MOST_BYTES)
+        return NULL;
+      picture = g_new0 (Picture, 1);
+      picture->key = g_steal_pointer (&key);
+      picture->file = g_object_ref (file);
+      picture->size = size;
+      picture->modified = modified;
+      picture->first = first;
+      picture->holds = g_ptr_array_new ();
+      g_hash_table_insert (pictures, picture->key, picture);
+      g_queue_push_tail (&waiting, picture);
+      picture->waits = waiting.tail;
+      g_clear_handle_id (&rest_id, g_source_remove);
+      rest_id = g_timeout_add (REST_MSEC, ask_for_those_in_sight, NULL);
+    }
+  else if (picture->holds->len == 0)
+    n_kept_bytes -= picture->bytes;
+  self = g_new (BanyanThumb, 1);
+  *self = (BanyanThumb) { picture, pixels, came, data };
+  g_ptr_array_add (picture->holds, self);
+  return self;
+}
+
+/* What is not there by then is not wanted any more. */
+void
+banyan_thumb_let_go (BanyanThumb *self)
+{
+  Picture *picture = self->picture;
+
+  g_ptr_array_remove_fast (picture->holds, self);
+  g_free (self);
+  if (picture->holds->len > 0)
+    return;
+  n_kept_bytes += picture->bytes;
+  picture->used = ++clock_;
+  if (picture->texture == NULL)
+    g_hash_table_remove (pictures, picture->key);
+  else
+    make_room ();
+}
+
+/* NULL: it is not there, yet or at all. */
+GdkTexture *
+banyan_thumb_get_texture (BanyanThumb *self)
+{
+  return self->picture->texture;
+}
+
+gboolean
+banyan_thumb_is_of (BanyanThumb *self, gint64 modified, int pixels)
+{
+  return self->picture->modified == modified && self->picture->size == banyan_thumb_size_for (pixels);
+}
+
+/* Draws TEXTURE as large as it fits into BOX, in its middle, with a thin edge in COLOR; DRAWN is where it is then. One that
+ * is smaller than the box stays so. */
+void
+banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *color, const graphene_rect_t *box,
+                   graphene_rect_t *drawn)
+{
+  float width = (float) gdk_texture_get_width (texture), height = (float) gdk_texture_get_height (texture);
+  float scale = MIN (1, MIN (box->size.width / width, box->size.height / height));
+  GskRoundedRect edge;
+  GdkRGBA faint = *color;
+
+  width = MAX (1, (float) (int) (width * scale + 0.5F));
+  height = MAX (1, (float) (int) (height * scale + 0.5F));
+  graphene_rect_init (drawn, box->origin.x + (float) (int) ((box->size.width - width) / 2),
+                      box->origin.y + (float) (int) ((box->size.height - height) / 2), width, height);
+  gsk_rounded_rect_init_from_rect (&edge, drawn, MIN (CORNER, MIN (width, height) / 2));
+  faint.alpha *= EDGE_OPACITY;
+  gtk_snapshot_push_rounded_clip (snapshot, &edge);
+  gtk_snapshot_append_scaled_texture (snapshot, texture, GSK_SCALING_FILTER_TRILINEAR, drawn);
+  gtk_snapshot_pop (snapshot);
+  gtk_snapshot_append_border (snapshot, &edge, (const float[]) { 1, 1, 1, 1 }, (const GdkRGBA[]) { faint, faint, faint, faint });
+}
+
+/* Of which files they are shown. Whoever holds one lets go of it and holds it anew. */
+void
+banyan_thumbs_set_where (BanyanThumbsWhere its)
+{
+  where = its;
+  if (queue != NULL)
+    banyan_thumb_queue_set_where (queue, where);
+}
+
+/* The folder is left: those nobody holds go. */
+void
+banyan_thumbs_forget (void)
+{
+  GHashTableIter iter;
+  gpointer value;
+
+  if (pictures == NULL || n_kept_bytes == 0)
+    return;
+  g_hash_table_iter_init (&iter, pictures);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    if (((Picture *) value)->holds->len == 0)
+      g_hash_table_iter_remove (&iter);
+  g_debug ("thumbnails forgotten, %" G_GSIZE_FORMAT " KiB in all", n_bytes / 1024);
+}
+
+/* Banyan ends, and what is still being made with it. */
+void
+banyan_thumbs_finish (void)
+{
+  g_clear_handle_id (&rest_id, g_source_remove);
+  g_clear_pointer (&pictures, g_hash_table_unref);
+  g_clear_object (&queue);
+}

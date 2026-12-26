@@ -161,7 +161,7 @@ gsettings set "$view" column-headings false
 sleep 0.5
 from_here; key Left
 expect "the settings of the view reach an open window" "active '17'"
-if gsettings set "$view" row-height 40 2>/dev/null; then fail "a row of 40 is refused"; fi
+if gsettings set "$view" row-height 57 2>/dev/null; then fail "a row of 57 is refused"; fi
 finish 1
 SESSION
 

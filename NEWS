@@ -25,3 +25,6 @@ Banyan 0.1.0 (not released)
   names of the fields sort the list, and their edges are dragged; the icons have a size and a spacing.
 - In an order by size or time links and folders find their new place when what they lead to is written, or
   something is put into them.
+- Thumbnails among the icons and in the list, from a row of 36 pixels on; a row of the list may be 56 pixels high. They
+  are the ones all programs share, made by the thumbnailers of the system, one process for a file and each in a sandbox.
+  One for JPEG files comes with Banyan. The setting thumbnails says which files have them.

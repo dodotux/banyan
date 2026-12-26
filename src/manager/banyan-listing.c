@@ -14,6 +14,7 @@
 #include "banyan-listing.h"
 #include "banyan-cell.h"
 #include "banyan-header.h"
+#include "banyan-thumbs.h"
 #include "banyan-view.h"
 
 #include <string.h>
@@ -471,7 +472,8 @@ listing_look_changed (BanyanListing *self)
 static void
 listing_take_sizes (BanyanListing *self)
 {
-  self->look->row_height = g_settings_get_int (self->view_settings, "row-height");
+  self->look->row_height = MIN (g_settings_get_int (self->view_settings, "row-height"),
+                                self->look->kind == BANYAN_LOOK_LIST ? BANYAN_LIST_ROW_HEIGHT_MAX : BANYAN_ROW_HEIGHT_MAX);
   self->look->icon_size = g_settings_get_int (self->view_settings, "icon-size");
   self->look->spacing = g_settings_get_int (self->view_settings, "grid-spacing");
 }
@@ -552,6 +554,7 @@ banyan_listing_dispose (GObject *object)
         gtk_list_view_set_model (GTK_LIST_VIEW (self->view), NULL);
       g_clear_object (&self->selection);
       g_clear_object (&self->folder);
+      banyan_thumbs_forget ();
     }
   g_clear_pointer (&self->heading, gtk_widget_unparent);
   g_clear_pointer (&self->stack, gtk_widget_unparent);
@@ -681,6 +684,8 @@ banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSetti
       self->heading = banyan_header_new (settings, self->look, state);
       g_signal_connect_object (self->heading, "resized", G_CALLBACK (listing_look_changed), self, G_CONNECT_SWAPPED);
     }
+  if (kind != BANYAN_LOOK_COLUMN)
+    g_signal_connect_object (settings, "changed::thumbnails", G_CALLBACK (listing_look_changed), self, G_CONNECT_SWAPPED);
   if (self->heading != NULL)
     gtk_widget_set_parent (self->heading, GTK_WIDGET (self));
   listing_add_files (self);

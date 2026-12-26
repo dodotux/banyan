@@ -44,13 +44,30 @@ banyan_look_unref (BanyanLook *self)
   g_rc_box_release (self);
 }
 
+/* What a thumbnail may be wider than the icon in the grid of icons, for most pictures are. */
+#define THUMB_WIDER 28
+/* In a smaller place nobody would know a picture again. */
+#define THUMB_MIN 32
+
 /* The size of the icon. In a row whole steps, as a small icon is sharp only in the sizes it was drawn for. */
 int
 banyan_look_icon (const BanyanLook *self)
 {
   if (self->kind == BANYAN_LOOK_ICONS)
     return self->icon_size;
-  return self->row_height < 27 ? 16 : self->row_height < 31 ? 20 : 24;
+  return self->row_height < 27 ? 16 : self->row_height < 31 ? 20 : self->row_height < 36 ? 24 : self->row_height < 54 ? 32 : 48;
+}
+
+/* The place a thumbnail has instead of the icon; FALSE: there are none in this look. The columns are for the way, and
+ * have icons in any size. */
+gboolean
+banyan_look_thumb (const BanyanLook *self, int *width, int *height)
+{
+  int icon = banyan_look_icon (self);
+
+  *height = icon;
+  *width = self->kind == BANYAN_LOOK_ICONS ? icon + THUMB_WIDER : icon;
+  return self->kind != BANYAN_LOOK_COLUMN && icon >= THUMB_MIN;
 }
 
 /* The size of the sign of a link on it. */
@@ -59,7 +76,7 @@ banyan_look_emblem (const BanyanLook *self)
 {
   int size = banyan_look_icon (self);
 
-  return self->kind == BANYAN_LOOK_ICONS ? (size / 3 + 2) / 4 * 4 : size / 2;
+  return size >= THUMB_MIN ? (size / 3 + 2) / 4 * 4 : size / 2;
 }
 
 /* How wide a large icon is with the words below it, at least. */

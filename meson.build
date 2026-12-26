@@ -47,6 +47,7 @@ ui_lib = static_library('banyan-ui',
   'src/ui/banyan-look.c',
   'src/ui/banyan-menu.c',
   'src/ui/banyan-style.c',
+  'src/ui/banyan-thumbs.c',
   'src/ui/banyan-words.c',
   dependencies: [core, gtk])
 ui = declare_dependency(link_with: ui_lib, include_directories: 'src/ui', dependencies: [core, gtk])

@@ -3,7 +3,8 @@
 /*
  * One file in a listing, in the look the listing gives it: its icon, its name, and a chevron after a folder or
  * the other fields of the list, or a large icon and the name below it. While it shows a file it asks the folder for that file's details, and lets them go
- * with the file.
+ * with the file. While it is in sight it holds the file's thumbnail too, where the look has a place for one: GTK keeps
+ * many more rows than are seen, and takes those out of sight from the screen.
  *
  * It draws all of it itself: a widget for each part costs twice the memory of a row, and GTK keeps two
  * hundred rows for a list. Nothing it draws with is kept; the pictures of icons are shared
@@ -11,6 +12,7 @@
  */
 #include "banyan-cell.h"
 #include "banyan-icons.h"
+#include "banyan-thumbs.h"
 #include "banyan-words.h"
 
 /* Between the icon, the name and the chevron. */
@@ -35,6 +37,7 @@ struct _BanyanCell
   BanyanFolder *folder;
   BanyanFile *file;
   gulong changed_id;
+  BanyanThumb *thumb; /* NULL: the file has its icon */
   BanyanLook *look; /* owned with the listing and its other cells */
 };
 
@@ -62,6 +65,40 @@ draw_text (GtkWidget *widget, GtkSnapshot *snapshot, const char *text, PangoElli
   gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT ((float) x, (float) ((gtk_widget_get_height (widget) - height) / 2)));
   gtk_snapshot_append_layout (snapshot, layout, color);
   gtk_snapshot_restore (snapshot);
+}
+
+/* The picture of the file in the middle of an icon of SIZE at X, Y: its thumbnail, which may be wider than that, or the
+ * icon. LINK: how large the sign of a link is, and how far it stands out. */
+static void
+draw_picture (BanyanCell *self, GtkSnapshot *snapshot, int size, int x, int y, int link, int out)
+{
+  GtkWidget *widget = GTK_WIDGET (self);
+  GdkTexture *texture = self->thumb != NULL ? banyan_thumb_get_texture (self->thumb) : NULL;
+  graphene_rect_t there = GRAPHENE_RECT_INIT ((float) x, (float) y, (float) size, (float) size);
+  int width, height;
+
+  if (texture != NULL && banyan_look_thumb (self->look, &width, &height))
+    {
+      GdkRGBA color;
+
+      gtk_widget_get_color (widget, &color);
+      banyan_thumb_draw (texture, snapshot, &color,
+                         &GRAPHENE_RECT_INIT ((float) x - (float) (width - size) / 2, (float) y, (float) width, (float) height), &there);
+    }
+  else
+    {
+      g_autoptr (GIcon) icon = banyan_file_dup_icon (self->file);
+
+      banyan_icons_draw (widget, snapshot, icon, size, x, y);
+    }
+  if (banyan_kind_is_link (banyan_file_get_kind (self->file)))
+    {
+      g_autoptr (GIcon) emblem = g_themed_icon_new ("emblem-symbolic-link");
+      gboolean from_right = gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL;
+      int left = (int) there.origin.x, right = left + (int) there.size.width, below = (int) (there.origin.y + there.size.height);
+
+      banyan_icons_draw (widget, snapshot, emblem, link, from_right ? left - out : right - link + out, below - link + MAX (0, out - 1));
+    }
 }
 
 /* The fields beside the name; their place is the same in every row, and in the heading. */
@@ -97,20 +134,11 @@ draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
 {
   GtkWidget *widget = GTK_WIDGET (self);
   int width = gtk_widget_get_width (widget), size = banyan_look_icon (self->look), x = (width - size) / 2;
-  g_autoptr (GIcon) icon = banyan_file_dup_icon (self->file);
   g_autofree char *name = banyan_file_dup_display_name (self->file);
   g_autoptr (PangoLayout) layout = gtk_widget_create_pango_layout (widget, name);
   GdkRGBA color;
 
-  banyan_icons_draw (widget, snapshot, icon, size, x, TILE_PAD);
-  if (banyan_kind_is_link (banyan_file_get_kind (self->file)))
-    {
-      g_autoptr (GIcon) emblem = g_themed_icon_new ("emblem-symbolic-link");
-      int sign = banyan_look_emblem (self->look);
-      gboolean from_right = gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL;
-
-      banyan_icons_draw (widget, snapshot, emblem, sign, from_right ? x : x + size - sign, TILE_PAD + size - sign);
-    }
+  draw_picture (self, snapshot, size, x, TILE_PAD, banyan_look_emblem (self->look), 0);
   gtk_widget_get_color (widget, &color);
   pango_layout_set_single_paragraph_mode (layout, TRUE);
   pango_layout_set_width (layout, MAX (0, width - 2 * TILE_SIDE) * PANGO_SCALE);
@@ -161,24 +189,14 @@ draw_row (BanyanCell *self, GtkSnapshot *snapshot)
   int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget);
   int size = banyan_look_icon (self->look), name_x = size + GAP, name_width, widths[BANYAN_N_FIELDS] = { width };
   gboolean list = self->look->kind == BANYAN_LOOK_LIST, chevron;
-  g_autoptr (GIcon) icon = NULL;
   g_autofree char *name = NULL;
   GdkRGBA color;
 
   chevron = !list && banyan_file_is_folder (self->file);
-  icon = banyan_file_dup_icon (self->file);
   name = banyan_file_dup_display_name (self->file);
   gtk_widget_get_color (widget, &color);
 
-  banyan_icons_draw (widget, snapshot, icon, size, from_right ? width - size : 0, (height - size) / 2);
-  if (banyan_kind_is_link (banyan_file_get_kind (self->file)))
-    {
-      g_autoptr (GIcon) emblem = g_themed_icon_new ("emblem-symbolic-link");
-      int x = size / 2 + 3;
-
-      banyan_icons_draw (widget, snapshot, emblem, size / 2, from_right ? width - x - size / 2 : x,
-                         (height - size) / 2 + size / 2 + 2);
-    }
+  draw_picture (self, snapshot, size, from_right ? width - size : 0, (height - size) / 2, banyan_look_emblem (self->look), 3);
 
   /* Both ends of a name tell files apart: the number and the extension are at the end. */
   if (list)
@@ -231,6 +249,65 @@ banyan_cell_measure (GtkWidget *widget, GtkOrientation orientation, int for_size
 }
 
 static void
+thumb_came (gpointer data)
+{
+  gtk_widget_queue_draw (GTK_WIDGET (data));
+}
+
+/* How many pixels of the screen the longer side of most pictures has in a place so high. */
+static int
+thumb_pixels (GtkWidget *widget, int height)
+{
+  GtkNative *native = gtk_widget_get_native (widget);
+  GdkSurface *surface = native != NULL ? gtk_native_get_surface (native) : NULL;
+  double scale = surface != NULL ? gdk_surface_get_scale (surface) : 1;
+
+  /* A larger one than 256 costs four times the memory, for many files at once. */
+  return MIN (256, (int) (height * 4 * scale / 3));
+}
+
+/* Holds the thumbnail the file has now, if it is in sight and may have one, and no other. */
+static void
+cell_follow_thumb (BanyanCell *self)
+{
+  const BanyanDetails *details = self->file != NULL ? banyan_file_get_details (self->file) : NULL;
+  int width, height, pixels = 0;
+  g_autoptr (GFile) location = NULL;
+
+  /* Nobody makes one of a text, which has the icon of its kind without a question; nor of nothing. */
+  if (details != NULL && details->size > 0 && banyan_look_thumb (self->look, &width, &height)
+      && gtk_widget_get_mapped (GTK_WIDGET (self)))
+    {
+      BanyanKind kind = banyan_file_get_kind (self->file);
+
+      if ((kind == BANYAN_KIND_FILE || kind == BANYAN_KIND_LINK_FILE)
+          && !g_str_has_prefix (banyan_type_of_name (banyan_file_get_name (self->file), kind), "text/"))
+        pixels = thumb_pixels (GTK_WIDGET (self), height);
+    }
+  if (self->thumb != NULL && pixels > 0 && banyan_thumb_is_of (self->thumb, details->modified, pixels))
+    return;
+  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
+  if (pixels == 0)
+    return;
+  location = banyan_cell_dup_location (self);
+  self->thumb = banyan_thumb_hold (location, details->modified, pixels, FALSE, thumb_came, self);
+}
+
+static void
+banyan_cell_map (GtkWidget *widget)
+{
+  GTK_WIDGET_CLASS (banyan_cell_parent_class)->map (widget);
+  cell_follow_thumb (BANYAN_CELL (widget));
+}
+
+static void
+banyan_cell_unmap (GtkWidget *widget)
+{
+  g_clear_pointer (&BANYAN_CELL (widget)->thumb, banyan_thumb_let_go);
+  GTK_WIDGET_CLASS (banyan_cell_parent_class)->unmap (widget);
+}
+
+static void
 banyan_cell_update (BanyanCell *self)
 {
   g_autofree char *name = self->file != NULL ? banyan_file_dup_display_name (self->file) : NULL;
@@ -247,6 +324,7 @@ banyan_cell_update (BanyanCell *self)
 
       gtk_list_item_set_accessible_description (self->item, fields != NULL ? fields : "");
     }
+  cell_follow_thumb (self);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
@@ -255,6 +333,7 @@ cell_let_go (BanyanCell *self)
 {
   if (self->file == NULL)
     return;
+  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
   g_clear_signal_handler (&self->changed_id, self->file);
   banyan_folder_drop_details (self->folder, self->file);
   g_clear_object (&self->file);
@@ -301,13 +380,15 @@ banyan_cell_dup_location (BanyanCell *self)
   return g_file_get_child (banyan_folder_get_dir (self->folder), banyan_file_get_name (self->file));
 }
 
-/* The listing has changed the look of all its cells. */
+/* The listing has changed the look of all its cells, or of which files there are thumbnails. */
 void
 banyan_cell_look_changed (BanyanCell *self)
 {
   g_return_if_fail (BANYAN_IS_CELL (self));
 
   cell_space (self);
+  g_clear_pointer (&self->thumb, banyan_thumb_let_go);
+  cell_follow_thumb (self);
   gtk_widget_queue_resize (GTK_WIDGET (self));
 }
 
@@ -335,6 +416,8 @@ banyan_cell_class_init (BanyanCellClass *klass)
   G_OBJECT_CLASS (klass)->finalize = banyan_cell_finalize;
   widget_class->snapshot = banyan_cell_snapshot;
   widget_class->measure = banyan_cell_measure;
+  widget_class->map = banyan_cell_map;
+  widget_class->unmap = banyan_cell_unmap;
   gtk_widget_class_set_css_name (widget_class, "cell");
 }
 

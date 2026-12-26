@@ -105,7 +105,7 @@ line for every key from the first day.
   | `sort-reversed` | `b`, `false` | reverse that order |
   | `folders-first` | `b`, `true` | folders before files |
   | `preview-pane` | `b` | the preview pane is shown |
-  | `thumbnails` | enum `never`, `local`, `always` | where thumbnails are made |
+  | `thumbnails` | enum `never`, `local`, `always`; `local` | which files are shown with a thumbnail: none, those on the disks of this computer, all |
   | `view` | enum `icons`, `list`, `columns`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
   | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
@@ -147,7 +147,7 @@ line for every key from the first day.
 
   | Key | Type | Meaning |
   |---|---|---|
-  | `row-height` | `i`, 24–32; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31 |
+  | `row-height` | `i`, 24–56; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31, 32 from 36, 48 from 54. The columns go no further than 32 |
   | `striped-rows` | `b`, `false` | every other row in another tone |
   | `icon-size` | `i`, 48–128; `64` | the size of an icon in logical pixels |
   | `grid-spacing` | `i`, 0–48; `4` | what is left between two icons, beside and below |
@@ -208,8 +208,9 @@ line for every key from the first day.
   does something in it, any other view shows the same place too, and the one before is as it was. Each window has its own view.
 - **In the list and among icons** a click selects, a double click goes into a folder or opens a file.
 - **The icons** stand as many in a row as there is room for, each with up to two lines of its name; a longer one is
-  cut in the middle. They are those of the file's type: there are no thumbnails yet.
-- **The list.** A click on the name of a field
+  cut in the middle. A file that has a thumbnail is shown with it, as high as an icon and up to 28 pixels wider; any
+  other with the icon of its type.
+- **The list** has thumbnails in rows of 36 pixels and more, where one can tell what is on them. A click on the name of a field
   sorts by it, another one turns the order round. The edge before a field is dragged to make it wider or narrower,
   from 56 to 400 pixels, at the cost of the name; a double click there undoes that. The widths are the same in all
   windows and are kept. A name gets 160 pixels before the other fields get any: in a
@@ -229,6 +230,8 @@ They are those all programs of the user share, the thumbnail specification of fr
 - **One is shown when it is of the file as it is now**: the address in it is that of the file, and the time in it
   the one the file was changed at, in whole seconds or with a fraction, as tumbler writes it. One of a larger size
   does for a smaller one.
+- **How many are kept**: those in sight, and 8 MiB of those that were, for the way back, until the folder is left; no
+  more than 32 MiB in all, beyond which files have the icon of their type.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,
@@ -242,7 +245,7 @@ They are those all programs of the user share, the thumbnail specification of fr
   one takes these files.
 - **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, without its name, and one empty folder
   to write to. Without `bwrap` none are made, and those that are there are shown.
-- **Only for what is wanted now**, up to 4 at a time and never more than half the processors. A file changed less
+- **Only for what is in sight**, once nothing new has come there for a tenth of a second, up to 4 at a time and never more than half the processors. A file changed less
   than 2 s ago waits until it has rested. Files on the disks of other computers are left out unless the settings say
   `always`. Nothing of it stays resident, and nothing runs on when Banyan exits.
 - **What Banyan writes there** is a thumbnail made for it, as a whole or not at all, for the user alone (`0600`),

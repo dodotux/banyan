@@ -8,6 +8,7 @@
 #include "banyan-application.h"
 #include "banyan-items.h"
 #include "banyan-style.h"
+#include "banyan-thumbs.h"
 #include "banyan-view.h"
 #include "banyan-window.h"
 
@@ -22,6 +23,12 @@ struct _BanyanApplication
 };
 
 G_DEFINE_FINAL_TYPE (BanyanApplication, banyan_application, GTK_TYPE_APPLICATION)
+
+static void
+thumbnails_changed (GSettings *settings)
+{
+  banyan_thumbs_set_where ((BanyanThumbsWhere) g_settings_get_enum (settings, "thumbnails"));
+}
 
 static gboolean
 application_start_disks (gpointer data)
@@ -77,6 +84,9 @@ banyan_application_startup (GApplication *application)
   G_APPLICATION_CLASS (banyan_application_parent_class)->startup (application);
   banyan_style_add (gdk_display_get_default ());
   self->settings = g_settings_new ("org.dodotux.banyan");
+  /* Before any listing hears of it. */
+  g_signal_connect (self->settings, "changed::thumbnails", G_CALLBACK (thumbnails_changed), NULL);
+  thumbnails_changed (self->settings);
   self->state = banyan_state_new ();
   bookmarks = banyan_bookmarks_new (NULL);
   disks = banyan_disks_new ();
@@ -92,6 +102,7 @@ banyan_application_shutdown (GApplication *application)
 
   if (self->places != NULL)
     banyan_places_finish (self->places);
+  banyan_thumbs_finish ();
   G_APPLICATION_CLASS (banyan_application_parent_class)->shutdown (application);
 }
 

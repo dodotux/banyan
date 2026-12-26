@@ -6,9 +6,10 @@
 
 G_BEGIN_DECLS
 
-/* How high a row of a list may be. */
+/* How high a row may be: of the columns and of the sidebar, and of the list. */
 #define BANYAN_ROW_HEIGHT_MIN 24
 #define BANYAN_ROW_HEIGHT_MAX 32
+#define BANYAN_LIST_ROW_HEIGHT_MAX 56
 
 /* How large an icon may be in the grid of icons, and what is left between two of them. */
 #define BANYAN_ICON_MIN 48
@@ -56,6 +57,7 @@ void banyan_look_unref (BanyanLook *self);
 
 int banyan_field_width (BanyanField field);
 int banyan_look_icon (const BanyanLook *self);
+gboolean banyan_look_thumb (const BanyanLook *self, int *width, int *height);
 int banyan_look_emblem (const BanyanLook *self);
 int banyan_look_tile (const BanyanLook *self);
 guint banyan_look_seen (const BanyanLook *self, int room);
