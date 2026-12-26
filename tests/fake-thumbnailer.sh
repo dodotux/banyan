@@ -15,6 +15,8 @@ slow) sleep 0.3; cp "$FAKE_PNG" "$2" ;;
 big) cp "$FAKE_PNG.big" "$2" ;;
 garbage) echo garbage >"$2" ;;
 nothing) ;;
+limits) sed -n 's/^Max \(address space\|file size\|core file size\)  *\([^ ]*\) .*/limit \1 \2/p' /proc/self/limits >>"$BWRAP_LOG"
+	cp "$FAKE_PNG" "$2" ;;
 pipe) mkfifo "$2" ;;
 link) ln -s "$FAKE_PNG" "$2" ;;
 folder) mkdir -p "$2/below" ;;

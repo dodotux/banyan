@@ -24,6 +24,7 @@
 #include "banyan-thumb-queue.h"
 
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "banyan-mounts.h"
@@ -37,6 +38,11 @@
 /* A file has rested when it was not changed for so long. */
 #define REST_MSEC 2000
 #define MOST_FAILED 512
+/* What one of its processes may take, so that no picture takes all there is: that is enough for one of a hundred million
+ * pixels, and for a film. A file may be as large, for some hold a picture in one that is memory. */
+#define MOST_MEMORY (1536UL * 1024 * 1024)
+/* And its folder for temporary files, which is memory too, in bytes. */
+#define MOST_TEMPORARY "268435456"
 /* Where the sandbox has the file and what is made of it. */
 #define INSIDE "/run/thumb"
 
@@ -500,7 +506,8 @@ job_dup_command (Job *job, const char *bwrap)
     "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib",
     "--symlink", "usr/lib64", "/lib64", "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
     "--ro-bind-try", "/etc/alternatives", "/etc/alternatives", "--ro-bind-try", "/etc/fonts", "/etc/fonts",
-    "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig", "--proc", "/proc", "--dev", "/dev",
+    "--size", MOST_TEMPORARY, "--tmpfs", "/dev/shm", "--remount-ro", "/dev", "--size", MOST_TEMPORARY, "--tmpfs", "/tmp",
     "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
     "--setenv", "GIO_USE_VFS", "local", "--unshare-all", "--die-with-parent", "--new-session", "--chdir", "/",
   };
@@ -520,7 +527,7 @@ job_dup_command (Job *job, const char *bwrap)
   /* A thumbnailer the user has put elsewhere. */
   if (!g_str_has_prefix (job->program[0], "/usr/") && !g_str_has_prefix (job->program[0], "/bin/"))
     g_strv_builder_add_many (words, "--ro-bind", job->program[0], job->program[0], NULL);
-  g_strv_builder_add_many (words, "--ro-bind", path, inside, "--bind", job->dir, INSIDE "/made", NULL);
+  g_strv_builder_add_many (words, "--ro-bind", path, inside, "--bind", job->dir, INSIDE "/made", "--remount-ro", "/", NULL);
   for (guint i = 0; job->program[i] != NULL; i++)
     {
       g_autoptr (GString) word = g_string_new (NULL);
@@ -552,6 +559,26 @@ job_dup_command (Job *job, const char *bwrap)
       g_strv_builder_add (words, word->str);
     }
   return g_strv_builder_end (words);
+}
+
+static void
+set_limit (int what, rlim_t most)
+{
+  struct rlimit limit;
+
+  if (getrlimit (what, &limit) != 0)
+    return;
+  limit.rlim_cur = limit.rlim_max = MIN (limit.rlim_max, most);
+  setrlimit (what, &limit);
+}
+
+/* In the process that is to be the thumbnailer, before it is that. */
+static void
+limit_itself (gpointer data)
+{
+  set_limit (RLIMIT_AS, MOST_MEMORY);
+  set_limit (RLIMIT_FSIZE, MOST_MEMORY);
+  set_limit (RLIMIT_CORE, 0);
 }
 
 static gboolean
@@ -600,6 +627,7 @@ job_make (Job *job)
     {
       command = job_dup_command (job, bwrap);
       launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+      g_subprocess_launcher_set_child_setup (launcher, limit_itself, NULL, NULL);
       job->process = g_subprocess_launcher_spawnv (launcher, (const char *const *) command, &error);
     }
   if (job->process == NULL)

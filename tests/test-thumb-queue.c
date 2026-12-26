@@ -185,6 +185,18 @@ test_made (void)
   g_assert_nonnull (strstr (text, "begin one 256\n"));
 }
 
+/* Neither memory nor the disk is all for one picture. */
+static void
+test_limits (void)
+{
+  g_autoptr (GFile) file = file_new ("limits.jpg", "limits limits", 60);
+
+  g_assert_true (has_thumb (file));
+  g_assert_cmpuint (n_lines ("limit address space 1610612736"), ==, 1);
+  g_assert_cmpuint (n_lines ("limit file size 1610612736"), ==, 1);
+  g_assert_cmpuint (n_lines ("limit core file size 0"), ==, 1);
+}
+
 static void
 test_changed (void)
 {
@@ -313,6 +325,7 @@ test_nobody (void)
   g_autoptr (GFile) none = g_file_get_child (text, "none.jpg");
   g_autoptr (GFile) folder = g_file_new_for_path (files);
   g_autofree char *cached = g_build_filename (g_get_user_cache_dir (), "thumbnails", "large", "0.jpg", NULL);
+  g_autofree char *dir = g_path_get_dirname (cached);
   g_autoptr (GFile) thumbnail = g_file_new_for_path (cached);
   struct utimbuf times = { 1, 1 };
 
@@ -320,6 +333,7 @@ test_nobody (void)
   g_assert_false (has_thumb (empty));
   g_assert_false (has_thumb (none));
   g_assert_false (has_thumb (folder));
+  g_assert_cmpint (g_mkdir_with_parents (dir, 0700), ==, 0);
   g_assert_true (g_file_set_contents (cached, "good cached", -1, NULL));
   g_assert_cmpint (utime (cached, &times), ==, 0);
   g_assert_false (has_thumb (thumbnail));
@@ -518,6 +532,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
 #define ADD(name, func) g_test_add_data_func ("/thumb-queue/" name, (gconstpointer) func, run)
   ADD ("made", test_made);
+  ADD ("limits", test_limits);
   ADD ("changed", test_changed);
   ADD ("together", test_together);
   ADD ("many", test_many);

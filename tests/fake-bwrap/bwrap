@@ -5,25 +5,48 @@
 # In the place of bwrap where that may not run, as in the containers of CI: it says in $BWRAP_LOG what it was
 # asked for, refuses a command that is not shut in as it should be, and runs the program without a sandbox, with
 # the folders inside it called by their names outside.
+#
+# What a sandbox may have is listed here once more, on purpose: whatever is added to the command is refused until it is
+# added here as well.
 set -eu
 log=${BWRAP_LOG:?}
+refuse() { echo "$1" >>"$log"; exit 9; }
 line=''
-net=no parent=no session=no env=no in='' in_there='' out='' out_there=''
+net=no parent=no session=no env=no root=no size='' in='' in_there='' out='' out_there='' own=''
 while [ "$#" -gt 0 ]; do
 	case $1 in
 	--unshare-all) net=yes; shift ;;
 	--die-with-parent) parent=yes; shift ;;
 	--new-session) session=yes; shift ;;
 	--clearenv) env=yes; shift ;;
-	--proc | --dev | --tmpfs | --chdir) shift 2 ;;
-	--symlink | --ro-bind-try | --setenv) shift 3 ;;
-	--ro-bind) case $2 in /usr) ;; *) in=$2 in_there=$3 ;; esac; shift 3 ;;
-	--bind) [ -z "$out" ] || { echo "two folders to write to" >>"$log"; exit 9; }; out=$2 out_there=$3; shift 3 ;;
-	--*) echo "unknown $1" >>"$log"; exit 9 ;;
+	--size) size=$2; shift 2 ;;
+	--tmpfs)
+		case $2 in /tmp | /dev/shm) ;; *) refuse "memory at $2" ;; esac
+		[ -n "$size" ] || refuse "no end to $2"
+		size=''; shift 2 ;;
+	--remount-ro) case $2 in /) root=yes ;; /dev) ;; *) refuse "again $2" ;; esac; shift 2 ;;
+	--proc | --dev | --chdir) case "$1 $2" in "--proc /proc" | "--dev /dev" | "--chdir /") ;; *) refuse "$1 $2" ;; esac; shift 2 ;;
+	--symlink) case $2 in usr/*) ;; *) refuse "a link to $2" ;; esac; shift 3 ;;
+	--setenv) case $2 in PATH | HOME | LANG | GIO_USE_VFS) ;; *) refuse "tells $2" ;; esac; shift 3 ;;
+	--ro-bind-try)
+		case $2 in /etc/ld.so.cache | /etc/alternatives | /etc/fonts | /var/cache/fontconfig) ;; *) refuse "shows $2" ;; esac
+		[ "$2" = "$3" ] || refuse "shows $2 as $3"
+		shift 3 ;;
+	--ro-bind)
+		case $3 in
+		/usr) [ "$2" = /usr ] || refuse "shows $2 as /usr" ;;
+		/run/thumb/file*) [ -z "$in" ] && [ -f "$2" ] || refuse "shows $2 too"; in=$2 in_there=$3 ;;
+		*) [ -z "$own" ] && [ "$2" = "$3" ] || refuse "shows $2 as $3"; own=$2 ;;
+		esac
+		shift 3 ;;
+	--bind) [ -z "$out" ] && [ "$3" = /run/thumb/made ] || refuse "two folders to write to"; out=$2 out_there=$3; shift 3 ;;
+	--*) refuse "unknown $1" ;;
 	*) break ;;
 	esac
 done
-[ "$net$parent$session$env" = yesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || { echo "not shut in" >>"$log"; exit 9; }
+[ "$net$parent$session$env$root" = yesyesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || refuse "not shut in"
+[ -z "$own" ] || [ "$own" = "$1" ] || refuse "shows $own too"
+[ -z "$(ls -A "$out")" ] || refuse "something is there already"
 for word in "$@"; do line="$line $word"; done
 echo "run$line" >>"$log"
 program=$1

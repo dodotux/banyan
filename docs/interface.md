@@ -263,8 +263,10 @@ They are those all programs of the user share, the thumbnail specification of fr
   `<datadir>/thumbnailers/banyan.thumbnailer`: any program that goes by such files may use it. It takes a few MiB for a
   photo, and turns it as the camera was held. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
   one takes these files.
-- **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, without its name, and one empty folder
-  to write to. Without `bwrap` none are made, and those that are there are shown.
+- **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, and one empty folder
+  to write to, which goes with all that is in it. The program is told no name but `file` and the ending; where the file is it
+  could find out, and tell nobody. Each of its processes may take 1.5 GiB of memory: enough for a picture of a hundred million pixels, or
+  a film. Without `bwrap` none are made, and those that are there are shown.
 - **Only for what is in sight**, once nothing new has come there for a tenth of a second, up to 4 at a time and never more than half the processors. A file changed less
   than 2 s ago waits until it has rested. Files on the disks of other computers are left out unless the settings say
   `always`. Nothing of it stays resident, and nothing runs on when Banyan exits.
