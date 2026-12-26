@@ -77,18 +77,26 @@ add_number (GByteArray *to, guint32 number)
   g_byte_array_append (to, data, sizeof data);
 }
 
-/* The checksum of a chunk, over its kind and its data. */
+/* The checksum of a chunk, over its kind and its data. In any thread. */
 static guint32
 chunk_sum (const guint8 *data, gsize length)
 {
+  static guint32 table[256];
+  static gsize made;
   guint32 sum = 0xffffffff;
 
-  while (length-- > 0)
+  if (g_once_init_enter (&made))
     {
-      sum ^= *data++;
-      for (int bit = 0; bit < 8; bit++)
-        sum = sum >> 1 ^ (0xedb88320 & -(sum & 1));
+      for (guint32 i = 0; i < G_N_ELEMENTS (table); i++)
+        {
+          table[i] = i;
+          for (int bit = 0; bit < 8; bit++)
+            table[i] = table[i] >> 1 ^ (0xedb88320 & -(table[i] & 1));
+        }
+      g_once_init_leave (&made, 1);
     }
+  while (length-- > 0)
+    sum = sum >> 8 ^ table[(sum ^ *data++) & 0xff];
   return ~sum;
 }
 
@@ -192,6 +200,9 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const char *text_
       gboolean first = at == sizeof signature, header = memcmp (kind, "IHDR", 4) == 0;
 
       if (size > length - at - CHUNK_FRAME || header != first)
+        return NULL;
+      /* GTK loses the memory it had for a picture that turns out to be broken. */
+      if (read_number (body + size) != chunk_sum (kind, size + 4))
         return NULL;
       if (header)
         {

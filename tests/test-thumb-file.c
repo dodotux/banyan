@@ -13,29 +13,11 @@
 #include <glib/gstdio.h>
 
 #include "banyan-thumb-file.h"
+#include "png-parts.h"
 
 #define URI "file:///isles/lagoon.jpg"
 #define SECOND G_GINT64_CONSTANT (1766734567)
 #define MODIFIED (SECOND * G_USEC_PER_SEC + 123456)
-
-static void
-add_number (GByteArray *to, guint32 number)
-{
-  guint32 there = GUINT32_TO_BE (number);
-
-  g_byte_array_append (to, (const guint8 *) &there, 4);
-}
-
-/* A part of a PNG. Its checksum is left wrong: that is for whoever decodes it to look at. */
-static void
-add_part (GByteArray *to, const char *kind, const void *data, guint length)
-{
-  add_number (to, length);
-  g_byte_array_append (to, (const guint8 *) kind, 4);
-  if (length > 0)
-    g_byte_array_append (to, data, length);
-  add_number (to, 0);
-}
 
 static void
 add_text (GByteArray *to, const char *key, const char *value)
@@ -52,13 +34,8 @@ static GByteArray *
 png_new (guint32 width, guint32 height, const char *uri_there, const char *time)
 {
   GByteArray *png = g_byte_array_new ();
-  g_autoptr (GByteArray) header = g_byte_array_new ();
 
-  g_byte_array_append (png, (const guint8 *) "\x89PNG\r\n\x1a\n", 8);
-  add_number (header, width);
-  add_number (header, height);
-  g_byte_array_append (header, (const guint8 *) "\x08\x06\0\0\0", 5);
-  add_part (png, "IHDR", header->data, header->len);
+  add_header (png, width, height);
   if (uri_there != NULL)
     add_text (png, "Thumb::URI", uri_there);
   if (time != NULL)
@@ -188,6 +165,15 @@ test_broken (void)
     {
       png = g_byte_array_new ();
       g_byte_array_append (png, good->data, length);
+      put (BANYAN_THUMB_NORMAL, png);
+      g_assert_false (is_there (MODIFIED, BANYAN_THUMB_NORMAL));
+    }
+  /* One byte that is not as it was, anywhere: in the picture, in a checksum, in what it says it is of. */
+  for (guint at = 0; at < good->len; at++)
+    {
+      png = g_byte_array_new ();
+      g_byte_array_append (png, good->data, good->len);
+      png->data[at] ^= 0x10;
       put (BANYAN_THUMB_NORMAL, png);
       g_assert_false (is_there (MODIFIED, BANYAN_THUMB_NORMAL));
     }

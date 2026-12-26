@@ -22,6 +22,7 @@
 #include <glib/gstdio.h>
 
 #include "banyan-thumb-queue.h"
+#include "png-parts.h"
 
 static char *top, *log_path, *files, *temporary;
 static BanyanThumbQueue *queue;
@@ -471,15 +472,11 @@ run (gconstpointer data)
 static void
 png_write (const char *path, guint32 side)
 {
-  static const guint8 before[] = "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", after[] = "\x08\x06\0\0\0\0\0\0\0\0\0\0\x01IDATx\0\0\0\0\0\0\0\0IEND";
   g_autoptr (GByteArray) png = g_byte_array_new ();
-  guint32 there = GUINT32_TO_BE (side);
 
-  g_byte_array_append (png, before, sizeof before - 1);
-  g_byte_array_append (png, (const guint8 *) &there, 4);
-  g_byte_array_append (png, (const guint8 *) &there, 4);
-  g_byte_array_append (png, after, sizeof after - 1);
-  g_byte_array_append (png, (const guint8 *) "\0\0\0\0", 4);
+  add_header (png, side, side);
+  add_part (png, "IDAT", "x", 1);
+  add_part (png, "IEND", NULL, 0);
   g_assert_true (g_file_set_contents (path, (const char *) png->data, (gssize) png->len, NULL));
 }
 
