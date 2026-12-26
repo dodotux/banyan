@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 The Dodotux authors
 #
-# The width of the sidebar, against docs/interface.md ("The window", "Settings and state"): in a session of its
+# The width of the sidebar and of the preview pane, against docs/interface.md ("The window", "Settings and state"): in a session of its
 # own (tests/session.sh), with a mouse that holds its button (tests/pointer.c), and what banyan did read from its
 # debug lines. Its edge is dragged between the least and the most, to its icons and back; a double click undoes
 # that; a narrow window only borrows the width; it is kept for other windows and the next time, and a file that
-# makes no sense or cannot be written harms nothing.
+# makes no sense or cannot be written harms nothing. The same of the pane, beside the files and over them.
 #
 # Not seen here: how it looks, and the pointer over the edge.
 #
@@ -101,6 +101,43 @@ from_here; hand to 241 300 wait 60 down up down up wait 100
 expect "a double click on the edge: as it was at first" "sidebar is 190 wide" "panels stand: 190 0 0"
 expect_file "from now on" "$state" "sidebar-width=190"
 
+# The pane: 698 is where it begins in this window, whose sidebar has its icons then.
+from_here; gsettings set org.dodotux.banyan preview-pane true
+expect "the preview pane" "panels stand: 44 260 0"
+drag 700 720
+expect "its edge is dragged" "preview is 240 wide" "room 674:"
+expect_file "which is remembered" "$state" "preview-width=240"
+refuse "it goes with the pointer too" "panels stand"
+drag 716 600
+sleep 0.3; refuse "on the side of the files there is nothing to drag" "preview is"
+from_here; hand to 721 590 wait 60 down wait 60 to 600 590 wait 60 up wait 100; sleep 0.2
+refuse "nor beside the status line" "preview is"
+drag 720 600
+expect "three columns of 200 stay" "preview is 314 wide" "room 600:"
+drag 646 900
+expect "it has 200 at least" "preview is 200 wide" "room 714:"
+drag 760 730
+expect "wider" "preview is 230 wide"
+from_here; super 3
+expect "in a narrow window it is gone" "panels stand: 44 0 0"
+from_here; gdbus call --session --dest org.dodotux.Banyan --object-path /org/dodotux/Banyan/window/1 \
+	--method org.gtk.Actions.Activate preview '[]' '{}' >/dev/null
+expect "and lies over the files as wide" "panels stand: 44 0 230"
+drag 270 100
+expect "where its edge is dragged as well" "preview is 260 wide"
+from_here; key Escape
+expect "Escape sends it away" "panels stand: 44 0 0"
+from_here; super 4
+expect "beside the files it is as wide" "panels stand: 44 260 0"
+drag 700 660; sleep 0.3
+from_here; hand to 660 300 wait 60 down up down up wait 100
+expect "a double click on its edge: as it was at first" "preview is 260 wide"
+expect_file "from now on" "$state" "preview-width=260"
+drag 700 680
+expect "and dragged once more" "preview is 280 wide"
+from_here; gsettings set org.dodotux.banyan preview-pane false
+expect "without it the sidebar has its names" "panels stand: 190 0 0"
+
 # The other window stands at 300, 110.
 "$bin"; sleep 0.8; super 2; sleep 0.4
 from_here; hand to 491 400 wait 60 down wait 60 to 541 400 wait 100 up wait 100
@@ -121,23 +158,27 @@ super 1; sleep 0.4
 from_here; chmod 500 "$(dirname "$state")"; "$hand" 1280 720 to "$edge" 300 wait 60 down wait 60 to 261 300 wait 100 up wait 100
 expect "with a file that cannot be written it is dragged all the same" "sidebar is 260 wide" "room 698:"
 chmod 700 "$(dirname "$state")"
+from_here; gsettings set org.dodotux.banyan preview-pane true
+expect "and the pane is as wide as it was left, or as at first" "panels stand: 44 $pane 0"
+gsettings set org.dodotux.banyan preview-pane false; sleep 0.4
 finish 1
 SESSION
 
 run_session 100 "$work/session.sh" || true
 report_steps
 cp "$work/out" "$work/all"
-# ROOM EDGE: another session, in which the columns have ROOM at first and the edge of the sidebar is at EDGE.
+# ROOM EDGE PANE: another session, in which the columns have ROOM at first and the edge of the sidebar is at EDGE; the
+# pane is PANE wide.
 again() {
-	export first="$1" edge="$2"
+	export first="$1" edge="$2" pane="$3"
 	rm -rf "$work/run" "$work/done"
 	run_session 60 "$work/again.sh" || true
 	report_steps
 	cat "$work/out" >>"$work/all"
 }
-again 718 241
+again 718 241 280
 printf '[window\n\377 sidebar-width=nonsense' >"$home/.local/state/dodo/banyan/state"
-again 768 191
+again 768 191 260
 report_criticals "$work/all"
 [ "$failures" = 0 ] || { echo "--- the end of banyan's output"; tail -n 12 "$work/out"; }
 echo "== $failures failed"

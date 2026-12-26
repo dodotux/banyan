@@ -58,7 +58,7 @@ show (gboolean with_sidebar, gboolean with_preview)
 {
   g_array_set_size (widths, 0);
   told_done = 0;
-  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { with_sidebar ? 190 : 0, with_preview, FALSE });
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { with_sidebar ? 190 : 0, with_preview ? 260 : 0, 0 });
 }
 
 static void
@@ -161,7 +161,7 @@ test_over (void)
   g_assert_cmpint (narrow, <, 830);
   g_assert_false (banyan_frame_has_room_for_preview (BANYAN_FRAME (frame)));
   g_assert_false (gtk_widget_get_child_visible (preview));
-  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 0, TRUE, TRUE });
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 0, 260, 260 });
   run (300);
   g_assert_cmpint (gtk_widget_get_width (middle), ==, narrow);
   assert_place (preview, narrow - 260, 33, 260, h - 33 - 26);

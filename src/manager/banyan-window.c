@@ -175,7 +175,7 @@ window_wants_preview (BanyanWindow *self)
 static void
 window_show_panels (BanyanWindow *self)
 {
-  gboolean preview = g_settings_get_boolean (self->settings, "preview-pane");
+  int width = banyan_state_get_preview (self->state);
   gboolean fits = banyan_frame_has_room_for_preview (BANYAN_FRAME (self->frame));
 
   /* It is made when it is first seen. */
@@ -195,8 +195,8 @@ window_show_panels (BanyanWindow *self)
   banyan_frame_show_panels (BANYAN_FRAME (self->frame),
                             &(BanyanPanels) {
                                 .sidebar = g_settings_get_boolean (self->settings, "sidebar") ? banyan_state_get_sidebar (self->state) : 0,
-                                .preview = preview,
-                                .preview_over = self->preview_over,
+                                .preview = g_settings_get_boolean (self->settings, "preview-pane") ? width : 0,
+                                .preview_over = self->preview_over ? width : 0,
                             });
 }
 
@@ -488,6 +488,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   self->frame = banyan_frame_new (self->toolbar, self->pane, self->status);
   g_signal_connect_object (self->frame, "slide", G_CALLBACK (window_slid), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->frame, "resized", G_CALLBACK (banyan_state_set_sidebar), state, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->frame, "preview-resized", G_CALLBACK (banyan_state_set_preview), state, G_CONNECT_SWAPPED);
   g_signal_connect_object (state, "changed", G_CALLBACK (window_show_sidebar), self, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), self->frame);
   g_signal_connect_object (show_view, "change-state", G_CALLBACK (window_change_view), self, G_CONNECT_SWAPPED);

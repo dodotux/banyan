@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * What Banyan remembers by itself from one time to the next, the widths of the sidebar and of the fields of the list: no setting, but a file
- * under $XDG_STATE_HOME, in a form promised to nobody (docs/interface.md, "Settings and state"). One for all
+ * What Banyan remembers by itself from one time to the next, the widths of the sidebar, of the preview pane
+ * and of the fields of the list: no setting, but a file under $XDG_STATE_HOME, in a form promised to nobody (docs/interface.md, "Settings and state"). One for all
  * windows. It is read once; without it, or with one that makes no sense, everything is as at first, and when it
  * cannot be written the windows that are open go by it all the same.
  *
- * Signals: "changed", the sidebar; "fields", those of the list.
+ * Signals: "changed", the sidebar or the pane; "fields", those of the list.
  */
 #include "banyan-state.h"
 #include "banyan-room.h"
 
 #define GROUP "window"
 #define SIDEBAR "sidebar-width"
+#define PREVIEW "preview-width"
 #define LIST "list"
 
 static const char *const field_keys[BANYAN_N_FIELDS] = {
@@ -28,6 +29,7 @@ struct _BanyanState
   char *path;
   GKeyFile *file;
   int sidebar;
+  int preview;
   int fields[BANYAN_N_FIELDS];
 };
 
@@ -62,17 +64,40 @@ state_write (BanyanState *self)
     g_debug ("state not written: %s", error->message);
 }
 
+static void
+state_set_width (BanyanState *self, int *now, const char *key, int width)
+{
+  if (width == *now)
+    return;
+  *now = width;
+  g_key_file_set_integer (self->file, GROUP, key, width);
+  state_write (self);
+  g_signal_emit (self, signals[CHANGED], 0);
+}
+
 void
 banyan_state_set_sidebar (BanyanState *self, int width)
 {
   g_return_if_fail (BANYAN_IS_STATE (self));
 
-  if (width == self->sidebar)
-    return;
-  self->sidebar = width;
-  g_key_file_set_integer (self->file, GROUP, SIDEBAR, width);
-  state_write (self);
-  g_signal_emit (self, signals[CHANGED], 0);
+  state_set_width (self, &self->sidebar, SIDEBAR, width);
+}
+
+/* The same of the preview pane. */
+int
+banyan_state_get_preview (BanyanState *self)
+{
+  g_return_val_if_fail (BANYAN_IS_STATE (self), BANYAN_PREVIEW_WIDTH);
+
+  return self->preview;
+}
+
+void
+banyan_state_set_preview (BanyanState *self, int width)
+{
+  g_return_if_fail (BANYAN_IS_STATE (self));
+
+  state_set_width (self, &self->preview, PREVIEW, width);
 }
 
 /* How wide the fields of the list are to be, for banyan_fields_fill(). */
@@ -120,6 +145,9 @@ banyan_state_init (BanyanState *self)
   self->sidebar = g_key_file_get_integer (self->file, GROUP, SIDEBAR, NULL);
   if (self->sidebar < BANYAN_SIDEBAR_ICONS || self->sidebar > BANYAN_SIDEBAR_MAX)
     self->sidebar = BANYAN_SIDEBAR_WIDTH;
+  self->preview = g_key_file_get_integer (self->file, GROUP, PREVIEW, NULL);
+  if (self->preview < BANYAN_PREVIEW_MIN || self->preview > BANYAN_PREVIEW_MAX)
+    self->preview = BANYAN_PREVIEW_WIDTH;
   for (int i = BANYAN_FIELD_NAME + 1; i < BANYAN_N_FIELDS; i++)
     {
       self->fields[i] = g_key_file_get_integer (self->file, LIST, field_keys[i], NULL);

@@ -156,8 +156,8 @@ line for every key from the first day.
   The rows and what goes with them are of the columns and the list, the size and the spacing of the icons view.
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
-- **State** is not settings: the widths of the sidebar and of the fields of the list live in `$XDG_STATE_HOME/dodo/banyan/`, in a form promised
-  to no one, and the size of a window, the widths of the columns and of the preview pane will.
+- **State** is not settings: the widths of the sidebar, of the preview pane and of the fields of the list live in
+  `$XDG_STATE_HOME/dodo/banyan/`, in a form promised to no one, and the size of a window and the widths of the columns will.
 - Banyan has no configuration file of its own. Files of others it reads: the GTK bookmarks
   (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, shared with other file managers and the file chooser; written too,
   see below), the XDG user directories, the thumbnail cache (`$XDG_CACHE_HOME/thumbnails`, written
@@ -222,8 +222,11 @@ line for every key from the first day.
   many files are in it, those that are listed, up to 10 000, with the first four pictures of them, and never how large
   it is; of several files how many they are and their size together, with three of their pictures. With nothing selected
   it tells of the open folder. An arrow that is held down asks only about the file it stops at.
-- **Where it stands**: right of the files, 260 pixels wide, or 230 in a window under 1050, where the sidebar has its
-  icons alone. A window under 874 has no room for it: there it lies over the files when it is asked for, in that window
+- **Where it stands**: right of the files, 260 pixels wide until its edge is dragged: from 200 to 600; a double click on
+  the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. Three columns of 200
+  pixels go before it: in a narrow window first a wide sidebar gives way down to 190, then a wide pane down to 260, then
+  the sidebar has its icons alone, under 1050 with the usual widths, and the pane may have what that leaves, 230 at least.
+  A window under 874 has no room for it: there it lies over the files when it is asked for, in that window
   alone, while they can be used on. While it is not seen it asks and keeps nothing.
 - **The status line** tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user

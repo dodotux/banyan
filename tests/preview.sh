@@ -45,7 +45,7 @@ printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=i
 export BWRAP_LOG="$work/log" FAKE_PNG="$work/fake.png" TMPDIR="$work/tmp" PATH="$here/fake-bwrap:$PATH"
 "$new_png" "$FAKE_PNG" 256 192 || { echo "preview.sh: cannot make a picture" >&2; exit 2; }
 size() { printf '<keybind key="W-%s"><action name="ResizeTo" width="%s" height="600"/><action name="MoveTo" x="0" y="0"/></keybind>' "$1" "$2"; }
-echo "<labwc_config><keyboard><default/>$(size 1 1139)$(size 2 960)$(size 3 800)</keyboard></labwc_config>" >"$home/.config/labwc/rc.xml"
+echo "<labwc_config><keyboard><default/>$(size 1 1139)$(size 2 960)$(size 3 800)$(size 4 880)</keyboard></labwc_config>" >"$home/.config/labwc/rc.xml"
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -103,7 +103,7 @@ expect "another view" "list 'isles'" "preview of 'plain'"
 ctrl 3; sleep 0.5
 
 from_here; super 2
-expect "in a window of 960 the sidebar gives way" "panels stand: 44 230 0"
+expect "in a window of 960 the sidebar gives way" "panels stand: 44 260 0"
 from_here; super 3
 expect "one of 800 has no room for it" "panels stand: 190 0 0" "preview gone"
 sleep 0.3; from_here; the_button
@@ -123,6 +123,16 @@ sleep 0.4; from_here; key Down; key Up; sleep 0.6
 refuse "and nothing is asked any more" "preview "
 from_here; gsettings set org.dodotux.banyan preview-pane true
 expect "the setting shows it" "preview of 'photo.jpg'"
+
+# A pane that was made wider, the next time.
+sleep 0.3; wtype -M alt -k F4 -m alt; wait "$pid"
+mkdir -p "$h/.local/state/dodo/banyan"
+printf '[window]\npreview-width=300\n' >"$h/.local/state/dodo/banyan/state"
+start "$bin" "$h/isles/photo.jpg"; sleep 0.3; super 1
+expect "a wider pane" "panels stand: 190 300 0" "preview has a picture"
+sleep 0.4; grep -qx "begin photo 512" "$BWRAP_LOG" || fail "asks for a larger picture"
+from_here; super 4
+expect "and for a smaller one where it has to be narrower" "panels stand: 44 234 0" "preview wants a picture of 205"
 finish 1
 SESSION
 
