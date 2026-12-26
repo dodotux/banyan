@@ -7,6 +7,7 @@
 #include "banyan-mounts.h"
 
 #include <string.h>
+#include <sys/sysmacros.h>
 
 typedef struct
 {
@@ -89,6 +90,33 @@ banyan_mounts_find (const BanyanMounts *self, const char *path)
         return mount->line;
     }
   return "";
+}
+
+/* Whether the disk of that number (st_dev) is on another computer. GIO has filesystem::remote for that, but says so only
+ * the first time it is asked about a disk. */
+gboolean
+banyan_mounts_is_remote (const BanyanMounts *self, dev_t device)
+{
+  static const char *const remote[] = {
+    "nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs", "afs", "ceph", "9p", "davfs", "fuse.sshfs", "fuse.gvfsd-fuse", "fuse.rclone",
+    "fuse.glusterfs", "fuse.s3fs", "fuse.curlftpfs", "fuse.davfs2", NULL,
+  };
+  g_autofree char *number = g_strdup_printf ("%u:%u", major (device), minor (device));
+
+  for (guint i = self->list->len; i > 0; i--)
+    {
+      const char *line = g_array_index (self->list, Mount, i - 1).line;
+      g_auto (GStrv) words = g_strsplit (line, " ", 4);
+      /* After any number of fields and a dash the kind of the file system. */
+      const char *dash = strstr (line, " - ");
+
+      if (dash == NULL || g_strcmp0 (words[2], number) != 0)
+        continue;
+      g_strfreev (g_steal_pointer (&words));
+      words = g_strsplit (dash + 3, " ", 2);
+      return g_strv_contains (remote, words[0]);
+    }
+  return FALSE;
 }
 
 /* There is something that was not there BEFORE. */

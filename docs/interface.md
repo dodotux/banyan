@@ -32,7 +32,6 @@ in its name instead.
 | `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed |
 | `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
 | `org.dodotux.PreviewProvider.<Name>` | a preview plugin, a process of its own each | `org.dodotux.PreviewProvider1`; D-Bus activated, exits when idle. The first step ships one: `org.dodotux.PreviewProvider.Pdf` |
-| `org.freedesktop.thumbnails.Thumbnailer1` | tumbler (not ours) | Banyan is a client; without tumbler it shows icons by file type |
 
 ### `org.freedesktop.FileManager1`
 
@@ -86,7 +85,8 @@ the arrows and the paging are always drawn by our own code, in one look.
 
 | Process | What it does with the content of files | When it crashes |
 |---|---|---|
-| `banyan` | **decodes nothing.** The preview pane shows what is ready: a thumbnail from tumbler, pages from a plugin, the start of a text file, the file's properties | — |
+| `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
+| a thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
 | `banyan-preview` | the frame, paging, the arrows; shows pictures, text, sound and video itself; documents through plugins | the preview window closes; Banyan goes on |
 | a plugin (`dodo-preview-pdf`, …) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
 
@@ -231,6 +231,16 @@ They are those all programs of the user share, the thumbnail specification of fr
   does for a smaller one.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
+- **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,
+  `TryExec`, `MimeType`; looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, where a file hides those of the same
+  name after it; of two that take a type the one whose name comes first). A type nobody takes, and a file whose
+  thumbnailer crashes, takes longer than 20 s or writes no thumbnail, has the icon of its type; such a file is not tried
+  again until it is changed or Banyan is started anew. They are read once, when the first thumbnail is to be made.
+- **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, without its name, and one empty folder
+  to write to. Without `bwrap` none are made, and those that are there are shown.
+- **Only for what is wanted now**, up to 4 at a time and never more than half the processors. A file changed less
+  than 2 s ago waits until it has rested. Files on the disks of other computers are left out unless the settings say
+  `always`. Nothing of it stays resident, and nothing runs on when Banyan exits.
 - **What Banyan writes there** is a thumbnail made for it, as a whole or not at all, for the user alone (`0600`),
   with the address and the time in whole seconds, which every program takes. Nothing there is deleted.
 

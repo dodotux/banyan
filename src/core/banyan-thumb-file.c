@@ -283,6 +283,18 @@ banyan_thumb_read (const char *uri, gint64 modified, BanyanThumbSize size)
   return NULL;
 }
 
+/* The picture of PNG alone, which may be decoded; NULL: it is no thumbnail. */
+GBytes *
+banyan_thumb_clean (GBytes *png)
+{
+  Expected anything = { NULL, 0, FALSE, FALSE };
+  gsize length;
+  const guint8 *data = g_bytes_get_data (png, &length);
+  GByteArray *clean = length <= MOST_BYTES ? png_dup (data, length, &anything, NULL, 0) : NULL;
+
+  return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
+}
+
 /* Keeps PNG, made of that file as it was at MODIFIED, for all programs: whole or not at all, and for the user alone. */
 gboolean
 banyan_thumb_write (const char *uri, gint64 modified, BanyanThumbSize size, GBytes *png, GError **error)

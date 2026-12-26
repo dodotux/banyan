@@ -2,7 +2,8 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # The tests of the build tree. sort and folder are programs of their own on the folder model, widths on
-# how wide the columns are, thumb-file on the thumbnails all programs share, room on who gives way in a narrow window, places on what the sidebar offers,
+# how wide the columns are, thumb-file on the thumbnails all programs share, thumb-queue on
+# who makes them, room on who gives way in a narrow window, places on what the sidebar offers,
 # bookmarks on how those of the user are written,
 # look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
@@ -31,6 +32,9 @@ endforeach
 test('side-drop', executable('test-side-drop', 'test-side-drop.c', '../src/manager/banyan-side-drop.c',
     include_directories: '../src/manager', dependencies: core), protocol: 'tap', args: ['--tap'])
 test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
+# With a thumbnailer that has a second, not twenty.
+test('thumb-queue', executable('test-thumb-queue', 'test-thumb-queue.c', '../src/core/banyan-thumb-queue.c', c_args: '-DMAKE_SEC=1',
+    dependencies: core), protocol: 'tap', args: ['--tap', '-k'], env: ['TESTS_DIR=' + meson.current_source_dir()], timeout: 60)
 test('places', executable('test-places', 'test-places.c', 'fake-disks.c', dependencies: core),
   protocol: 'tap', args: ['--tap'], env: ['GSETTINGS_SCHEMA_DIR=' + schema_dir])
 

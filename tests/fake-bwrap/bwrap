@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+#
+# In the place of bwrap where that may not run, as in the containers of CI: it says in $BWRAP_LOG what it was
+# asked for, refuses a command that is not shut in as it should be, and runs the program without a sandbox, with
+# the folders inside it called by their names outside.
+set -eu
+log=${BWRAP_LOG:?}
+line=''
+net=no parent=no session=no env=no in='' in_there='' out='' out_there=''
+while [ "$#" -gt 0 ]; do
+	case $1 in
+	--unshare-all) net=yes; shift ;;
+	--die-with-parent) parent=yes; shift ;;
+	--new-session) session=yes; shift ;;
+	--clearenv) env=yes; shift ;;
+	--proc | --dev | --tmpfs | --chdir) shift 2 ;;
+	--symlink | --ro-bind-try | --setenv) shift 3 ;;
+	--ro-bind) case $2 in /usr) ;; *) in=$2 in_there=$3 ;; esac; shift 3 ;;
+	--bind) [ -z "$out" ] || { echo "two folders to write to" >>"$log"; exit 9; }; out=$2 out_there=$3; shift 3 ;;
+	--*) echo "unknown $1" >>"$log"; exit 9 ;;
+	*) break ;;
+	esac
+done
+[ "$net$parent$session$env" = yesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || { echo "not shut in" >>"$log"; exit 9; }
+for word in "$@"; do line="$line $word"; done
+echo "run$line" >>"$log"
+program=$1
+shift
+for word in "$@"; do
+	shift
+	case $word in
+	"$in_there") word=$in ;;
+	"file://$in_there") word=file://$in ;;
+	"$out_there"/*) word=$out/${word#"$out_there"/} ;;
+	esac
+	set -- "$@" "$word"
+done
+exec "$program" "$@"
