@@ -936,6 +936,9 @@ banyan_columns_open (BanyanView *view, const BanyanPlace *place)
 
   if (column != NULL)
     banyan_view_leaving (view);
+  else
+    /* The window may be there before its first folder: the row does not slide to it, past folders nobody asked for. */
+    self->reveal = TRUE;
   columns_forget_rest (self);
   g_clear_object (&self->link);
   self->opening = TRUE;
