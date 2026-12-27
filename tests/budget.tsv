@@ -2,6 +2,7 @@
 # (tests/budget.sh says what each state is, and why). Measured by CI on its own runners
 # (tools/ci-build.sh); another machine gives other numbers. A growth is accepted by changing a line here,
 # with the reason in the commit.
+# "after-thumbs" has no line: it differs by 800 KiB from run to run of one program, and only its goal is watched.
 x86_64	window	1728
 x86_64	sidebar	424
 x86_64	rows	1228
@@ -15,6 +16,9 @@ x86_64	icons	5252
 x86_64	list-100k	16024
 x86_64	icons-100k	16148
 x86_64	switched	284
+x86_64	thumbs	4200
+x86_64	preview	556
+x86_64	after-preview	668
 aarch64	window	1740
 aarch64	sidebar	440
 aarch64	rows	1212
@@ -28,3 +32,6 @@ aarch64	icons	4944
 aarch64	list-100k	16040
 aarch64	icons-100k	16120
 aarch64	switched	364
+aarch64	thumbs	4000
+aarch64	preview	556
+aarch64	after-preview	668
