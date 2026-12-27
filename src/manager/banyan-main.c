@@ -31,9 +31,10 @@ main (int argc, char **argv)
   /* One heap for every thread. A folder is read in one thread and let go in another; with a heap for
    * each, a process that came back to a large folder again and again grew by megabytes every time. */
   mallopt (M_ARENA_MAX, 1);
-  /* Blocks from this size on go back to the system when they are freed. By itself malloc would take the size of the first large
-   * one for the limit, and keep the room of all that are smaller: 60 MiB after a few pictures of the gallery. */
-  mallopt (M_MMAP_THRESHOLD, 1024 * 1024);
+  /* Blocks from this size on go back to the system when they are freed. That is where malloc begins, but by itself it takes the
+   * size of the first large one that is freed for the limit, and keeps the room of all that are smaller: 60 MiB after a few
+   * pictures of the gallery. */
+  mallopt (M_MMAP_THRESHOLD, 128 * 1024);
 #endif
   setlocale (LC_ALL, "");
   context = g_option_context_new ("[PATH|URI…]");
