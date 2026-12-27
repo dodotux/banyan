@@ -17,13 +17,18 @@
 #   after-100k   what is left after the third visit to that folder
 #   list, icons  what a window on a folder of 250 files adds in these views, as "window" and "rows" do
 #                together in the columns
-#   list-100k, icons-100k   the same with 100 000 files, beyond that
+#   gallery      the same in the gallery, whose files are in a strip below a large picture
+#   list-100k, icons-100k, gallery-100k   the same with 100 000 files, beyond that
 #   switched     what is left after the view of a window has changed sixty times
 #   thumbs       what the thumbnails add of the pictures in sight, 256 by 192 pixels each, to a window with icons
 #   after-thumbs   what is left of them, and of all it took to have them, once the user has gone to another folder:
 #                beyond what the same way from a folder of texts leaves
 #   preview      what the preview pane adds, with a picture
 #   after-preview  what is left of it when it was hidden again
+#   gallery-picture  what the pictures add to a window with the gallery: those in the strip, and the large one,
+#                the sixth: what the others took is not to stay
+#   after-gallery  what is left of them when another view is shown after six files, beyond what the same way through the
+#                icons leaves: one large picture that stays each time would be over the goal
 #   again        what malloc has given out more after the fifteenth visit to 100 000 files than after the fifth
 #                (in-use.c): a leak shows here, as each visit adds to it. What a process weighs still grows then
 #                by the holes in its heap. Not in budget.tsv: AGAIN_KB at most
@@ -113,7 +118,7 @@ touch -d 2026-01-02 "$home"/xdg/pics/*
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;\n' "$here" \
 	>"$home/.local/share/thumbnailers/a-fake.thumbnailer"
 export BWRAP_LOG="$work/thumbs.log" FAKE_PNG="$work/fake.png" PATH="$here/fake-bwrap:$PATH"
-"$new_png" "$FAKE_PNG" 256 192 || { echo "budget.sh: cannot make a picture" >&2; exit 2; }
+if ! "$new_png" "$FAKE_PNG" 256 192 || ! "$new_png" "$FAKE_PNG.large" 1024 768; then echo "budget.sh: cannot make a picture" >&2; exit 2; fi
 
 # What runs inside the session: "STATE NUMBER" lines in $w/numbers.
 cat >"$work/session.sh" <<'SESSION'
@@ -179,11 +184,11 @@ for run in 1 2 3; do
 	for d in 1 2 3 4; do go Right "$d" 0; done
 	sleep 1.5; uss in-five
 	stop
-	for view in columns list icons; do
+	for view in columns list icons gallery; do
 		timeout 30 "$stall" "$w/home/100k" "$view" >"$w/stall" 2>&1 || fail "budget-stall: $(tail -n 3 "$w/stall")"
 		awk -v v="$view" '$1 == "stall" { print v "-stall-ms", $2 / 1000; print v "-read-ms", $4 / 1000 }' "$w/stall" >>"$w/numbers"
 	done
-	for view in list icons; do
+	for view in list icons gallery; do
 		gsettings set org.dodotux.banyan view "$view"
 		start "$bin" "$w/home/9"; wait_for "folder '9' ready"; sleep 1.5; uss "in-$view"
 		if [ "$run" = 1 ]; then before=$(ticks); sleep 5; echo "$view-ticks $(($(ticks) - before))" >>"$w/numbers"; fi
@@ -213,6 +218,17 @@ for run in 0 1 2 3; do
 	if [ "$run" = 0 ]; then sleep 1.5; else uss in-thumbs; fi
 	leave; [ "$run" = 0 ] || uss out-thumbs
 	stop
+	gsettings set org.dodotux.banyan view gallery
+	start "$bin" "$w/home/five/1/2/3/4"; wait_for "folder '4' ready"; sleep 1.5; [ "$run" = 0 ] || uss no-gallery
+	stop
+	for first in icons gallery; do
+		gsettings set org.dodotux.banyan view $first
+		start env FAKE_PNG="$FAKE_PNG.large" "$bin" "$pics"; wait_for "thumbnail of '$pics/p001.jpg'"; sleep 1.5
+		for i in 1 2 3 4 5; do key Right; sleep 0.6; done
+		sleep 0.5; [ "$run" = 0 ] || [ $first = icons ] || uss in-gallery-picture
+		: >"$w/out"; wtype -s 50 -M ctrl -k 2 -m ctrl -s 30; wait_for "list 'pics'"; sleep 1.5; [ "$run" = 0 ] || uss "out-of-$first"
+		stop
+	done
 	gsettings reset org.dodotux.banyan view
 	start "$bin" "$pics/p001.jpg"; wait_for "selected 'p001.jpg'"; sleep 1.5; [ "$run" = 0 ] || uss no-preview
 	gsettings set org.dodotux.banyan preview-pane true; wait_for "preview has a picture"; sleep 1.5; [ "$run" = 0 ] || uss in-preview
@@ -234,7 +250,7 @@ stop
 labwc --exit
 SESSION
 
-run_session 420 "$work/session.sh" && lrc=0 || lrc=$?
+run_session 540 "$work/session.sh" && lrc=0 || lrc=$?
 if [ ! -f "$work/done" ]; then
 	echo "budget.sh: measured nothing: $(cat "$work/failed" 2>/dev/null || echo "the session did not finish (labwc exit $lrc)")" >&2
 	tail -n 10 "$work/labwc.log" "$work/out" >&2
@@ -283,11 +299,15 @@ judge folder-100k $(($(median in-100k) - rows)) 35840
 judge after-100k $(($(median out-100k) - left)) 5120
 judge list $(($(median in-list) - empty_kb)) 6144
 judge icons $(($(median in-icons) - empty_kb)) 6144
+judge gallery $(($(median in-gallery) - empty_kb)) 6144
 judge list-100k $(($(median in-list-100k) - $(median in-list))) 35840
 judge icons-100k $(($(median in-icons-100k) - $(median in-icons))) 35840
+judge gallery-100k $(($(median in-gallery-100k) - $(median in-gallery))) 35840
 judge switched $(($(median switched) - $(median unswitched))) 1024
 judge thumbs $(($(median in-thumbs) - $(median no-thumbs))) 12288
 judge after-thumbs $(($(median out-thumbs) - $(median out-texts))) 1024
+judge gallery-picture $(($(median in-gallery-picture) - $(median no-gallery))) 12288
+judge after-gallery $(($(median out-of-gallery) - $(median out-of-icons))) 1024
 judge preview $(($(median in-preview) - $(median no-preview))) 8192
 # The widgets, and what the first picture takes once: its threads and the reader of PNG. Shown and hidden again it stays there.
 judge after-preview $(($(median out-preview) - $(median no-preview))) 1536
@@ -296,9 +316,9 @@ case $t in '' | *[!0-9-]*) echo "budget.sh: no number for again" >&2; exit 2 ;; 
 if [ "$t" -le "$AGAIN_KB" ]; then ok "again: $t KiB more in use after ten more visits to 100 000 files, limit $AGAIN_KB"
 else bad "again: $t KiB more in use after ten more visits to 100 000 files, limit $AGAIN_KB: a leak"; fi
 t=$(median ticks)
-t=$((t + $(median list-ticks) + $(median icons-ticks)))
+t=$((t + $(median list-ticks) + $(median icons-ticks) + $(median gallery-ticks)))
 if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 10 s, and in 5 s more in each other view"; else bad "$t CPU ticks with nothing happening"; fi
-for view in columns list icons; do
+for view in columns list icons gallery; do
 	t=$(median "$view-stall-ms")
 	if [ "$t" -lt "$STALL_MS" ]; then ok "$view: reading 100 000 files ($(median "$view-read-ms") ms) holds the window for $t ms at most, goal 50"
 	else bad "$view: reading 100 000 files holds the window for $t ms, goal 50, limit $STALL_MS"; fi
