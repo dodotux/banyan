@@ -3,7 +3,7 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # A thumbnailer that does what the first word in the file says; the second one is what it calls the file in
-# $BWRAP_LOG. The picture it makes is $FAKE_PNG.
+# $BWRAP_LOG. The picture it makes is $FAKE_PNG. "pid" there is the process Banyan has begun, the shell around this one.
 #
 # Usage: fake-thumbnailer.sh INPUT OUTPUT SIZE
 set -eu
@@ -18,14 +18,16 @@ nothing) ;;
 limits) sed -n 's/^Max \(address space\|data size\|file size\|core file size\)  *\([^ ]*\) .*/limit \1 \2/p' /proc/self/limits >>"$BWRAP_LOG"
 	cp "$FAKE_PNG" "$2" ;;
 pipe) mkfifo "$2" ;;
-link) ln -s "$FAKE_PNG" "$2" ;;
 folder) mkdir -p "$2/below" ;;
 litter) echo part >"$2.part"; mkdir -p "${2%/*}/a/b"; echo part >"${2%/*}/a/b/part"; cp "$FAKE_PNG" "$2" ;;
-litterhang) echo part >"$2.part"; exec sleep 60 ;;
-goeson) # what it has begun writes on for a while when it is killed itself
-	(i=0; while [ "$i" -lt 300 ]; do echo part >"$2.$i"; i=$((i + 1)); done) 2>/dev/null &
-	echo "pid $$" >>"$BWRAP_LOG"; exec sleep 60 ;;
+shut) mkdir -p "${2%/*}/a/b"; echo part >"${2%/*}/a/b/part"; chmod 500 "${2%/*}/a/b"; cp "$FAKE_PNG" "$2" ;;
+late) cp "$FAKE_PNG" "$2"; exit 1 ;;
+trickle) # it holds on to its output, and what it has begun does so when it is killed itself
+	echo "pid $PPID" >>"$BWRAP_LOG"; { echo part; exec sleep 5; } >"/proc/$PPID/fd/1" ;;
+flood) # past its own output, and with no end
+	echo "pid $PPID" >>"$BWRAP_LOG"; exec cat /dev/zero >"/proc/$PPID/fd/1" ;;
+litterhang) echo part >"$2.part"; exec sleep 5 ;;
 crash) kill -s KILL $$ ;;
-hang) echo "pid $$" >>"$BWRAP_LOG"; exec sleep 60 ;;
+hang) echo "pid $PPID" >>"$BWRAP_LOG"; exec sleep 5 ;;
 esac
 echo "end $name" >>"$BWRAP_LOG"

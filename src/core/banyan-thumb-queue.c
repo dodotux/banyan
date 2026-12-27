@@ -7,9 +7,9 @@
  *
  * A file goes through these steps, each when its turn comes:
  *   look    a thread asks the disk for the file, for its thumbnail and for who makes one: AT_ONCE_LOOK at a time;
- *   make    the thumbnailer runs, in a sandbox (bwrap): no net, nothing of the user but that one file, to read, and one
- *           empty folder to write to. So many at a time as half the processors, AT_ONCE_MAKE at most, each for
- *           MAKE_SEC;
+ *   make    the thumbnailer runs, in a sandbox (bwrap): no net, nothing of the user but that one file, to read, and
+ *           nothing to write to but some memory, which goes with it. What it has made comes out through a pipe. So many
+ *           at a time as half the processors, AT_ONCE_MAKE at most, each for MAKE_SEC;
  *   take    a thread checks what was made, keeps it and hands it out.
  * A file that was changed a moment ago may still be written: it is looked at again once it has rested. One that no
  * thumbnail could be made of is remembered and not tried again until it is changed, or for FAILED_SEC: it may have been
@@ -19,8 +19,7 @@
  * that runs by then comes to its end, for its work is kept. None outlives this object. Nothing runs when nothing is
  * asked for.
  *
- * Everything but the threads' own work is done in the main thread, and it asks no disk but for the folder for
- * temporary files. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
+ * Everything but the threads' own work is done in the main thread, and it asks no disk. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #include "banyan-thumb-queue.h"
 
@@ -31,7 +30,6 @@
 
 #include "banyan-mounts.h"
 #include "banyan-reader.h"
-#include "banyan-scrap.h"
 
 #define AT_ONCE_LOOK 4
 #define AT_ONCE_MAKE 4
@@ -50,8 +48,11 @@
 /* And how large a file may be, for some hold the whole picture in one that is memory: enough for a hundred million
  * pixels, whatever is in them. */
 #define MOST_FILE (640UL * 1024 * 1024)
-/* And its folder for temporary files, which is memory too, in bytes. */
+/* Its folder for temporary files is memory too, and so is the one for the thumbnail; in bytes. */
 #define MOST_TEMPORARY "268435456"
+#define MOST_MADE "67108864"
+/* What it has made is read in parts of so many bytes. */
+#define PART (64 * 1024)
 /* Where the sandbox has the file and what is made of it. */
 #define INSIDE "/run/thumb"
 
@@ -78,9 +79,11 @@ typedef struct
   gint64 modified; /* of the file, when it was looked at */
   guint wait_id;   /* RESTS: for that; MAKES: for the end of its time */
   char **program;  /* the words of its command */
-  char *dir;       /* where the program puts what it makes */
-  gboolean good;   /* it said that it has made it */
   GSubprocess *process;
+  GCancellable *reading; /* what it gives out */
+  GByteArray *made;      /* that, as far as it has come */
+  guint n_awaited;       /* its end, and that of what it gives out */
+  gboolean good;         /* it said that it has made it, and nobody stopped it */
 } Job;
 
 struct _BanyanThumbAsk
@@ -202,16 +205,22 @@ programs_find (const char *type)
 
 /* The jobs */
 
-/* Its program has ended, or never begun. What that has written a thread has taken away already, unless Banyan is on its
- * way out. */
+/* Its program has ended, or never begun. */
 static void
 job_tidy (Job *job)
 {
-  g_autofree char *dir = g_steal_pointer (&job->dir);
-
   g_clear_object (&job->process);
-  if (dir != NULL)
-    banyan_scrap_dir (dir);
+  g_clear_object (&job->reading);
+  g_clear_pointer (&job->made, g_byte_array_unref);
+}
+
+/* The program is killed, and with it goes all that it has begun and written; what it still gives out nobody reads. */
+static void
+job_stop (Job *job)
+{
+  job->good = FALSE;
+  g_subprocess_force_exit (job->process);
+  g_cancellable_cancel (job->reading);
 }
 
 static void
@@ -247,7 +256,7 @@ job_leave (gpointer data)
   /* A program that runs is killed, and gone at once: Banyan may be on its way out and hear of nothing later. */
   if (job->process != NULL)
     {
-      g_subprocess_force_exit (job->process);
+      job_stop (job);
       g_subprocess_wait (job->process, NULL, NULL);
     }
   job_tidy (job);
@@ -300,8 +309,7 @@ typedef struct
   int side;
   BanyanThumbsWhere where;
   BanyanThumbDecode decode;
-  char *dir;     /* where the thumbnailer was to write; NULL: none has run */
-  gboolean good; /* it said that it has */
+  GBytes *made;    /* by the thumbnailer; NULL: nothing, or none has run */
   gint64 expected; /* the time of the file when that was begun */
 
   GObject *thumb;
@@ -318,7 +326,7 @@ errand_free (Errand *errand)
   job_unref (errand->job);
   g_object_unref (errand->file);
   g_strfreev (errand->program);
-  g_free (errand->dir);
+  g_clear_pointer (&errand->made, g_bytes_unref);
   g_free (errand);
 }
 
@@ -341,8 +349,9 @@ errand_start (Job *job, GTaskThreadFunc func, GAsyncReadyCallback done)
   errand->side = job->side;
   errand->where = job->queue->where;
   errand->decode = job->queue->decode;
-  errand->dir = g_strdup (job->dir);
-  errand->good = job->good;
+  if (job->good)
+    errand->made = g_byte_array_free_to_bytes (g_steal_pointer (&job->made));
+  job->good = FALSE;
   errand->expected = job->modified;
   g_task_set_priority (task, G_PRIORITY_DEFAULT_IDLE);
   g_task_set_task_data (task, errand, errand_give_back);
@@ -426,25 +435,22 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_task_return_boolean (task, TRUE);
 }
 
-/* What the program made becomes the thumbnail of the file as it was before, if it still is that. Whatever else it has left
- * goes, and what one has left that failed. */
+/* What the program made becomes the thumbnail of the file as it was before, if it still is that. */
 static void
 take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
 {
   Errand *errand = data;
   g_autoptr (GFileInfo) info = file_look (errand);
   g_autofree char *uri = g_file_get_uri (errand->file);
-  g_autofree char *made = g_build_filename (errand->dir, "thumb.png", NULL);
   g_autoptr (GBytes) png = NULL;
   g_autoptr (GError) error = NULL;
 
-  if (errand->good && info != NULL && errand->modified == errand->expected)
-    png = banyan_thumb_take (made);
+  if (errand->made != NULL && info != NULL && errand->modified == errand->expected)
+    png = banyan_thumb_take (errand->made);
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
   if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, errand->bytes, banyan_thumb_size_for (errand->side), png, &error))
     g_debug ("thumbnail not kept: %s", error->message);
-  banyan_scrap_dir (errand->dir);
   g_task_return_boolean (task, TRUE);
 }
 
@@ -528,7 +534,8 @@ taken (GObject *source, GAsyncResult *result, gpointer data)
     job_fail (job);
 }
 
-/* The command of a thumbnailer in its sandbox. */
+/* The command of a thumbnailer in its sandbox. It has a file to write to, as thumbnailers want it, and that is given out when
+ * the program says that it is done. */
 static char **
 job_dup_command (Job *job, const char *bwrap)
 {
@@ -557,7 +564,8 @@ job_dup_command (Job *job, const char *bwrap)
   /* A thumbnailer the user has put elsewhere. */
   if (!g_str_has_prefix (job->program[0], "/usr/") && !g_str_has_prefix (job->program[0], "/bin/"))
     g_strv_builder_add_many (words, "--ro-bind", job->program[0], job->program[0], NULL);
-  g_strv_builder_add_many (words, "--ro-bind", path, inside, "--bind", job->dir, INSIDE "/made", "--remount-ro", "/", NULL);
+  g_strv_builder_add_many (words, "--ro-bind", path, inside, "--size", MOST_MADE, "--tmpfs", INSIDE "/made", "--remount-ro", "/", "/bin/sh", "-c",
+                           "out=$1; shift; \"$@\" >/dev/null && exec cat \"$out\"", "sh", INSIDE "/made/thumb.png", NULL);
   for (guint i = 0; job->program[i] != NULL; i++)
     {
       g_autoptr (GString) word = g_string_new (NULL);
@@ -618,26 +626,57 @@ job_took_too_long (gpointer data)
 
   job->wait_id = 0;
   g_debug ("thumbnailer stopped");
-  g_subprocess_force_exit (job->process);
+  job_stop (job);
   return G_SOURCE_REMOVE;
 }
 
+/* One of the two that were awaited is there; JOB is let go of. */
 static void
-made (GObject *source, GAsyncResult *result, gpointer data)
+job_heard (Job *job)
 {
-  Job *job = data;
-  gboolean good = g_subprocess_wait_check_finish (G_SUBPROCESS (source), result, NULL);
-
-  if (job->queue != NULL)
+  if (--job->n_awaited == 0 && job->queue != NULL)
     {
       job->queue->n_making--;
       g_clear_handle_id (&job->wait_id, g_source_remove);
-      job->good = good;
       job->step = TAKES;
       job->queue->n_looking++;
       errand_start (job, take_thread, taken);
     }
   job_unref (job);
+}
+
+static void
+ended (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Job *job = data;
+
+  if (!g_subprocess_wait_check_finish (G_SUBPROCESS (source), result, NULL))
+    job->good = FALSE;
+  job_heard (job);
+}
+
+static void
+got_part (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Job *job = data;
+  g_autoptr (GBytes) part = g_input_stream_read_bytes_finish (G_INPUT_STREAM (source), result, NULL);
+  gsize length = part != NULL ? g_bytes_get_size (part) : 0;
+
+  if (part == NULL)
+    job->good = FALSE;
+  if (length == 0 || job->queue == NULL)
+    {
+      job_heard (job);
+      return;
+    }
+  if (job->made->len + length > BANYAN_THUMB_MOST_BYTES)
+    {
+      g_debug ("thumbnailer stopped");
+      job_stop (job);
+    }
+  else
+    g_byte_array_append (job->made, g_bytes_get_data (part, NULL), (guint) length);
+  g_input_stream_read_bytes_async (G_INPUT_STREAM (source), PART, G_PRIORITY_DEFAULT_IDLE, job->reading, got_part, job);
 }
 
 /* FALSE: it did not even begin. */
@@ -652,14 +691,10 @@ job_make (Job *job)
   /* Without a sandbox the files of others are looked into by nobody. */
   if (bwrap == NULL)
     return FALSE;
-  job->dir = g_dir_make_tmp ("banyan-thumb.XXXXXX", &error);
-  if (job->dir != NULL)
-    {
-      command = job_dup_command (job, bwrap);
-      launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
-      g_subprocess_launcher_set_child_setup (launcher, limit_itself, NULL, NULL);
-      job->process = g_subprocess_launcher_spawnv (launcher, (const char *const *) command, &error);
-    }
+  command = job_dup_command (job, bwrap);
+  launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+  g_subprocess_launcher_set_child_setup (launcher, limit_itself, NULL, NULL);
+  job->process = g_subprocess_launcher_spawnv (launcher, (const char *const *) command, &error);
   if (job->process == NULL)
     {
       g_debug ("no thumbnailer: %s", error->message);
@@ -668,7 +703,13 @@ job_make (Job *job)
   job->step = MAKES;
   job->queue->n_making++;
   job->wait_id = g_timeout_add_seconds (MAKE_SEC, job_took_too_long, job);
-  g_subprocess_wait_check_async (job->process, NULL, made, job_ref (job));
+  job->good = TRUE;
+  job->made = g_byte_array_new ();
+  job->reading = g_cancellable_new ();
+  job->n_awaited = 2;
+  g_subprocess_wait_check_async (job->process, NULL, ended, job_ref (job));
+  g_input_stream_read_bytes_async (g_subprocess_get_stdout_pipe (job->process), PART, G_PRIORITY_DEFAULT_IDLE, job->reading, got_part,
+                                   job_ref (job));
   return TRUE;
 }
 

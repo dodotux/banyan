@@ -4,7 +4,8 @@
 #
 # In the place of bwrap where that may not run, as in the containers of CI: it says in $BWRAP_LOG what it was
 # asked for, refuses a command that is not shut in as it should be, and runs the program without a sandbox, with
-# the folders inside it called by their names outside.
+# the folders inside it called by their names outside; the memory it would write to is a folder beside $BWRAP_LOG. What a
+# program has begun does not go with it here, as it does from a real sandbox.
 #
 # What a sandbox may have is listed here once more, on purpose: whatever is added to the command is refused until it is
 # added here as well.
@@ -21,7 +22,11 @@ while [ "$#" -gt 0 ]; do
 	--clearenv) env=yes; shift ;;
 	--size) size=$2; shift 2 ;;
 	--tmpfs)
-		case $2 in /tmp | /dev/shm) ;; *) refuse "memory at $2" ;; esac
+		case $2 in
+		/tmp | /dev/shm) ;;
+		/run/thumb/made) [ -z "$out" ] || refuse "two folders to write to"; out=$(mktemp -d "$log.made.XXXXXX") out_there=$2 ;;
+		*) refuse "memory at $2" ;;
+		esac
 		[ -n "$size" ] || refuse "no end to $2"
 		size=''; shift 2 ;;
 	--remount-ro) case $2 in /) root=yes ;; /dev) ;; *) refuse "again $2" ;; esac; shift 2 ;;
@@ -39,14 +44,15 @@ while [ "$#" -gt 0 ]; do
 		*) [ -z "$own" ] && [ "$2" = "$3" ] || refuse "shows $2 as $3"; own=$2 ;;
 		esac
 		shift 3 ;;
-	--bind) [ -z "$out" ] && [ "$3" = /run/thumb/made ] || refuse "two folders to write to"; out=$2 out_there=$3; shift 3 ;;
+	--bind) refuse "may write to $2" ;;
 	--*) refuse "unknown $1" ;;
 	*) break ;;
 	esac
 done
 [ "$net$parent$session$env$root" = yesyesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || refuse "not shut in"
-[ -z "$own" ] || [ "$own" = "$1" ] || refuse "shows $own too"
-[ -z "$(ls -A "$out")" ] || refuse "something is there already"
+# A shell gives out what the program has made: sh -c SCRIPT sh OUTPUT PROGRAM...
+[ "$1 $2 $4 $5" = "/bin/sh -c sh $out_there/thumb.png" ] || refuse "runs $1 $2"
+[ -z "$own" ] || [ "$own" = "$6" ] || refuse "shows $own too"
 for word in "$@"; do line="$line $word"; done
 echo "run$line" >>"$log"
 program=$1

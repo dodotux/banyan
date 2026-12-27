@@ -24,8 +24,6 @@
 
 #include <glib/gstdio.h>
 
-/* A picture of 1024 by 1024 in 16 bits is no larger, compressed or not. */
-#define MOST_BYTES (8 * 1024 * 1024 + 64 * 1024)
 #define SIDE_MAX 1024
 /* The parts of a PNG: the length of the data, the kind, the data, a checksum. */
 #define CHUNK_FRAME 12
@@ -247,19 +245,19 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const Expected *s
   return NULL;
 }
 
-/* What is in the file at PATH, opened with FLAGS too; NULL: nothing that may be a thumbnail. */
+/* What is in the file at PATH; NULL: nothing that may be a thumbnail. */
 static GByteArray *
-file_read (const char *path, int flags)
+file_read (const char *path)
 {
   g_autoptr (GByteArray) data = NULL;
   struct stat status;
   gsize got = 0;
   /* A pipe somebody put there must hold nobody up. */
-  int fd = open (path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | flags);
+  int fd = open (path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 
   if (fd < 0)
     return NULL;
-  if (fstat (fd, &status) != 0 || !S_ISREG (status.st_mode) || status.st_size <= 0 || status.st_size > MOST_BYTES)
+  if (fstat (fd, &status) != 0 || !S_ISREG (status.st_mode) || status.st_size <= 0 || status.st_size > BANYAN_THUMB_MOST_BYTES)
     {
       close (fd);
       return NULL;
@@ -294,7 +292,7 @@ banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSi
     {
       Expected expected = { uri, modified, bytes, FALSE, FALSE };
       g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
-      g_autoptr (GByteArray) data = file_read (path, 0);
+      g_autoptr (GByteArray) data = file_read (path);
       GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL) : NULL;
 
       if (png != NULL)
@@ -303,15 +301,15 @@ banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSi
   return NULL;
 }
 
-/* The picture alone of the PNG a thumbnailer has left at PATH, which may be decoded; NULL: it is no thumbnail. The file
- * may have got the better of the program that looked into it: what is there may be a link out of its sandbox, a pipe, or
- * a file that is made shorter while it is read. */
+/* The picture alone of the PNG a thumbnailer has MADE, which may be decoded; NULL: it is no thumbnail. The file may have got
+ * the better of the program that looked into it: these may be any bytes. */
 GBytes *
-banyan_thumb_take (const char *path)
+banyan_thumb_take (GBytes *made)
 {
   Expected anything = { NULL, 0, 0, FALSE, FALSE };
-  g_autoptr (GByteArray) data = file_read (path, O_NOFOLLOW);
-  GByteArray *clean = data != NULL ? png_dup (data->data, data->len, &anything, NULL) : NULL;
+  gsize length;
+  const guint8 *data = g_bytes_get_data (made, &length);
+  GByteArray *clean = data != NULL && length <= BANYAN_THUMB_MOST_BYTES ? png_dup (data, length, &anything, NULL) : NULL;
 
   return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
 }
@@ -328,7 +326,7 @@ banyan_thumb_write (const char *uri, gint64 modified, gint64 bytes, BanyanThumbS
   gsize length;
   const guint8 *given = g_bytes_get_data (png, &length);
 
-  if (modified >= 0 && length <= MOST_BYTES)
+  if (modified >= 0 && length <= BANYAN_THUMB_MOST_BYTES)
     data = png_dup (given, length, &anything, &its);
   if (data == NULL)
     {

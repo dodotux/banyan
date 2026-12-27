@@ -106,6 +106,16 @@ too_late (gpointer data)
   g_error ("nobody was told within 10 s");
 }
 
+/* What a program has made is never in the folder for temporary files, where some of it might stay: not in the end, and not
+ * while it runs. */
+static void
+nothing_temporary (void)
+{
+  g_autoptr (GDir) dir = g_dir_open (temporary, 0, NULL);
+
+  g_assert_cmpstr (g_dir_read_name (dir), ==, NULL);
+}
+
 static void
 until_told (Wait *waits, guint n)
 {
@@ -113,7 +123,10 @@ until_told (Wait *waits, guint n)
 
   for (guint i = 0; i < n; i++)
     while (waits[i].told == 0)
-      g_main_context_iteration (NULL, TRUE);
+      {
+        g_main_context_iteration (NULL, TRUE);
+        nothing_temporary ();
+      }
   g_source_remove (id);
 }
 
@@ -157,15 +170,11 @@ begin (void)
   queue = banyan_thumb_queue_new (decode);
 }
 
-/* Nothing is left in the folder for temporary files. */
 static void
 end (void)
 {
-  g_autoptr (GDir) dir = NULL;
-
   g_assert_finalize_object (g_steal_pointer (&queue));
-  dir = g_dir_open (temporary, 0, NULL);
-  g_assert_cmpstr (g_dir_read_name (dir), ==, NULL);
+  nothing_temporary ();
 }
 
 static void
@@ -291,7 +300,7 @@ test_first (void)
 static void
 test_bad (void)
 {
-  static const char *const bad[] = { "crash", "nothing", "garbage", "big", "hang", "pipe", "link", "folder", "litterhang" };
+  static const char *const bad[] = { "crash", "nothing", "garbage", "big", "hang", "pipe", "folder", "litterhang", "flood", "trickle", "late" };
   g_autoptr (GFile) good = file_new ("fine.jpg", "good fine", 60);
 
   for (guint i = 0; i < G_N_ELEMENTS (bad); i++)
@@ -348,9 +357,10 @@ test_far (void)
 static void
 test_litter (void)
 {
-  g_autoptr (GFile) file = file_new ("litter.jpg", "litter litter", 60);
+  g_autoptr (GFile) file = file_new ("litter.jpg", "litter litter", 60), shut = file_new ("shut.jpg", "shut shut", 60);
 
   g_assert_true (has_thumb (file));
+  g_assert_true (has_thumb (shut));
 }
 
 static void
@@ -490,20 +500,35 @@ test_left (void)
   queue = banyan_thumb_queue_new (decode);
 }
 
-/* Killed, a program may have left another one that is not gone at once. */
+/* Nor does anybody read what one gives out by then. */
 static void
-test_left_writing (void)
+test_left_reading (void)
 {
-  g_autoptr (GFile) file = file_new ("goeson.jpg", "goeson goeson", 60);
-  g_autoptr (GDir) dir = NULL;
-  Wait wait;
+  static const char *const what[] = { "flood", "trickle" };
 
-  ask (&wait, file, FALSE);
-  while (n_lines ("pid") == 0)
-    g_main_context_iteration (NULL, FALSE);
-  /* Here it is that end() looks. */
-  dir = g_dir_open (temporary, 0, NULL);
-  g_assert_nonnull (g_dir_read_name (dir));
+  for (guint i = 0; i < 10; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("leaving%u.jpg", i);
+      g_autoptr (GFile) file = file_new (name, what[i % 2], 60);
+      guint before = n_lines ("pid");
+      Wait wait;
+
+      ask (&wait, file, FALSE);
+      while (n_lines ("pid") == before)
+        g_main_context_iteration (NULL, FALSE);
+      for (guint turn = 0; turn < i * 3; turn++)
+        g_main_context_iteration (NULL, FALSE);
+      g_assert_finalize_object (g_steal_pointer (&queue));
+      g_assert_cmpint (wait.told, ==, 0);
+      for (int turn = 0; turn < 20; turn++)
+        {
+          g_usleep (1000);
+          while (g_main_context_iteration (NULL, FALSE))
+            ;
+        }
+      g_assert_cmpint (wait.told, ==, 0);
+      queue = banyan_thumb_queue_new (decode);
+    }
 }
 
 static void
@@ -591,9 +616,9 @@ main (int argc, char **argv)
   ADD ("rest", test_rest);
   ADD ("changed-meanwhile", test_changed_meanwhile);
   ADD ("left", test_left);
-  ADD ("left-writing", test_left_writing);
+  ADD ("left-reading", test_left_reading);
   status = g_test_run ();
-  clean = g_strdup_printf ("rm -rf '%s'", top);
+  clean = g_strdup_printf ("chmod -R u+rwx '%s'; rm -rf '%s'", top, top);
   if (system (clean) != 0)
     g_printerr ("test-thumb-queue: %s is left\n", top);
   return status;
