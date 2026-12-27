@@ -21,11 +21,16 @@
  */
 #include "banyan-thumbs.h"
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <math.h>
 
 #define MOST_BYTES (32 * 1024 * 1024)
 #define KEPT_BYTES (8 * 1024 * 1024)
 #define REST_MSEC 100
+/* A picture for one place has come, and was drawn since: what that took besides is given back to the system. */
+#define TRIM_MSEC 400
 /* Up to this side a picture is kept as it is among the thumbnails of all programs, a larger one is made to fit in steps. */
 #define WHOLE_SIDE 256
 #define SIDE_STEP 64
@@ -64,6 +69,7 @@ static BanyanThumbsWhere where = BANYAN_THUMBS_LOCAL;
 static GHashTable *pictures; /* its key -> Picture */
 static GQueue waiting;       /* Picture: to be asked for once nothing new comes into sight */
 static guint rest_id;
+static guint trim_id;
 static gsize n_bytes, n_kept_bytes; /* of all of them, and of those nobody holds */
 static guint n_refused;
 static guint64 clock_;
@@ -247,6 +253,16 @@ picture_replaces (Picture *picture)
   return bytes;
 }
 
+static gboolean
+trim (gpointer data)
+{
+  trim_id = 0;
+#ifdef __GLIBC__
+  malloc_trim (0);
+#endif
+  return G_SOURCE_REMOVE;
+}
+
 /* Whoever holds one for a place is told that it is there, or that there will be none. */
 static void
 picture_tell (GPtrArray *holds)
@@ -289,6 +305,11 @@ picture_came (GObject *thumb, gpointer data)
   for (guint i = 0; i < holds->len; i++)
     g_clear_pointer (&((BanyanThumb *) holds->pdata[i])->before, banyan_thumb_let_go);
   make_room ();
+  if (picture->once)
+    {
+      g_clear_handle_id (&trim_id, g_source_remove);
+      trim_id = g_timeout_add (TRIM_MSEC, trim, NULL);
+    }
   g_debug ("thumbnail of '%s', %" G_GSIZE_FORMAT " KiB in all", g_file_peek_path (picture->file), n_bytes / 1024);
   /* They draw it later, and hold it until then. */
   picture_tell (holds);
@@ -620,6 +641,7 @@ void
 banyan_thumbs_finish (void)
 {
   g_clear_handle_id (&rest_id, g_source_remove);
+  g_clear_handle_id (&trim_id, g_source_remove);
   g_clear_pointer (&pictures, g_hash_table_unref);
   g_clear_object (&queue);
 }
