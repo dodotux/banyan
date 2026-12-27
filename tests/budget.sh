@@ -134,6 +134,9 @@ uss() {
 		fail "cannot read the memory of $pid"
 }
 pss() { awk -v s="$1" '/^Pss:/ { print s, $2 }' "/proc/$pid/smaps_rollup" >>"$w/numbers"; }
+# A window comes to rest 2.8 s after its folder is shown: until then it moves twice more, for less than 0.1 ms, which now and then
+# is a tick. What runs again and again shows after that too.
+rest() { sleep 2.5; }
 ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat"; }
 # Starts from an empty log each time it is called.
 start() { : >"$w/out"; G_MESSAGES_DEBUG=banyan "$@" >>"$w/out" 2>&1 & pid=$!; }
@@ -170,7 +173,7 @@ for run in 1 2 3; do
 	until grep -qF "folder 'home' ready" "$w/out" || ! kill -0 "$pid"; do sleep 0.005; done
 	echo "start-ms $((($(date +%s%N) - t) / 1000000))" >>"$w/numbers"
 	wait_for "folder 'home' ready"; sleep 1.5; uss home; pss home-pss
-	if [ "$run" = 1 ]; then before=$(ticks); sleep 10; echo "ticks $(($(ticks) - before))" >>"$w/numbers"; fi
+	if [ "$run" = 1 ]; then rest; before=$(ticks); sleep 10; echo "ticks $(($(ticks) - before))" >>"$w/numbers"; fi
 	go Home 9 1; uss in-9; back 1; uss out-9
 	key Home; go Down 10k 1.5; uss in-10k; back 1; uss out-10k
 	key Home; key Down; go Down 100k 1.5; uss in-100k
@@ -191,7 +194,7 @@ for run in 1 2 3; do
 	for view in list icons gallery; do
 		gsettings set org.dodotux.banyan view "$view"
 		start "$bin" "$w/home/9"; wait_for "folder '9' ready"; sleep 1.5; uss "in-$view"
-		if [ "$run" = 1 ]; then before=$(ticks); sleep 5; echo "$view-ticks $(($(ticks) - before))" >>"$w/numbers"; fi
+		if [ "$run" = 1 ]; then rest; before=$(ticks); sleep 5; echo "$view-ticks $(($(ticks) - before))" >>"$w/numbers"; fi
 		stop
 		start "$bin" "$w/home/100k"; wait_for "folder '100k' ready"; sleep 1.5; uss "in-$view-100k"
 		stop
