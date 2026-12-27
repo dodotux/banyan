@@ -23,7 +23,7 @@ add_project_arguments('-DG_LOG_DOMAIN="banyan"', '-Wno-unused-parameter',
 gio = [dependency('gio-2.0', version: '>= 2.76'), dependency('gio-unix-2.0', version: '>= 2.76')]
 libm = meson.get_compiler('c').find_library('m', required: false)
 # 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
-gtk = dependency('gtk4', version: '>= 4.14')
+gtk = [dependency('gtk4', version: '>= 4.14'), dependency('gtk4-wayland')]
 
 subdir('data')
 
@@ -49,6 +49,7 @@ ui_lib = static_library('banyan-ui',
   'src/ui/banyan-logo.c',
   'src/ui/banyan-look.c',
   'src/ui/banyan-menu.c',
+  'src/ui/banyan-preview-client.c',
   'src/ui/banyan-style.c',
   'src/ui/banyan-thumbs.c',
   'src/ui/banyan-words.c',
@@ -99,7 +100,7 @@ if glycin.found()
     'src/preview/banyan-preview-application.c',
     'src/preview/banyan-preview-main.c',
     'src/preview/banyan-preview-window.c',
-    dependencies: [ui, glycin, dependency('gtk4-wayland')],
+    dependencies: [ui, glycin],
     install: true, install_dir: get_option('libexecdir'))
   configure_file(input: 'data/org.dodotux.Preview.service.in', output: 'org.dodotux.Preview.service',
     configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-preview'},

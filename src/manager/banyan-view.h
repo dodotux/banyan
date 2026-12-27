@@ -28,6 +28,8 @@ struct _BanyanViewInterface
   void (*disk) (BanyanView *self, GFile *root, const char *gone);
   void (*retitle) (BanyanView *self);
   void (*refresh) (BanyanView *self);
+  void (*step) (BanyanView *self, GtkDirectionType direction);
+  void (*enter) (BanyanView *self);
 };
 
 void banyan_view_open (BanyanView *self, const BanyanPlace *place);
@@ -41,12 +43,15 @@ void banyan_view_hold (BanyanView *self, int width, int x);
 void banyan_view_disk (BanyanView *self, GFile *root, const char *gone);
 void banyan_view_retitle (BanyanView *self);
 void banyan_view_refresh (BanyanView *self);
+void banyan_view_step (BanyanView *self, GtkDirectionType direction);
+void banyan_view_enter (BanyanView *self);
 
 /* For the views. */
 void banyan_view_changed (BanyanView *self, BanyanChange how);
 void banyan_view_leaving (BanyanView *self);
 void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
+void banyan_view_preview (BanyanView *self);
 void banyan_view_menu (BanyanView *self, GFile *folder, double x, double y);
 
 const char *banyan_view_kind_name (BanyanViewKind kind);

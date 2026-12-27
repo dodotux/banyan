@@ -1090,6 +1090,13 @@ banyan_listing_step (BanyanListing *self, int by)
   listing_scroll_to (self, (guint) CLAMP (to, 0, (gint64) listing_n_files (self) - 1), GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT);
 }
 
+/* How many icons lie beside each other. */
+int
+banyan_listing_get_in_a_row (BanyanListing *self)
+{
+  return self->look->kind == BANYAN_LOOK_ICONS ? (int) gtk_grid_view_get_max_columns (GTK_GRID_VIEW (self->view)) : 1;
+}
+
 /* Selects the first file whose name begins with PREFIX; when that is a single letter and the name of the
  * selected file begins with it, the next one. FALSE: there is none. */
 static gboolean
@@ -1111,6 +1118,16 @@ listing_select_prefix (BanyanListing *self, const char *prefix)
   return TRUE;
 }
 
+/* There is a name that begins with what is typed, and a space after it. */
+static gboolean
+listing_goes_on (BanyanListing *self)
+{
+  g_autofree char *with_space = g_strconcat (self->typed->str, " ", NULL);
+  guint position;
+
+  return self->typed->len > 0 && banyan_folder_find_prefix (self->folder, with_space, 0, &position);
+}
+
 /* The first letters of a name lead to it; one letter again and again goes through the names that begin with it.
  * FALSE: the key is no letter. */
 gboolean
@@ -1124,8 +1141,8 @@ banyan_listing_type (BanyanListing *self, guint keyval)
     self->typed = g_string_new (NULL);
   if (now - self->typed_time > TYPED_USEC)
     g_string_truncate (self->typed, 0);
-  /* A space begins no name: it has a use of its own. */
-  if (!g_unichar_isprint (letter) || (letter == ' ' && self->typed->len == 0))
+  /* A space begins no name, and ends one that goes on with none: it has a use of its own. */
+  if (!g_unichar_isprint (letter) || (letter == ' ' && !listing_goes_on (self)))
     return FALSE;
   g_string_append_unichar (self->typed, letter);
   self->typed_time = now;

@@ -4,7 +4,7 @@
  * One place the user is in: a folder, the view that shows it, what is selected there and where the user has
  * been before. All of that belongs to the pane and nothing of it to the window, so that a second pane can
  * stand beside the first one day. Signal: "changed", another folder or another name for it, another
- * selection or other files the keys go to.
+ * selection or other files the keys go to; "preview", what is selected is to be shown in a window of its own.
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
@@ -52,6 +52,7 @@ typedef struct
 enum
 {
   CHANGED,
+  PREVIEW,
   N_SIGNALS
 };
 
@@ -607,6 +608,32 @@ pane_activate (BanyanPane *self, GFile *file)
   gtk_file_launcher_launch (launcher, NULL, NULL, file_launched, g_object_ref (self));
 }
 
+/* The window that shows what is selected */
+
+static void
+pane_preview (BanyanPane *self)
+{
+  g_signal_emit (self, signals[PREVIEW], 0);
+}
+
+/* As banyan_view_step(). */
+void
+banyan_pane_step_file (BanyanPane *self, GtkDirectionType direction)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  banyan_view_step (BANYAN_VIEW (self->view), direction);
+}
+
+/* Into the folder that is selected. */
+void
+banyan_pane_enter (BanyanPane *self)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  banyan_view_enter (BANYAN_VIEW (self->view));
+}
+
 /* The menu of a folder */
 
 static void
@@ -698,6 +725,7 @@ banyan_pane_class_init (BanyanPaneClass *klass)
 
   signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                    G_TYPE_NONE, 0);
+  signals[PREVIEW] = g_signal_new ("preview", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void
@@ -728,6 +756,7 @@ pane_view_new (BanyanPane *self)
   g_signal_connect_swapped (view, "moved", G_CALLBACK (pane_moved), self);
   g_signal_connect_swapped (view, "activate", G_CALLBACK (pane_activate), self);
   g_signal_connect_swapped (view, "menu", G_CALLBACK (pane_open_menu), self);
+  g_signal_connect_swapped (view, "preview", G_CALLBACK (pane_preview), self);
   return view;
 }
 

@@ -884,6 +884,11 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
     return banyan_grip_menu_key (GTK_WIDGET (self));
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
+  if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
+    {
+      banyan_view_preview (BANYAN_VIEW (self));
+      return GDK_EVENT_STOP;
+    }
   switch (keyval)
     {
     case GDK_KEY_Left:
@@ -1118,9 +1123,29 @@ banyan_columns_refresh (BanyanView *view)
 }
 
 static void
+banyan_columns_step (BanyanView *view, GtkDirectionType direction)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  self->by_key = TRUE;
+  if (self->chain->len > 0)
+    banyan_listing_step (column_at (self, self->active), direction == GTK_DIR_UP || direction == GTK_DIR_LEFT ? -1 : 1);
+}
+
+static void
+banyan_columns_enter (BanyanView *view)
+{
+  BANYAN_COLUMNS (view)->by_key = TRUE;
+  if (BANYAN_COLUMNS (view)->chain->len > 0)
+    columns_enter (BANYAN_COLUMNS (view));
+}
+
+static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
   iface->refresh = banyan_columns_refresh;
+  iface->step = banyan_columns_step;
+  iface->enter = banyan_columns_enter;
   iface->retitle = banyan_columns_retitle;
   iface->disk = banyan_columns_disk;
   iface->open = banyan_columns_open;

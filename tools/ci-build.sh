@@ -46,10 +46,11 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown"
+	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown space"
 	for t in $tests; do
 		with=
-		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;
+		case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png" ;;
+		sidebar) with=/tmp/build/tests/libfake-disks.so ;;
 		keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
 		edge) with=/tmp/build/tests/pointer ;;
 		gallery) with="/tmp/build/tests/new-png /tmp/build/tests/pointer" ;;

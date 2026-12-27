@@ -5,7 +5,7 @@
  * it: another folder is shown, something else is selected or the keys go to other files; "leaving", the open
  * folder is about to be another one; "moved", a file was the first and is the second now; "activate", with
  * a file that is not a folder: it is to be opened by its application; "menu", with a folder and a point in
- * the view: what can be done with it is asked for there.
+ * the view: what can be done with it is asked for there; "preview": what is selected is to be shown in a window of its own.
  */
 #include "banyan-view.h"
 
@@ -16,6 +16,7 @@ enum
   MOVED,
   ACTIVATE,
   MENU,
+  PREVIEW,
   N_SIGNALS
 };
 
@@ -36,6 +37,7 @@ banyan_view_default_init (BanyanViewInterface *iface)
                                     G_TYPE_NONE, 1, G_TYPE_FILE);
   signals[MENU] = g_signal_new ("menu", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                 G_TYPE_NONE, 3, G_TYPE_FILE, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+  signals[PREVIEW] = g_signal_new ("preview", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 void
@@ -137,10 +139,34 @@ banyan_view_refresh (BanyanView *self)
   BANYAN_VIEW_GET_IFACE (self)->refresh (self);
 }
 
+/* From the file that is selected to the one before or after it; among icons UP and DOWN lead to the row above or below. */
+void
+banyan_view_step (BanyanView *self, GtkDirectionType direction)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->step (self, direction);
+}
+
+/* Into the folder that is selected. */
+void
+banyan_view_enter (BanyanView *self)
+{
+  g_return_if_fail (BANYAN_IS_VIEW (self));
+
+  BANYAN_VIEW_GET_IFACE (self)->enter (self);
+}
+
 void
 banyan_view_changed (BanyanView *self, BanyanChange how)
 {
   g_signal_emit (self, signals[CHANGED], 0, (int) how);
+}
+
+void
+banyan_view_preview (BanyanView *self)
+{
+  g_signal_emit (self, signals[PREVIEW], 0);
 }
 
 void

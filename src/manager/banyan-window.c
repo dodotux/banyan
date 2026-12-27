@@ -8,11 +8,15 @@
 #include "banyan-frame.h"
 #include "banyan-pane.h"
 #include "banyan-path.h"
+#include "banyan-preview-client.h"
 #include "banyan-preview-pane.h"
 #include "banyan-sidebar.h"
 #include "banyan-status.h"
 #include "banyan-toolbar.h"
 #include "banyan-view.h"
+#include "banyan-folder.h"
+
+#include <string.h>
 
 struct _BanyanWindow
 {
@@ -33,6 +37,9 @@ struct _BanyanWindow
   GSimpleAction *show_preview; /* its state: the pane is seen */
   gboolean preview_over;       /* over the files, as there is no room beside them; of this window alone */
   guint preview_id;
+  BanyanPreviewClient *shows; /* the window that Space opens; NULL until it does */
+  gboolean space_down;
+  guint shown_at;             /* the file it shows, among those beside it */
   guint focus_id;
   gboolean focus_files; /* wherever the focus is by then */
 };
@@ -51,6 +58,94 @@ window_update_steps (BanyanWindow *self)
   g_simple_action_set_enabled (self->forward, forward);
   g_debug ("steps: %s, %s", g_action_get_enabled (G_ACTION (self->back)) ? "back" : "no back",
            g_action_get_enabled (G_ACTION (self->forward)) ? "forward" : "no forward");
+}
+
+/* The file at POSITION; NULL: there is none. */
+static GFile *
+window_dup_file (GtkSelectionModel *selection, guint position)
+{
+  g_autoptr (BanyanFile) file = g_list_model_get_item (G_LIST_MODEL (selection), position);
+  BanyanFolder *folder = BANYAN_FOLDER (gtk_multi_selection_get_model (GTK_MULTI_SELECTION (selection)));
+
+  return file != NULL ? g_file_get_child (banyan_folder_get_dir (folder), banyan_file_get_name (file)) : NULL;
+}
+
+/* The first file that is selected goes to the preview window, and which one is likely to be next: the picture after it, on the way the user
+ * went last. FLIP: when that shows the file already it is closed. */
+static void
+window_show_selected (BanyanWindow *self, gboolean flip)
+{
+  GtkSelectionModel *selection = banyan_pane_get_selection (BANYAN_PANE (self->pane));
+  g_autoptr (GtkBitset) selected = selection != NULL ? gtk_selection_model_get_selection (selection) : NULL;
+  g_autoptr (GFile) file = NULL, next = NULL;
+  guint at, n;
+  gboolean back;
+
+  if (selected == NULL || gtk_bitset_is_empty (selected))
+    return;
+  at = gtk_bitset_get_minimum (selected);
+  n = g_list_model_get_n_items (G_LIST_MODEL (selection));
+  back = at > 0 && (at < self->shown_at || at + 1 >= n);
+  self->shown_at = at;
+  file = window_dup_file (selection, at);
+  if (file == NULL)
+    return;
+  if (n > 1 && gtk_bitset_get_size (selected) == 1)
+    {
+      g_autofree char *name = NULL;
+
+      next = window_dup_file (selection, back ? at - 1 : at + 1);
+      name = next != NULL ? g_file_get_basename (next) : NULL;
+      if (name == NULL || !g_str_has_prefix (banyan_type_of_name (name, BANYAN_KIND_FILE), "image/"))
+        g_clear_object (&next);
+    }
+  banyan_preview_client_show (self->shows, GTK_WINDOW (self), file, next, flip);
+}
+
+static gboolean
+window_is_shown_from (BanyanWindow *self)
+{
+  return self->shows != NULL && banyan_preview_client_is_of (self->shows, GTK_WINDOW (self));
+}
+
+/* An arrow in the preview window. */
+static void
+shown_step (BanyanWindow *self, GtkDirectionType direction)
+{
+  if (self->pane != NULL && window_is_shown_from (self))
+    banyan_pane_step_file (BANYAN_PANE (self->pane), direction);
+}
+
+static void
+shown_enter (BanyanWindow *self, GFile *folder)
+{
+  if (self->pane != NULL && window_is_shown_from (self))
+    banyan_pane_enter (BANYAN_PANE (self->pane));
+}
+
+/* Space. The key is told again and again while it is held down, and the window would come and go. */
+static void
+window_preview_pressed (BanyanWindow *self)
+{
+  GDBusConnection *connection = g_application_get_dbus_connection (G_APPLICATION (gtk_window_get_application (GTK_WINDOW (self))));
+
+  if (self->space_down || connection == NULL)
+    return;
+  self->space_down = TRUE;
+  if (self->shows == NULL)
+    {
+      self->shows = banyan_preview_client_get (connection);
+      g_signal_connect_object (self->shows, "step", G_CALLBACK (shown_step), self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (self->shows, "enter", G_CALLBACK (shown_enter), self, G_CONNECT_SWAPPED);
+    }
+  window_show_selected (self, TRUE);
+}
+
+static void
+window_key_released (BanyanWindow *self, guint keyval)
+{
+  if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
+    self->space_down = FALSE;
 }
 
 static void
@@ -72,6 +167,8 @@ window_pane_changed (BanyanWindow *self)
   if (self->preview != NULL)
     banyan_preview_pane_follow (BANYAN_PREVIEW_PANE (self->preview), banyan_pane_get_selection (BANYAN_PANE (self->pane)));
   banyan_status_follow (BANYAN_STATUS (self->status), dir, banyan_pane_get_selection (BANYAN_PANE (self->pane)));
+  if (window_is_shown_from (self))
+    window_show_selected (self, FALSE);
 }
 
 /* A folder is shown; of a file, the folder it is in, with the file selected. */
@@ -400,6 +497,8 @@ window_edit_path (BanyanWindow *self)
 static void
 window_is_active (BanyanWindow *self)
 {
+  /* Where a key is let go of another window is told of. */
+  self->space_down = FALSE;
   if (self->status == NULL || !gtk_window_is_active (GTK_WINDOW (self)))
     return;
   banyan_status_refresh (BANYAN_STATUS (self->status));
@@ -445,6 +544,11 @@ banyan_window_dispose (GObject *object)
    * and they would go on telling this window, by then gone, how the settings change. */
   for (guint i = 0; i < G_N_ELEMENTS (of_settings); i++)
     g_action_map_remove_action (G_ACTION_MAP (self), of_settings[i]);
+  if (window_is_shown_from (self))
+    banyan_preview_client_close (self->shows);
+  if (self->shows != NULL)
+    g_signal_handlers_disconnect_by_data (self->shows, self);
+  g_clear_object (&self->shows);
   /* They go with the content of the window, and what is said on the way is not for them. */
   self->pane = self->path = self->status = self->frame = self->sidebar = self->preview = self->toolbar = NULL;
   g_clear_object (&self->places);
@@ -524,6 +628,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (self->show_preview));
   gtk_event_controller_set_propagation_phase (keys, GTK_PHASE_BUBBLE);
   g_signal_connect_swapped (keys, "key-pressed", G_CALLBACK (window_key_pressed), self);
+  g_signal_connect_swapped (keys, "key-released", G_CALLBACK (window_key_released), self);
   gtk_widget_add_controller (GTK_WIDGET (self), keys);
   g_signal_connect_object (places, "failed", G_CALLBACK (window_favorites_failed), self, G_CONNECT_SWAPPED);
   gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), 0);
@@ -538,6 +643,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_signal_connect_object (self->path, "go", G_CALLBACK (window_go), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->path, "closed", G_CALLBACK (window_focus_files), self, G_CONNECT_SWAPPED);
   g_signal_connect_object (self->pane, "changed", G_CALLBACK (window_pane_changed), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->pane, "preview", G_CALLBACK (window_preview_pressed), self, G_CONNECT_SWAPPED);
   g_signal_connect (self, "notify::is-active", G_CALLBACK (window_is_active), NULL);
   g_signal_connect (self, "notify::focus-widget", G_CALLBACK (window_focus_moved), NULL);
   self->toolbar = banyan_toolbar_new (self->path, settings, view);

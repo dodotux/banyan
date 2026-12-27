@@ -270,6 +270,8 @@ line for every key from the first day.
 - **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files; Enter opens the file with the default
   application, and a folder in the window that asked, and closes the preview; F and F11 give it the whole screen, as a double click on a
   picture does. There the bar is seen while the pointer moves.
+- **It follows the window that asked**: another file selected there is shown here. In the columns and the list the arrows lead to the file before and the next
+  one; among icons those that point up and down to the row above and below. It is closed with that window.
 - A package may leave it out (`-Dpreview=disabled`): then Space does nothing.
 
 ## Thumbnails
@@ -318,7 +320,7 @@ Only this table is promised in the first step.
 
 | Key | Action |
 |---|---|
-| Space | preview |
+| Space | show the selected file in the preview window, or close that when it shows it already; of several files the first |
 | Up, Down | the file before, the next one; among icons the arrows lead to the one there; in the gallery Left and Right do the same |
 | Right | columns and list: into the selected folder |
 | Left, Backspace | columns: to the column before; from the first column, to the folder it is in. List: to the folder above, where the one left is selected; among icons and in the gallery only Backspace |
@@ -346,7 +348,7 @@ Only this table is promised in the first step.
   There are 16 columns at most, then the first one goes.
 - **The letters of a name**, typed with less than a second between them, select in the active column the first
   file that begins with them, in any case; one letter again and again goes from one such file to the next. A
-  space belongs to the name once it is begun.
+  space belongs to the name when there is a file whose name goes on with it, and otherwise is the key it is.
 - **Back and forward** go from folder to folder; files are no steps. A folder is found again as it was left: the
   same file selected, the lists scrolled as far. Folders passed with the arrows in one column are one step, the
   last of them. A folder that got another name while it was in sight is found under it; one that is deleted

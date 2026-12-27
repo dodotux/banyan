@@ -340,6 +340,11 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
     return banyan_grip_menu_key (GTK_WIDGET (self));
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
+  if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
+    {
+      banyan_view_preview (BANYAN_VIEW (self));
+      return GDK_EVENT_STOP;
+    }
   if (self->stage != NULL && single_step (self, keyval))
     return GDK_EVENT_STOP;
   switch (keyval)
@@ -528,6 +533,31 @@ banyan_single_refresh (BanyanView *view)
 }
 
 static void
+banyan_single_step (BanyanView *view, GtkDirectionType direction)
+{
+  BanyanSingle *self = BANYAN_SINGLE (view);
+  gboolean back = direction == GTK_DIR_UP || direction == GTK_DIR_LEFT;
+  int by = self->kind == BANYAN_VIEW_KIND_ICONS && self->listing != NULL && (direction == GTK_DIR_UP || direction == GTK_DIR_DOWN)
+             ? banyan_listing_get_in_a_row (self->listing)
+             : 1;
+
+  self->by_key = TRUE;
+  if (self->listing != NULL)
+    banyan_listing_step (self->listing, back ? -by : by);
+}
+
+static void
+banyan_single_enter (BanyanView *view)
+{
+  BanyanSingle *self = BANYAN_SINGLE (view);
+  g_autoptr (BanyanFile) folder = self->listing != NULL ? selected_folder (self) : NULL;
+
+  self->by_key = TRUE;
+  if (folder != NULL)
+    single_enter (self, folder, BANYAN_CHANGE_GO);
+}
+
+static void
 banyan_single_view_init (BanyanViewInterface *iface)
 {
   iface->open = banyan_single_open;
@@ -541,6 +571,8 @@ banyan_single_view_init (BanyanViewInterface *iface)
   iface->disk = banyan_single_disk;
   iface->retitle = banyan_single_retitle;
   iface->refresh = banyan_single_refresh;
+  iface->step = banyan_single_step;
+  iface->enter = banyan_single_enter;
 }
 
 /* The widget */
