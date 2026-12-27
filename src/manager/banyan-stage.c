@@ -541,8 +541,10 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
 
       if (self->large)
         for (guint k = 0; k < n_before; k++)
-          /* The same file as it was: what has come of it, or is on its way, stays. */
-          if (before[k].thumb != NULL && banyan_stamp_equal (before[k].stamp, slot.stamp) && is_same (self, n_before, &before[k], &slot))
+          /* The same file as it was: what has come of it stays; and what is on its way, unless it was asked for by another name, by
+           * which nobody finds the file any more. */
+          if (before[k].thumb != NULL && banyan_stamp_equal (before[k].stamp, slot.stamp) && is_same (self, n_before, &before[k], &slot)
+              && (banyan_thumb_get_texture (before[k].thumb) != NULL || g_file_equal (before[k].file, slot.file)))
             {
               slot.thumb = g_steal_pointer (&before[k].thumb);
               slot.asked = before[k].asked;

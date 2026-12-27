@@ -12,6 +12,7 @@ read -r what name <"$1" || true
 echo "begin $name $3" >>"$BWRAP_LOG"
 case $what in
 good) cp "$FAKE_PNG" "$2" ;;
+slower) sleep 1; cp "$FAKE_PNG" "$2" ;;
 slow) sleep 0.3; cp "$FAKE_PNG" "$2" ;;
 large) cp "$FAKE_PNG.big" "$2" ;; # as large as asked for
 small) [ "$3" -le 1024 ] || exit 1; cp "$FAKE_PNG" "$2" ;;

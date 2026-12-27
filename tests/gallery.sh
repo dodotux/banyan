@@ -38,7 +38,8 @@ mkdir -p "$h/isles/a/deep" "$h/isles/empty" "$h/row" "$h/.local/share/thumbnaile
 echo "good inside" >"$h/isles/a/one.jpg"
 echo "good photo" >"$h/isles/photo.jpg"
 echo "good screen" >"$h/isles/screen.png"
-mkdir "$h/sizes" "$h/turn"
+mkdir "$h/sizes" "$h/turn" "$h/busy"
+echo "slower one" >"$h/busy/1.jpg"
 echo first >"$h/turn/1.txt"
 { echo "good turned"; head -c 600000 /dev/zero; } >"$h/turn/2.jpg"
 echo "good little" >"$h/sizes/1.jpg"
@@ -46,7 +47,7 @@ for i in 2 3 4; do { echo "good much"; head -c 600000 /dev/zero; } >"$h/sizes/$i
 echo "crash bad" >"$h/isles/spoilt.jpg"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/isles/words.txt"
 for i in $(seq -w 1 60); do echo "good r$i" >"$h/row/r$i.jpg"; done
-touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/* "$h"/turn/*
+touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/* "$h"/turn/* "$h"/busy/*
 # Before the one of Banyan itself, where that is installed.
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;image/png;\n' "$here" \
 	>"$h/.local/share/thumbnailers/a-fake.thumbnailer"
@@ -172,6 +173,10 @@ sleep 0.5; from_here; mv "$h/sizes/2.jpg" "$h/sizes/2b.jpg"
 expect "that gets another name" "gallery asks"
 sleep 0.6; refuse "is not made once more" "gallery wants"
 mv "$h/sizes/2b.jpg" "$h/sizes/2.jpg"; sleep 0.3
+
+go "~/busy"; expect "a photo that takes a while" "selected '1.jpg'" "gallery wants"
+from_here; mv "$h/busy/1.jpg" "$h/busy/2.jpg"
+expect "gets another name meanwhile: it is made by that" "gallery wants" "gallery has a picture"
 
 go "~/isles/photo.jpg"; expect "a file asked for" "selected 'photo.jpg'"
 from_here; gsettings set org.dodotux.banyan preview-pane true
