@@ -11,6 +11,7 @@
 static GtkWidget *window, *frame, *bar, *middle, *status, *sidebar, *preview;
 static GArray *widths; /* of the middle, one for each layout */
 static GArray *of_preview; /* the same of the pane */
+static GArray *of_side;    /* and of the sidebar */
 static int whole, told_from, told_to, layouts;
 static double told_done;
 
@@ -48,6 +49,9 @@ run (guint ms)
       width = gtk_widget_get_width (preview);
       if (of_preview->len == 0 || g_array_index (of_preview, int, of_preview->len - 1) != width)
         g_array_append_val (of_preview, width);
+      width = gtk_widget_get_width (sidebar);
+      if (of_side->len == 0 || g_array_index (of_side, int, of_side->len - 1) != width)
+        g_array_append_val (of_side, width);
     }
 }
 
@@ -236,6 +240,52 @@ test_window (void)
     g_assert_cmpint (g_array_index (widths, int, i), >=, 400);
 }
 
+static void
+resize_window (int width)
+{
+  gtk_window_set_default_size (GTK_WINDOW (window), width, 600);
+}
+
+/* A sidebar that was made wide gives way itself: neither the files nor a pane of the usual width are pressed by it while it is
+ * still on its way. */
+static void
+test_wide_side (void)
+{
+  int side;
+
+  animate (FALSE);
+  resize_window (1300);
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 400, 260, 0 });
+  run (300);
+  g_assert_cmpint (gtk_widget_get_width (sidebar), ==, 400);
+  g_assert_cmpint (gtk_widget_get_width (preview), ==, 260);
+  animate (TRUE);
+  g_array_set_size (widths, 0);
+  g_array_set_size (of_preview, 0);
+  resize_window (950);
+  run (600);
+  for (guint i = 0; i < of_preview->len; i++)
+    g_assert_cmpint (g_array_index (of_preview, int, i), ==, 260);
+  for (guint i = 0; i < widths->len; i++)
+    g_assert_cmpint (g_array_index (widths, int, i), >=, 400);
+  g_assert_cmpint (gtk_widget_get_width (sidebar), ==, 44);
+
+  /* A pane that comes takes the room of the sidebar little by little: that does not jump at the first step. */
+  animate (FALSE);
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 300, 0, 0 });
+  resize_window (910);
+  run (300);
+  side = gtk_widget_get_width (sidebar);
+  g_assert_cmpint (side, >=, 290);
+  animate (TRUE);
+  g_array_set_size (of_side, 0);
+  banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 300, 260, 0 });
+  run (600);
+  g_assert_cmpuint (of_side->len, >, 4);
+  g_assert_cmpint (side - g_array_index (of_side, int, 1), <, 100);
+  g_assert_cmpint (gtk_widget_get_width (sidebar), ==, 44);
+}
+
 static GtkWidget *
 part (void)
 {
@@ -251,6 +301,7 @@ main (int argc, char **argv)
   gtk_init ();
   widths = g_array_new (FALSE, FALSE, sizeof (int));
   of_preview = g_array_new (FALSE, FALSE, sizeof (int));
+  of_side = g_array_new (FALSE, FALSE, sizeof (int));
   window = gtk_window_new ();
   gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
   gtk_window_set_default_size (GTK_WINDOW (window), 1200, 600);
@@ -270,9 +321,11 @@ main (int argc, char **argv)
   g_test_add_func ("/frame/at-once", test_at_once);
   g_test_add_func ("/frame/over", test_over);
   g_test_add_func ("/frame/window", test_window);
+  g_test_add_func ("/frame/wide-side", test_wide_side);
   code = g_test_run ();
   gtk_window_destroy (GTK_WINDOW (window));
   g_array_unref (widths);
   g_array_unref (of_preview);
+  g_array_unref (of_side);
   return code;
 }

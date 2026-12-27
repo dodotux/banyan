@@ -174,7 +174,7 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
   int status = least (self->status, GTK_ORIENTATION_VERTICAL, STATUS_HEIGHT);
   int right = MAX (least (self->middle, GTK_ORIENTATION_HORIZONTAL, 0),
                    MAX (least (self->bar, GTK_ORIENTATION_HORIZONTAL, 0), least (self->status, GTK_ORIENTATION_HORIZONTAL, 0)));
-  int body = height - bar - status, side, shown;
+  int body = height - bar - status, side, beside, shown;
   BanyanRoom to;
 
   banyan_room_share (width, &self->panels, &to);
@@ -185,11 +185,14 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
     frame_set_out (self, &to);
   self->asked = FALSE;
   self->to = to;
-  /* A window that gets narrow in one step has no room for a sidebar still on its way. */
-  side = MIN (on_the_way (self->from.sidebar, to.sidebar, self->done), MAX (to.sidebar, width - right));
+  beside = on_the_way (self->from.preview, to.preview, self->done);
+  /* A window that gets narrow in one step has no room for a sidebar still on its way: two columns stay, and what there is by
+   * now of a pane, as far as that is not wider than usual. */
+  side = MIN (on_the_way (self->from.sidebar, to.sidebar, self->done),
+              MAX (to.sidebar, width - MAX (right, 2 * BANYAN_COLUMN_MIN + MIN (beside, BANYAN_PREVIEW_WIDTH))));
   self->now.sidebar = side;
-  /* Nor for a pane that is wider than usual: two columns stay all the way. */
-  self->now.preview = MIN (on_the_way (self->from.preview, to.preview, self->done), MAX (0, width - side - 2 * BANYAN_COLUMN_MIN));
+  /* Nor for a pane that is wider: the two columns stay all the way. */
+  self->now.preview = MIN (beside, MAX (0, width - side - 2 * BANYAN_COLUMN_MIN));
   self->now.preview_over = on_the_way (self->from.preview_over, to.preview_over, self->done);
   shown = MAX (self->now.preview, self->now.preview_over);
 
