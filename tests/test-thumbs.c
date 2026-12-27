@@ -108,6 +108,93 @@ wait_over (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static void wait_msec (guint msec);
+
+/* For one place: how large it has come, and that nothing of it stays. */
+static void
+test_once (void)
+{
+  static const struct
+  {
+    const char *name;
+    int pixels, width;
+    gboolean whole;
+  } places[] = { { "large.jpg", 900, 900, FALSE }, { "large.jpg", 1000, 1000, FALSE }, { "large.jpg", 1010, 1000, TRUE }, { "square.jpg", 900, 900, FALSE }, { "small.jpg", 900, 100, TRUE } };
+
+  for (guint i = 0; i < G_N_ELEMENTS (places); i++)
+    {
+      g_autoptr (GFile) file = g_file_new_build_filename (dir, places[i].name, NULL);
+      BanyanStamp stamp = i < 3 ? large_stamp : i == 3 ? square_stamp : small_stamp;
+      BanyanThumb *thumb, *other;
+      GdkTexture *texture;
+      GWeakRef there;
+
+      n_came = 0;
+      thumb = banyan_thumb_hold_once (file, stamp, places[i].pixels, came, NULL);
+      other = banyan_thumb_hold_once (file, stamp, places[i].pixels, came, NULL);
+      g_assert_false (banyan_thumb_is_over (thumb));
+      until_come (2);
+      texture = banyan_thumb_get_texture (thumb);
+      g_assert_true (banyan_thumb_is_over (thumb) && texture != NULL && texture == banyan_thumb_get_texture (other));
+      g_assert_cmpint (gdk_texture_get_width (texture), ==, places[i].width);
+      g_assert_true (banyan_thumb_is_whole (texture) == places[i].whole);
+      g_weak_ref_init (&there, texture);
+      banyan_thumb_let_go (thumb);
+      g_assert_true (banyan_thumb_get_texture (other) == texture);
+      banyan_thumb_let_go (other);
+      texture = g_weak_ref_get (&there);
+      g_assert_null (texture);
+      g_weak_ref_clear (&there);
+    }
+}
+
+/* There is none: whoever asked is told that as well. */
+static void
+test_once_none (void)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, "none.jpg", NULL);
+  BanyanThumb *thumb;
+
+  n_came = 0;
+  thumb = banyan_thumb_hold_once (file, large_stamp, 900, came, NULL);
+  until_come (1);
+  g_assert_true (banyan_thumb_is_over (thumb));
+  g_assert_null (banyan_thumb_get_texture (thumb));
+  banyan_thumb_let_go (thumb);
+}
+
+/* All of them together keep to their limit: a window full of thumbnails leaves room for so many, and then one is told that there
+ * is none, and has it when others have gone. */
+static void
+test_once_room (void)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, "square.jpg", NULL);
+  BanyanThumb *thumbs[128], *some[2];
+
+  n_came = 0;
+  for (guint i = 0; i < 116; i++)
+    thumbs[i] = hold (i);
+  until_come (116);
+  /* 29 of 32 MiB. */
+  n_came = 0;
+  some[0] = banyan_thumb_hold_once (file, square_stamp, 600, came, NULL);
+  until_come (1);
+  g_assert_nonnull (banyan_thumb_get_texture (some[0]));
+  some[1] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
+  until_come (2);
+  g_assert_true (banyan_thumb_is_over (some[1]));
+  g_assert_null (banyan_thumb_get_texture (some[1]));
+  banyan_thumb_let_go (some[1]);
+  for (guint i = 0; i < 116; i++)
+    banyan_thumb_let_go (thumbs[i]);
+  some[1] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
+  until_come (3);
+  g_assert_nonnull (banyan_thumb_get_texture (some[1]));
+  banyan_thumb_let_go (some[0]);
+  banyan_thumb_let_go (some[1]);
+  banyan_thumbs_forget ();
+}
+
 static void
 wait_msec (guint msec)
 {
@@ -620,6 +707,9 @@ main (int argc, char **argv)
   g_test_add_func ("/thumbs/place", test_place);
   g_test_add_func ("/thumbs/passing", test_passing);
   g_test_add_func ("/thumbs/first", test_first);
+  g_test_add_func ("/thumbs/once", test_once);
+  g_test_add_func ("/thumbs/once-none", test_once_none);
+  g_test_add_func ("/thumbs/once-room", test_once_room);
   g_test_add_func ("/thumbs/where", test_where);
   g_test_add_func ("/thumbs/never", test_never);
   status = g_test_run ();

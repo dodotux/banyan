@@ -68,7 +68,7 @@ typedef struct
 } Wait;
 
 static GObject *
-decode (GBytes *png, int side)
+decode (GBytes *png, int side, gboolean once)
 {
   g_atomic_int_set (&decoded_side, side);
   return g_object_new (G_TYPE_OBJECT, NULL);
@@ -670,6 +670,26 @@ test_once_beyond (void)
   g_assert_cmpuint (n_lines ("begin beyond 1500"), ==, 1);
 }
 
+/* No program makes thumbnails of such files, but another one has left a small one: better than none, in any place. */
+static void
+test_left_by_others (void)
+{
+  g_autoptr (GFile) file = file_new ("paper.pdf", "paper", 60);
+  g_autofree char *uri = g_file_get_uri (file), *png = NULL;
+  g_autoptr (GBytes) bytes = NULL;
+  struct stat its;
+  gsize length;
+
+  g_assert_false (has_thumb (file));
+  g_assert_true (g_file_get_contents (g_getenv ("FAKE_PNG"), &png, &length, NULL));
+  bytes = g_bytes_new (png, length);
+  g_assert_cmpint (fstatat (AT_FDCWD, g_file_peek_path (file), &its, 0), ==, 0);
+  g_assert_true (banyan_thumb_write (uri, (BanyanStamp) { (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC, its.st_size }, BANYAN_THUMB_NORMAL, bytes, NULL));
+  g_assert_true (has_thumb (file));
+  g_assert_true (has_picture (file, 2000));
+  g_assert_cmpuint (n_lines ("run"), ==, 0);
+}
+
 /* Nobody wants it any more, and it would not be kept: its program goes at once, and is no failure of the file. */
 static void
 test_once_dropped (void)
@@ -827,6 +847,7 @@ main (int argc, char **argv)
   ADD ("left-reading", test_left_reading);
   ADD ("once", test_once);
   ADD ("once-beyond", test_once_beyond);
+  ADD ("left-by-others", test_left_by_others);
   ADD ("once-dropped", test_once_dropped);
   ADD ("once-many", test_once_many);
   ADD ("once-failed", test_once_failed);

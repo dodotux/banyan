@@ -11,6 +11,9 @@
  * That one is held like any other until then, and counts: with two windows full of pictures the new ones may find no room,
  * and those before stay.
  *
+ * A picture for one place on the screen (banyan_thumb_hold_once()) is of just the size of that, and larger than any
+ * thumbnail if need be. It goes when nobody holds it, and when there is no room for it whoever asked is told, and may ask for less.
+ *
  * Files that pass by while a list is scrolled are not asked for: only when nothing new has come into sight for
  * REST_MSEC; but for the one the user looks at now. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
  * that may have one is in sight. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no
@@ -38,6 +41,7 @@ typedef struct
   int side;             /* the longer one, at most */
   BanyanStamp stamp;
   gboolean first;
+  gboolean once;        /* it is for one place, and goes with whoever holds it */
   GPtrArray *holds;     /* BanyanThumb */
   GdkTexture *texture;  /* NULL: not there yet, or there is none */
   gsize bytes;
@@ -160,7 +164,7 @@ is_deep (GdkMemoryFormat format)
 
 /* In a thread. */
 static GObject *
-decode (GBytes *png, int side)
+decode (GBytes *png, int side, gboolean once)
 {
   g_autoptr (GdkTexture) whole = gdk_texture_new_from_bytes (png, NULL);
   double width, height, scale;
@@ -173,7 +177,7 @@ decode (GBytes *png, int side)
   longer = (int) MAX (width, height);
   scale = (double) side / longer;
   /* The place for a large one is wider than high, and a square does not fill it. */
-  if (side > WHOLE_SIDE)
+  if (side > WHOLE_SIDE && !once)
     scale = MIN (scale, side * sqrt (USUAL_SHAPE / (width * height)));
   if (scale < 1)
     {
@@ -195,7 +199,7 @@ decode (GBytes *png, int side)
       whole = flat;
     }
   /* A thumbnail is as large as those of its kind may be, unless the picture itself is smaller. */
-  if (scale < 1 || longer == banyan_thumb_pixels (banyan_thumb_size_for (longer)))
+  if (scale < 1 || longer == banyan_thumb_pixels (banyan_thumb_size_for (longer)) || (once && longer == side))
     g_object_set_qdata (G_OBJECT (whole), of_larger_quark (), GINT_TO_POINTER (TRUE));
   return (GObject *) g_steal_pointer (&whole);
 }
@@ -243,6 +247,15 @@ picture_replaces (Picture *picture)
   return bytes;
 }
 
+/* Whoever holds one for a place is told that it is there, or that there will be none. */
+static void
+picture_tell (GPtrArray *holds)
+{
+  for (guint i = 0; i < holds->len; i++)
+    if (((BanyanThumb *) holds->pdata[i])->came != NULL)
+      ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
+}
+
 static void
 picture_came (GObject *thumb, gpointer data)
 {
@@ -252,11 +265,21 @@ picture_came (GObject *thumb, gpointer data)
 
   picture->ask = NULL;
   if (thumb == NULL)
-    return;
+    {
+      if (picture->once)
+        picture_tell (holds);
+      return;
+    }
   bytes = 4 * (gsize) gdk_texture_get_width (GDK_TEXTURE (thumb)) * (gsize) gdk_texture_get_height (GDK_TEXTURE (thumb));
   /* A window full of them was asked for before the first had come. The pane, which is first, has but a few. */
-  if (!picture->first && n_bytes - n_kept_bytes + bytes > MOST_BYTES + picture_replaces (picture))
+  if ((!picture->first || picture->once) && n_bytes - n_kept_bytes + bytes > MOST_BYTES + picture_replaces (picture))
     {
+      if (picture->once)
+        {
+          g_debug ("no room for %d of '%s'", picture->side, g_file_peek_path (picture->file));
+          picture_tell (holds);
+          return;
+        }
       picture_refuse (picture, bytes);
       return;
     }
@@ -268,9 +291,7 @@ picture_came (GObject *thumb, gpointer data)
   make_room ();
   g_debug ("thumbnail of '%s', %" G_GSIZE_FORMAT " KiB in all", g_file_peek_path (picture->file), n_bytes / 1024);
   /* They draw it later, and hold it until then. */
-  for (guint i = 0; i < holds->len; i++)
-    if (((BanyanThumb *) holds->pdata[i])->came != NULL)
-      ((BanyanThumb *) holds->pdata[i])->came (((BanyanThumb *) holds->pdata[i])->data);
+  picture_tell (holds);
 }
 
 static void
@@ -283,7 +304,8 @@ picture_ask (Picture *picture)
     }
   g_queue_delete_link (&waiting, picture->waits);
   picture->waits = NULL;
-  picture->ask = banyan_thumb_queue_ask (queue, picture->file, picture->side, picture->first, picture_came, picture);
+  picture->ask = picture->once ? banyan_thumb_queue_ask_once (queue, picture->file, picture->side, picture_came, picture)
+                               : banyan_thumb_queue_ask (queue, picture->file, picture->side, picture->first, picture_came, picture);
 }
 
 /* Those that found no room and have it now. */
@@ -372,12 +394,9 @@ picture_find (GFile *file, BanyanStamp stamp)
   return best;
 }
 
-/* The thumbnail of FILE as it is by its STAMP, for a place where its longer side has so many PIXELS. CAME is told
- * when it is there; it may be there at once. FIRST: before all others, and now. NULL: no thumbnail is to be shown. */
-BanyanThumb *
-banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
+static BanyanThumb *
+thumb_hold (GFile *file, BanyanStamp stamp, int side, gboolean once, gboolean first, BanyanThumbCame came, gpointer data)
 {
-  int side = side_for (pixels);
   g_autofree char *uri = NULL, *key = NULL;
   BanyanThumb *self;
   Picture *picture;
@@ -385,7 +404,7 @@ banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, B
   if (where == BANYAN_THUMBS_NEVER)
     return NULL;
   uri = g_file_get_uri (file);
-  key = g_strdup_printf ("%d %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", side, stamp.modified, stamp.bytes, uri);
+  key = g_strdup_printf ("%s%d %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", once ? "once " : "", side, stamp.modified, stamp.bytes, uri);
   if (pictures == NULL)
     pictures = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, picture_free);
   picture = g_hash_table_lookup (pictures, key);
@@ -395,6 +414,7 @@ banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, B
       picture->key = g_steal_pointer (&key);
       picture->file = g_object_ref (file);
       picture->side = side;
+      picture->once = once;
       picture->stamp = stamp;
       picture->holds = g_ptr_array_new ();
       g_hash_table_insert (pictures, picture->key, picture);
@@ -408,6 +428,36 @@ banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, B
   if (first && picture->waits != NULL)
     picture_ask (picture);
   return self;
+}
+
+/* The thumbnail of FILE as it is by its STAMP, for a place where its longer side has so many PIXELS. CAME is told
+ * when it is there; it may be there at once. FIRST: before all others, and now. NULL: no thumbnail is to be shown. */
+BanyanThumb *
+banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
+{
+  return thumb_hold (file, stamp, side_for (pixels), FALSE, first, came, data);
+}
+
+/* The same of a picture for one place, with a longer side of just so many PIXELS, BANYAN_PICTURE_SIDE at most. CAME is told as
+ * well when there will be none: banyan_thumb_is_over(). */
+BanyanThumb *
+banyan_thumb_hold_once (GFile *file, BanyanStamp stamp, int pixels, BanyanThumbCame came, gpointer data)
+{
+  return thumb_hold (file, stamp, CLAMP (pixels, 1, BANYAN_PICTURE_SIDE), TRUE, TRUE, came, data);
+}
+
+/* Nothing more will come of it: it is there, or will not be. */
+gboolean
+banyan_thumb_is_over (BanyanThumb *self)
+{
+  return self->picture->texture != NULL || (self->picture->ask == NULL && self->picture->waits == NULL);
+}
+
+/* The file itself has no more pixels than TEXTURE, as far as one can tell. */
+gboolean
+banyan_thumb_is_whole (GdkTexture *texture)
+{
+  return g_object_get_qdata (G_OBJECT (texture), of_larger_quark ()) == NULL;
 }
 
 /* A thumbnail of FILE as it is by its STAMP, that is in memory now, the largest of them; NULL: none is. */
@@ -460,7 +510,7 @@ banyan_thumb_let_go (BanyanThumb *self)
     return;
   n_kept_bytes += picture->bytes;
   picture->used = ++clock_;
-  if (picture->texture == NULL)
+  if (picture->texture == NULL || picture->once)
     g_hash_table_remove (pictures, picture->key);
   else
     {
@@ -498,7 +548,7 @@ banyan_thumb_place (GdkTexture *texture, const graphene_rect_t *box, graphene_re
   float width = (float) gdk_texture_get_width (texture), height = (float) gdk_texture_get_height (texture);
   float scale = MIN (box->size.width / width, box->size.height / height);
 
-  if (g_object_get_qdata (G_OBJECT (texture), of_larger_quark ()) == NULL)
+  if (banyan_thumb_is_whole (texture))
     scale = MIN (1, scale);
   width = MAX (1, (float) (int) (width * scale + 0.5F));
   height = MAX (1, (float) (int) (height * scale + 0.5F));

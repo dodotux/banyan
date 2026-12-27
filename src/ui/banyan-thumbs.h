@@ -13,6 +13,9 @@ typedef struct _BanyanThumb BanyanThumb;
 typedef void (*BanyanThumbCame) (gpointer data);
 
 BanyanThumb *banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, BanyanThumbCame came, gpointer data);
+BanyanThumb *banyan_thumb_hold_once (GFile *file, BanyanStamp stamp, int pixels, BanyanThumbCame came, gpointer data);
+gboolean banyan_thumb_is_over (BanyanThumb *self);
+gboolean banyan_thumb_is_whole (GdkTexture *texture);
 GdkTexture *banyan_thumb_peek (GFile *file, BanyanStamp stamp);
 gboolean banyan_thumb_stand_in (BanyanThumb *self, BanyanThumb *before);
 void banyan_thumb_let_go (BanyanThumb *self);

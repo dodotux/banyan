@@ -455,7 +455,7 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   if (info != NULL && (!errand->once || errand->side <= banyan_thumb_pixels (BANYAN_THUMB_XX_LARGE)))
     png = banyan_thumb_read (uri, errand->stamp, banyan_thumb_size_for (errand->side));
   if (png != NULL)
-    errand->thumb = errand->decode (png, errand->side);
+    errand->thumb = errand->decode (png, errand->side, errand->once);
   type = info != NULL ? g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE) : NULL;
   /* Thumbnails of thumbnails would have no end. */
   if (type != NULL && errand->thumb == NULL && path != NULL && !is_thumbnail (path))
@@ -467,6 +467,13 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
       if (errand->program != NULL && age >= 0 && age < REST_MSEC)
         errand->rest_msec = (guint) (REST_MSEC - age);
     }
+  /* Nobody makes a better one: another program has left this. */
+  for (int size = BANYAN_N_THUMB_SIZES - 1; size >= 0 && info != NULL && errand->thumb == NULL && errand->program == NULL; size--)
+    if ((png = banyan_thumb_read (uri, errand->stamp, (BanyanThumbSize) size)) != NULL)
+      {
+        errand->thumb = errand->decode (png, errand->side, errand->once);
+        break;
+      }
   g_task_return_boolean (task, TRUE);
 }
 
@@ -483,7 +490,7 @@ take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   if (errand->made != NULL && info != NULL && banyan_stamp_equal (errand->stamp, errand->expected))
     png = errand->once ? banyan_picture_take (errand->made) : banyan_thumb_take (errand->made);
   if (png != NULL)
-    errand->thumb = errand->decode (png, errand->side);
+    errand->thumb = errand->decode (png, errand->side, errand->once);
   if (errand->thumb != NULL && !errand->once && !banyan_thumb_write (uri, errand->stamp, banyan_thumb_size_for (errand->side), png, &error))
     g_debug ("thumbnail not kept: %s", error->message);
   g_task_return_boolean (task, TRUE);

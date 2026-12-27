@@ -14,8 +14,9 @@ typedef enum
   BANYAN_THUMBS_ALWAYS,
 } BanyanThumbsWhere;
 
-/* Makes of a PNG what is to be handed out, with a longer side of SIDE pixels at most, in a thread; NULL: it cannot. */
-typedef GObject *(*BanyanThumbDecode) (GBytes *png, int side);
+/* Makes of a PNG what is to be handed out, with a longer side of SIDE pixels at most, in a thread; ONCE: it is for one place, of just
+ * that size. NULL: it cannot. */
+typedef GObject *(*BanyanThumbDecode) (GBytes *png, int side, gboolean once);
 /* THUMB is what was made of it; NULL: there is no thumbnail of that file. */
 typedef void (*BanyanThumbFunc) (GObject *thumb, gpointer data);
 
