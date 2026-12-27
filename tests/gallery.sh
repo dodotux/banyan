@@ -45,8 +45,9 @@ echo "crash bad" >"$h/isles/spoilt.jpg"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/isles/words.txt"
 for i in $(seq -w 1 60); do echo "good r$i" >"$h/row/r$i.jpg"; done
 touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/*
+# Before the one of Banyan itself, where that is installed.
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;image/png;\n' "$here" \
-	>"$h/.local/share/thumbnailers/fake.thumbnailer"
+	>"$h/.local/share/thumbnailers/a-fake.thumbnailer"
 export BWRAP_LOG="$work/log" FAKE_PNG="$work/fake.png" TMPDIR="$work/tmp" PATH="$here/fake-bwrap:$PATH"
 : >"$BWRAP_LOG"
 "$new_png" "$FAKE_PNG" 256 192 || { echo "gallery.sh: cannot make a picture" >&2; exit 2; }
