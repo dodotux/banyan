@@ -44,9 +44,12 @@
 /* A file has rested when it was not changed for so long. */
 #define REST_MSEC 2000
 #define MOST_FAILED 512
-/* What one of its processes may take, so that no picture takes all there is: that is enough for one of a hundred million
- * pixels, and for a film. A file may be as large, for some hold a picture in one that is memory. */
-#define MOST_MEMORY (1536UL * 1024 * 1024)
+/* What one of its processes may take of memory of its own, so that no picture takes all there is: enough for a film of 4K
+ * with sixteen threads at it. Not counted by addresses, of which a film takes three times as many. */
+#define MOST_MEMORY (1280UL * 1024 * 1024)
+/* And how large a file may be, for some hold the whole picture in one that is memory: enough for a hundred million
+ * pixels, whatever is in them. */
+#define MOST_FILE (640UL * 1024 * 1024)
 /* And its folder for temporary files, which is memory too, in bytes. */
 #define MOST_TEMPORARY "268435456"
 /* Where the sandbox has the file and what is made of it. */
@@ -603,8 +606,8 @@ set_limit (int what, rlim_t most)
 static void
 limit_itself (gpointer data)
 {
-  set_limit (RLIMIT_AS, MOST_MEMORY);
-  set_limit (RLIMIT_FSIZE, MOST_MEMORY);
+  set_limit (RLIMIT_DATA, MOST_MEMORY);
+  set_limit (RLIMIT_FSIZE, MOST_FILE);
   set_limit (RLIMIT_CORE, 0);
 }
 

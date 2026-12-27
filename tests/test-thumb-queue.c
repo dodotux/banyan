@@ -193,8 +193,10 @@ test_limits (void)
   g_autoptr (GFile) file = file_new ("limits.jpg", "limits limits", 60);
 
   g_assert_true (has_thumb (file));
-  g_assert_cmpuint (n_lines ("limit address space 1610612736"), ==, 1);
-  g_assert_cmpuint (n_lines ("limit file size 1610612736"), ==, 1);
+  g_assert_cmpuint (n_lines ("limit data size 1342177280"), ==, 1);
+  g_assert_cmpuint (n_lines ("limit file size 671088640"), ==, 1);
+  /* A film takes many addresses, and little of what is behind them. */
+  g_assert_cmpuint (n_lines ("limit address space unlimited"), ==, 1);
   g_assert_cmpuint (n_lines ("limit core file size 0"), ==, 1);
 }
 
