@@ -47,6 +47,8 @@
 #define CHANGE_USEC (150 * 1000)
 /* A file that should have a picture, or a text, has its icon when that did not come within so long. */
 #define WAIT_MSEC 120
+/* A large one is made anew each time, which takes longer. */
+#define LARGE_WAIT_MSEC 300
 /* The pane has kept its width for so long: pictures are not asked for at every step of its edge. */
 #define FIT_MSEC 150
 
@@ -229,7 +231,7 @@ banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture *pic
       g_debug ("%s has a picture of %d by %d", stage_name (self), gdk_texture_get_width (picture), gdk_texture_get_height (picture));
     }
   else if (awaits && !passing)
-    self->wait_id = g_timeout_add (WAIT_MSEC, stage_waited, self);
+    self->wait_id = g_timeout_add (self->large ? LARGE_WAIT_MSEC : WAIT_MSEC, stage_waited, self);
   else
     g_debug ("%s shows an icon", stage_name (self));
 }
@@ -665,6 +667,14 @@ banyan_stage_class_init (BanyanStageClass *klass)
 static void
 banyan_stage_init (BanyanStage *self)
 {
+}
+
+gboolean
+banyan_stage_is_large (BanyanStage *self)
+{
+  g_return_val_if_fail (BANYAN_IS_STAGE (self), FALSE);
+
+  return self->large;
 }
 
 /* LARGE: it is not in the pane, and takes all the room it is given. */

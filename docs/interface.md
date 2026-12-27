@@ -225,7 +225,7 @@ line for every key from the first day.
   file turns out to be, the order goes by what its name suggests.
 - **The gallery** shows what is selected as large as there is room for: of a file its picture, or the first lines of a text, or
   else the icon of its type; of a folder the first four pictures in it; of several files three of their pictures. When a folder is opened
-  its first file is selected. The picture that is in memory is there at once, and another one, made for just this place
+  its first file is selected. The picture that is in memory is there at once, unless the file has less than 512 KiB and the user stays at it, and another one, made for just this place
   (see "Thumbnails"), after it: at once for a JPEG file; of another kind, in a place of more than 1024 pixels, first one of so many. An
   arrow that is held down asks only about the file it stops at. A picture that is smaller than its place is shown as large as it is. A
   double click on it is one on the file, and the wheel over it leads to the next file or the one before.

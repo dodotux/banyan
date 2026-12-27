@@ -38,10 +38,13 @@ mkdir -p "$h/isles/a/deep" "$h/isles/empty" "$h/row" "$h/.local/share/thumbnaile
 echo "good inside" >"$h/isles/a/one.jpg"
 echo "good photo" >"$h/isles/photo.jpg"
 echo "good screen" >"$h/isles/screen.png"
+mkdir "$h/sizes"
+echo "good little" >"$h/sizes/1.jpg"
+{ echo "good much"; head -c 600000 /dev/zero; } >"$h/sizes/2.jpg"
 echo "crash bad" >"$h/isles/spoilt.jpg"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/isles/words.txt"
 for i in $(seq -w 1 60); do echo "good r$i" >"$h/row/r$i.jpg"; done
-touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/*
+touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/*
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;image/png;\n' "$here" \
 	>"$h/.local/share/thumbnailers/fake.thumbnailer"
 export BWRAP_LOG="$work/log" FAKE_PNG="$work/fake.png" TMPDIR="$work/tmp" PATH="$here/fake-bwrap:$PATH"
@@ -64,6 +67,7 @@ h=$w/home
 go() { from_here; ctrl l; wtype -s 80 "$1" -k Return -s 30; }
 n_made() { grep -c "^begin $1" "$BWRAP_LOG"; }
 n_said() { tail -n "+$((mark + 1))" "$w/out" | grep -cF -- "$1"; }
+line_of() { tail -n "+$((mark + 1))" "$w/out" | grep -nF -- "$1" | head -n 1 | cut -d : -f 1; }
 # The last number after TEXT.
 last() { tail -n "+$((mark + 1))" "$w/out" | sed -n "s/.*$1 \([0-9]*\).*/\1/p" | tail -n 1; }
 one_click() { "$pointer" 1280 720 to "$1" "$2" wait 60 down up wait 60; }
@@ -136,6 +140,16 @@ expect "but moves it" "selected '"
 said "selected 'r12.jpg'" && fail "the strip has not moved"
 from_here; key End
 expect "to the end" "selected 'r60.jpg'" "strip at $((60 * 112 - 4 - 942))"
+
+go "~/sizes"; expect "two files, a small one and a large one" "selected '1.jpg'" "gallery has a picture"
+sleep 1; from_here; key Right
+expect "of the large one its thumbnail" "selected '2.jpg'" "gallery asks" "gallery has a picture"
+[ "$(line_of "gallery has a picture")" -lt "$(line_of "gallery asks")" ] || fail "is there before the disk is asked"
+sleep 1; from_here; key Left
+expect "of the small one" "selected '1.jpg'" "gallery asks" "gallery has a picture"
+[ "$(line_of "gallery has a picture")" -gt "$(line_of "gallery asks")" ] || fail "no thumbnail stands in: it would fill the place, and shrink"
+echo "PASS nothing stands in that would fill the place, and shrink" >>"$w/results"
+sleep 0.3; refuse "nor its icon" "gallery shows an icon"
 
 go "~/isles/photo.jpg"; expect "a file asked for" "selected 'photo.jpg'"
 from_here; gsettings set org.dodotux.banyan preview-pane true

@@ -18,6 +18,7 @@ typedef enum
 G_DECLARE_FINAL_TYPE (BanyanStage, banyan_stage, BANYAN, STAGE, GtkWidget)
 
 GtkWidget *banyan_stage_new (gboolean large);
+gboolean banyan_stage_is_large (BanyanStage *self);
 void banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture *picture, gboolean awaits, gboolean passing);
 void banyan_stage_show_icon (BanyanStage *self);
 void banyan_stage_clear (BanyanStage *self);

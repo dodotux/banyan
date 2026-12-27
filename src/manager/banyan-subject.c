@@ -20,6 +20,9 @@
 #define STAY_MSEC 120
 /* More files than this are counted, and nothing is asked about them. */
 #define MOST_FILES 10000
+/* On a large stage the picture of a smaller file is there in a moment. Its thumbnail would fill the place, and shrink then: nobody can
+ * tell by it how large the picture is. */
+#define SOON_BYTES (512 * 1024)
 
 struct _BanyanSubject
 {
@@ -142,6 +145,8 @@ subject_changed (BanyanSubject *self)
   gboolean passing = now - self->changed < 3 * STAY_MSEC * 1000;
   g_autoptr (GFile) location = NULL;
   const BanyanDetails *details = NULL;
+  gboolean awaits = file != NULL && is_worth_waiting (file);
+  GdkTexture *picture = NULL;
 
   banyan_asker_stop (self->asker);
   if (file != NULL)
@@ -154,10 +159,10 @@ subject_changed (BanyanSubject *self)
     icon = g_content_type_get_icon (n > 1 ? "text/plain" : "inode/directory");
   if (self->funcs->began != NULL)
     self->funcs->began (file, n, self->data);
+  if (details != NULL && (passing || !awaits || details->size >= SOON_BYTES || !banyan_stage_is_large (self->stage)))
+    picture = banyan_thumb_peek (location, banyan_details_get_stamp (details));
   if (!self->alone)
-    banyan_stage_begin (self->stage, location, icon,
-                      details != NULL ? banyan_thumb_peek (location, banyan_details_get_stamp (details)) : NULL, file != NULL && is_worth_waiting (file),
-                      passing);
+    banyan_stage_begin (self->stage, location, icon, picture, awaits, passing);
   /* One click is answered at once; a file that is one of many the user goes through waits until this is the last. */
   subject_ask_after (self, passing ? STAY_MSEC : 0);
   self->changed = now;
