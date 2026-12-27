@@ -17,6 +17,20 @@ typedef enum
   BANYAN_KIND_OTHER, /* a device, a socket, a pipe */
 } BanyanKind;
 
+/* Which state of a file something was made of. A file may be replaced by another one of the same moment, as those of an
+ * archive are: so the time is never compared without the size. */
+typedef struct
+{
+  gint64 modified; /* microseconds since the epoch; less than 0: not known */
+  gint64 bytes;
+} BanyanStamp;
+
+static inline gboolean
+banyan_stamp_equal (BanyanStamp a, BanyanStamp b)
+{
+  return a.modified == b.modified && a.bytes == b.bytes;
+}
+
 /* What an order compares, beside the name. */
 typedef struct
 {
@@ -34,6 +48,12 @@ typedef struct
   gint64 size;
   gint64 modified; /* microseconds since the epoch */
 } BanyanDetails;
+
+static inline BanyanStamp
+banyan_details_get_stamp (const BanyanDetails *details)
+{
+  return (BanyanStamp) { details->modified, details->size };
+}
 
 #define BANYAN_TYPE_FILE (banyan_file_get_type ())
 G_DECLARE_FINAL_TYPE (BanyanFile, banyan_file, BANYAN, FILE, GObject)

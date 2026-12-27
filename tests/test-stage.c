@@ -151,8 +151,8 @@ static void
 test_text (void)
 {
   g_autoptr (GPtrArray) files = g_ptr_array_new_with_free_func (g_object_unref);
-  g_autoptr (GArray) modified = g_array_new (FALSE, FALSE, sizeof (gint64));
-  const gint64 its = 1;
+  g_autoptr (GArray) stamps = g_array_new (FALSE, FALSE, sizeof (BanyanStamp));
+  const BanyanStamp its = { 1, 1 };
 
   animate (TRUE);
   show ("a", NULL, FALSE, FALSE);
@@ -166,8 +166,8 @@ test_text (void)
   g_assert_false (is_changing ());
   /* It is something else by now, a picture that is still to come. */
   g_ptr_array_add (files, g_file_new_for_path ("/nowhere/a"));
-  g_array_append_val (modified, its);
-  banyan_stage_set_pictures (BANYAN_STAGE (stage), BANYAN_STAGE_ONE, files, modified);
+  g_array_append_val (stamps, its);
+  banyan_stage_set_pictures (BANYAN_STAGE (stage), BANYAN_STAGE_ONE, files, stamps);
   g_assert_null (BANYAN_STAGE (stage)->text);
   g_assert_false (gtk_widget_has_css_class (stage, "sheet"));
   run (400);

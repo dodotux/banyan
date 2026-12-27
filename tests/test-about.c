@@ -69,14 +69,15 @@ note (const BanyanAbout *about, gpointer data)
   g_strlcpy (told.target, about->target != NULL ? about->target : "", sizeof told.target);
   g_strlcpy (told.type, about->details.type != NULL ? about->details.type : "", sizeof told.type);
   g_strlcpy (told.text, about->text != NULL ? about->text : "(none)", sizeof told.text);
-  g_assert_cmpuint (about->pictures->len, ==, about->modified->len);
+  g_assert_cmpuint (about->pictures->len, ==, about->stamps->len);
   for (guint i = 0; i < about->pictures->len; i++)
     {
       g_autofree char *name = g_file_get_basename (about->pictures->pdata[i]);
 
       g_strlcat (told.pictures, name, sizeof told.pictures);
       g_strlcat (told.pictures, " ", sizeof told.pictures);
-      g_assert_cmpint (g_array_index (about->modified, gint64, i), >, 0);
+      g_assert_cmpint (g_array_index (about->stamps, BanyanStamp, i).modified, >, 0);
+      g_assert_cmpint (g_array_index (about->stamps, BanyanStamp, i).bytes, >, 0);
     }
 }
 

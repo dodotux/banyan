@@ -315,10 +315,10 @@ cell_follow_thumb (BanyanCell *self)
       return;
     }
   location = banyan_cell_dup_location (self);
-  if (self->thumb != NULL && banyan_thumb_is_of (self->thumb, location, details->modified, pixels))
+  if (self->thumb != NULL && banyan_thumb_is_of (self->thumb, location, banyan_details_get_stamp (details), pixels))
     return;
   before = self->thumb;
-  self->thumb = banyan_thumb_hold (location, details->modified, pixels, FALSE, thumb_came, self);
+  self->thumb = banyan_thumb_hold (location, banyan_details_get_stamp (details), pixels, FALSE, thumb_came, self);
   /* No thumbnail is to be shown. */
   if (self->thumb == NULL)
     g_clear_pointer (&before, banyan_thumb_let_go);

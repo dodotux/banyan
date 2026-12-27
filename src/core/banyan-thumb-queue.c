@@ -76,7 +76,7 @@ typedef struct
   GPtrArray *asks; /* BanyanThumbAsk; empty: nobody waits */
   Step step;
   gboolean first;  /* somebody wants it before all others */
-  gint64 modified; /* of the file, when it was looked at */
+  BanyanStamp stamp; /* of the file, when it was looked at */
   guint wait_id;   /* RESTS: for that; MAKES: for the end of its time */
   char **program;  /* the words of its command */
   GSubprocess *process;
@@ -111,8 +111,8 @@ struct _BanyanThumbQueue
 /* No thumbnail could be made of a file. */
 typedef struct
 {
-  gint64 modified; /* as it was then */
-  gint64 until;    /* so long it is not tried again, by the clock of the machine */
+  BanyanStamp stamp; /* as it was then */
+  gint64 until;      /* so long it is not tried again, by the clock of the machine */
 } Failed;
 
 G_DEFINE_FINAL_TYPE (BanyanThumbQueue, banyan_thumb_queue, G_TYPE_OBJECT)
@@ -296,7 +296,7 @@ job_fail (Job *job)
 
   if (g_hash_table_size (self->failed) >= MOST_FAILED)
     g_hash_table_remove_all (self->failed);
-  *failed = (Failed) { job->modified, g_get_monotonic_time () + (gint64) FAILED_SEC * G_USEC_PER_SEC };
+  *failed = (Failed) { job->stamp, g_get_monotonic_time () + (gint64) FAILED_SEC * G_USEC_PER_SEC };
   g_hash_table_replace (self->failed, g_file_get_uri (job->file), failed);
   job_end (job, NULL);
 }
@@ -310,11 +310,10 @@ typedef struct
   BanyanThumbsWhere where;
   BanyanThumbDecode decode;
   GBytes *made;    /* by the thumbnailer; NULL: nothing, or none has run */
-  gint64 expected; /* the time of the file when that was begun */
+  BanyanStamp expected; /* the file when that was begun */
 
   GObject *thumb;
-  gint64 modified; /* less than 0: the file cannot be looked at */
-  gint64 bytes;    /* in it */
+  BanyanStamp stamp; /* not known: the file cannot be looked at */
   guint rest_msec; /* it was changed a moment ago */
   char **program;
 } Errand;
@@ -352,7 +351,7 @@ errand_start (Job *job, GTaskThreadFunc func, GAsyncReadyCallback done)
   if (job->good)
     errand->made = g_byte_array_free_to_bytes (g_steal_pointer (&job->made));
   job->good = FALSE;
-  errand->expected = job->modified;
+  errand->expected = job->stamp;
   g_task_set_priority (task, G_PRIORITY_DEFAULT_IDLE);
   g_task_set_task_data (task, errand, errand_give_back);
   g_task_run_in_thread (task, func);
@@ -368,7 +367,7 @@ file_look (Errand *errand)
                            "," G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
                            G_FILE_QUERY_INFO_NONE, NULL, NULL);
 
-  errand->modified = -1;
+  errand->stamp.modified = -1;
   if (errand->where == BANYAN_THUMBS_NEVER || info == NULL || g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_STANDARD_TYPE) != G_FILE_TYPE_REGULAR
       || g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE) == 0)
     return NULL;
@@ -388,9 +387,9 @@ file_look (Errand *errand)
       if (!here)
         return NULL;
     }
-  errand->bytes = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
-  errand->modified = banyan_modified_from_info (info);
-  return errand->modified >= 0 ? g_steal_pointer (&info) : NULL;
+  errand->stamp.bytes = (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
+  errand->stamp.modified = banyan_modified_from_info (info);
+  return errand->stamp.modified >= 0 ? g_steal_pointer (&info) : NULL;
 }
 
 /* Whether PATH leads into the folder of the thumbnails, by whatever way. */
@@ -418,7 +417,7 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   const char *type;
 
   if (info != NULL)
-    png = banyan_thumb_read (uri, errand->modified, errand->bytes, banyan_thumb_size_for (errand->side));
+    png = banyan_thumb_read (uri, errand->stamp, banyan_thumb_size_for (errand->side));
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
   type = info != NULL ? g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE) : NULL;
@@ -426,7 +425,7 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   if (type != NULL && errand->thumb == NULL && path != NULL && !is_thumbnail (path))
     {
       g_autofree char *mime = g_content_type_get_mime_type (type);
-      gint64 age = (g_get_real_time () - errand->modified) / 1000;
+      gint64 age = (g_get_real_time () - errand->stamp.modified) / 1000;
 
       errand->program = g_strdupv (mime != NULL ? programs_find (mime) : NULL);
       if (errand->program != NULL && age >= 0 && age < REST_MSEC)
@@ -445,11 +444,11 @@ take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_autoptr (GBytes) png = NULL;
   g_autoptr (GError) error = NULL;
 
-  if (errand->made != NULL && info != NULL && errand->modified == errand->expected)
+  if (errand->made != NULL && info != NULL && banyan_stamp_equal (errand->stamp, errand->expected))
     png = banyan_thumb_take (errand->made);
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
-  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->modified, errand->bytes, banyan_thumb_size_for (errand->side), png, &error))
+  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->stamp, banyan_thumb_size_for (errand->side), png, &error))
     g_debug ("thumbnail not kept: %s", error->message);
   g_task_return_boolean (task, TRUE);
 }
@@ -490,11 +489,11 @@ looked (GObject *source, GAsyncResult *result, gpointer data)
   if (self == NULL)
     return;
   self->n_looking--;
-  job->modified = errand->modified;
+  job->stamp = errand->stamp;
   uri = g_file_get_uri (job->file);
   failed = g_hash_table_lookup (self->failed, uri);
   if (job->asks->len == 0 || errand->thumb != NULL || errand->program == NULL
-      || (failed != NULL && failed->modified == job->modified && g_get_monotonic_time () < failed->until))
+      || (failed != NULL && banyan_stamp_equal (failed->stamp, job->stamp) && g_get_monotonic_time () < failed->until))
     {
       job_end (job, errand->thumb);
       return;
@@ -522,13 +521,13 @@ taken (GObject *source, GAsyncResult *result, gpointer data)
     return;
   job->queue->n_looking--;
   /* Written meanwhile: what it was made of is no more. */
-  if (errand->modified >= 0 && errand->modified != errand->expected && job->asks->len > 0)
+  if (errand->stamp.modified >= 0 && !banyan_stamp_equal (errand->stamp, errand->expected) && job->asks->len > 0)
     {
       g_clear_pointer (&job->program, g_strfreev);
       job_wait (job, LOOK);
       queue_go_on (job->queue);
     }
-  else if (errand->thumb != NULL || errand->modified < 0)
+  else if (errand->thumb != NULL || errand->stamp.modified < 0)
     job_end (job, errand->thumb);
   else
     job_fail (job);

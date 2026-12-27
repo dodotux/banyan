@@ -55,7 +55,7 @@ question_free (gpointer data)
   g_free (question->about.target);
   g_free (question->about.text);
   g_ptr_array_unref (question->about.pictures);
-  g_array_unref (question->about.modified);
+  g_array_unref (question->about.stamps);
   g_free (question);
 }
 
@@ -71,12 +71,14 @@ static void
 add_picture (BanyanAbout *about, GFile *file, GFileInfo *info)
 {
   BanyanDetails details = { 0 };
+  BanyanStamp stamp;
 
   if (!banyan_details_from_info (&details, info))
     return;
   g_object_unref (details.icon);
+  stamp = banyan_details_get_stamp (&details);
   g_ptr_array_add (about->pictures, g_object_ref (file));
-  g_array_append_val (about->modified, details.modified);
+  g_array_append_val (about->stamps, stamp);
 }
 
 typedef struct
@@ -321,7 +323,7 @@ banyan_asker_ask (BanyanAsker *self, GPtrArray *files, gboolean show_hidden)
   question->show_hidden = show_hidden;
   question->cancellable = g_cancellable_new ();
   question->about.pictures = g_ptr_array_new_with_free_func (g_object_unref);
-  question->about.modified = g_array_new (FALSE, FALSE, sizeof (gint64));
+  question->about.stamps = g_array_new (FALSE, FALSE, sizeof (BanyanStamp));
   self->last = question;
   asker_start (self, question);
 }

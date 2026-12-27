@@ -470,6 +470,39 @@ test_changed_meanwhile (void)
   g_assert_cmpuint (n_lines ("run"), ==, 2);
 }
 
+/* Another file that says WHAT takes the place of FILE, changed at the same moment, as those of an archive may be. */
+static void
+file_replace (GFile *file, const char *what)
+{
+  g_autoptr (GFile) other = file_new ("other.jpg", what, 60);
+  struct stat its;
+  struct timespec times[2];
+
+  g_assert_cmpint (fstatat (AT_FDCWD, g_file_peek_path (file), &its, 0), ==, 0);
+  times[0] = times[1] = its.st_mtim;
+  g_assert_cmpint (utimensat (AT_FDCWD, g_file_peek_path (other), times, 0), ==, 0);
+  g_assert_cmpint (g_rename (g_file_peek_path (other), g_file_peek_path (file)), ==, 0);
+}
+
+/* The time does not tell them apart, but the size does: neither is one's thumbnail that of the other, nor its failure. */
+static void
+test_replaced (void)
+{
+  g_autoptr (GFile) file = file_new ("replaced.jpg", "slow early", 60), bad = file_new ("replaced-bad.jpg", "crash bad", 60);
+  Wait wait;
+
+  ask (&wait, file, FALSE);
+  while (n_lines ("begin early") == 0)
+    g_main_context_iteration (NULL, FALSE);
+  file_replace (file, "good much-later");
+  until_told (&wait, 1);
+  g_assert_true (wait.has_thumb);
+  g_assert_cmpuint (n_lines ("begin much-later"), ==, 1);
+  g_assert_false (has_thumb (bad));
+  file_replace (bad, "good better-by-far");
+  g_assert_true (has_thumb (bad));
+}
+
 /* The program goes with whoever asked for it. */
 static void
 test_left (void)
@@ -615,6 +648,7 @@ main (int argc, char **argv)
   ADD ("no-sandbox", test_no_sandbox);
   ADD ("rest", test_rest);
   ADD ("changed-meanwhile", test_changed_meanwhile);
+  ADD ("replaced", test_replaced);
   ADD ("left", test_left);
   ADD ("left-reading", test_left_reading);
   status = g_test_run ();

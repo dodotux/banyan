@@ -36,7 +36,7 @@ typedef struct
   char *key;
   GFile *file;
   int side;             /* the longer one, at most */
-  gint64 modified;
+  BanyanStamp stamp;
   gboolean first;
   GPtrArray *holds;     /* BanyanThumb */
   GdkTexture *texture;  /* NULL: not there yet, or there is none */
@@ -352,7 +352,7 @@ picture_hold (Picture *picture, BanyanThumbCame came, gpointer data)
 
 /* The largest one of FILE that is in memory. */
 static Picture *
-picture_find (GFile *file, gint64 modified)
+picture_find (GFile *file, BanyanStamp stamp)
 {
   Picture *best = NULL;
   GHashTableIter iter;
@@ -365,17 +365,17 @@ picture_find (GFile *file, gint64 modified)
     {
       Picture *picture = value;
 
-      if (picture->texture != NULL && picture->modified == modified && (best == NULL || picture->bytes > best->bytes)
+      if (picture->texture != NULL && banyan_stamp_equal (picture->stamp, stamp) && (best == NULL || picture->bytes > best->bytes)
           && g_file_equal (picture->file, file))
         best = picture;
     }
   return best;
 }
 
-/* The thumbnail of FILE, as it was changed at MODIFIED, for a place where its longer side has so many PIXELS. CAME is told
+/* The thumbnail of FILE as it is by its STAMP, for a place where its longer side has so many PIXELS. CAME is told
  * when it is there; it may be there at once. FIRST: before all others, and now. NULL: no thumbnail is to be shown. */
 BanyanThumb *
-banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
+banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, BanyanThumbCame came, gpointer data)
 {
   int side = side_for (pixels);
   g_autofree char *uri = NULL, *key = NULL;
@@ -385,7 +385,7 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
   if (where == BANYAN_THUMBS_NEVER)
     return NULL;
   uri = g_file_get_uri (file);
-  key = g_strdup_printf ("%d %" G_GINT64_FORMAT " %s", side, modified, uri);
+  key = g_strdup_printf ("%d %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", side, stamp.modified, stamp.bytes, uri);
   if (pictures == NULL)
     pictures = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, picture_free);
   picture = g_hash_table_lookup (pictures, key);
@@ -395,7 +395,7 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
       picture->key = g_steal_pointer (&key);
       picture->file = g_object_ref (file);
       picture->side = side;
-      picture->modified = modified;
+      picture->stamp = stamp;
       picture->holds = g_ptr_array_new ();
       g_hash_table_insert (pictures, picture->key, picture);
       picture_wait (picture);
@@ -410,11 +410,11 @@ banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, Ban
   return self;
 }
 
-/* A thumbnail of FILE, as it was changed at MODIFIED, that is in memory now, the largest of them; NULL: none is. */
+/* A thumbnail of FILE as it is by its STAMP, that is in memory now, the largest of them; NULL: none is. */
 GdkTexture *
-banyan_thumb_peek (GFile *file, gint64 modified)
+banyan_thumb_peek (GFile *file, BanyanStamp stamp)
 {
-  Picture *picture = where != BANYAN_THUMBS_NEVER ? picture_find (file, modified) : NULL;
+  Picture *picture = where != BANYAN_THUMBS_NEVER ? picture_find (file, stamp) : NULL;
 
   return picture != NULL ? picture->texture : NULL;
 }
@@ -432,11 +432,11 @@ banyan_thumb_stand_in (BanyanThumb *self, BanyanThumb *before)
       banyan_thumb_let_go (before);
       before = its;
     }
-  if (before != NULL && (self->picture->texture != NULL || before->picture->modified != self->picture->modified))
+  if (before != NULL && (self->picture->texture != NULL || !banyan_stamp_equal (before->picture->stamp, self->picture->stamp)))
     g_clear_pointer (&before, banyan_thumb_let_go);
   if (before == NULL && self->picture->texture == NULL)
     {
-      Picture *other = picture_find (self->picture->file, self->picture->modified);
+      Picture *other = picture_find (self->picture->file, self->picture->stamp);
 
       if (other != NULL)
         before = picture_hold (other, NULL, NULL);
@@ -486,9 +486,9 @@ banyan_thumb_get_shown (BanyanThumb *self)
 
 /* Whether SELF is what is to be held now; FILE: one that was called something else has another thumbnail. */
 gboolean
-banyan_thumb_is_of (BanyanThumb *self, GFile *file, gint64 modified, int pixels)
+banyan_thumb_is_of (BanyanThumb *self, GFile *file, BanyanStamp stamp, int pixels)
 {
-  return where != BANYAN_THUMBS_NEVER && self->picture->modified == modified && self->picture->side == side_for (pixels) && g_file_equal (self->picture->file, file);
+  return where != BANYAN_THUMBS_NEVER && banyan_stamp_equal (self->picture->stamp, stamp) && self->picture->side == side_for (pixels) && g_file_equal (self->picture->file, file);
 }
 
 /* Where TEXTURE is drawn in BOX: in its middle, as large as it fits, but no larger than the picture itself. */

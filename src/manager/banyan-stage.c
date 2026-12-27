@@ -38,7 +38,7 @@
 typedef struct
 {
   GFile *file;
-  gint64 modified;
+  BanyanStamp stamp;
   BanyanThumb *thumb;  /* NULL: only what is in memory is shown */
   GdkTexture *picture; /* what is drawn: that of the thumbnail, or until it has come another one of the same file; NULL: none */
 } Slot;
@@ -291,9 +291,9 @@ stage_pixels (BanyanStage *self, BanyanStageKind kind)
   return (int) (side * scale + 0.5);
 }
 
-/* The thumbnails of FILES, each changed at the time MODIFIED has of it, as they come. */
+/* The thumbnails of FILES, each as it is by its place in STAMPS, as they come. */
 void
-banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *modified)
+banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *stamps)
 {
   Slot before[MOST];
   guint n_before = self->n_slots, most = kind == BANYAN_STAGE_ONE ? 1 : kind == BANYAN_STAGE_STACK ? 3 : MOST;
@@ -314,9 +314,9 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
   self->kind = kind;
   for (guint i = 0; i < files->len && self->n_slots < most; i++)
     {
-      Slot slot = { .file = files->pdata[i], .modified = g_array_index (modified, gint64, i) };
+      Slot slot = { .file = files->pdata[i], .stamp = g_array_index (stamps, BanyanStamp, i) };
 
-      slot.thumb = banyan_thumb_hold (slot.file, slot.modified, stage_pixels (self, kind), TRUE, thumb_came, self);
+      slot.thumb = banyan_thumb_hold (slot.file, slot.stamp, stage_pixels (self, kind), TRUE, thumb_came, self);
       if (slot.thumb == NULL)
         continue;
       g_object_ref (slot.file);
@@ -347,9 +347,9 @@ stage_fit_pictures (gpointer data)
       Slot *slot = &self->slots[i];
       BanyanThumb *thumb;
 
-      if (slot->thumb == NULL || banyan_thumb_is_of (slot->thumb, slot->file, slot->modified, pixels))
+      if (slot->thumb == NULL || banyan_thumb_is_of (slot->thumb, slot->file, slot->stamp, pixels))
         continue;
-      thumb = banyan_thumb_hold (slot->file, slot->modified, pixels, FALSE, thumb_came, self);
+      thumb = banyan_thumb_hold (slot->file, slot->stamp, pixels, FALSE, thumb_came, self);
       if (thumb == NULL)
         continue;
       banyan_thumb_let_go (slot->thumb);

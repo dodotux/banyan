@@ -16,9 +16,9 @@
 #define SIDE 256
 
 static char *dir;
-static gint64 modified[N_FILES];
+static BanyanStamp stamps[N_FILES];
 static GWeakRef seen[N_FILES];
-static gint64 large_modified, square_modified, small_modified, deep_modified;
+static BanyanStamp large_stamp, square_stamp, small_stamp, deep_stamp;
 static int n_came;
 
 static GFile *
@@ -40,7 +40,15 @@ hold (guint i)
 {
   g_autoptr (GFile) file = file_get (i);
 
-  return banyan_thumb_hold (file, modified[i], SIDE, FALSE, came, NULL);
+  return banyan_thumb_hold (file, stamps[i], SIDE, FALSE, came, NULL);
+}
+
+/* As it is after a change. */
+static BanyanStamp
+later (BanyanStamp stamp)
+{
+  stamp.modified++;
+  return stamp;
 }
 
 static void
@@ -106,10 +114,10 @@ test_shared (void)
   texture = banyan_thumb_get_texture (one);
   g_assert_nonnull (texture);
   g_assert_true (banyan_thumb_get_texture (other) == texture);
-  g_assert_true (banyan_thumb_is_of (one, file, modified[0], SIDE));
-  g_assert_false (banyan_thumb_is_of (one, file, modified[0] + 1, SIDE));
-  g_assert_false (banyan_thumb_is_of (one, file, modified[0], SIDE / 2));
-  g_assert_false (banyan_thumb_is_of (one, next, modified[0], SIDE));
+  g_assert_true (banyan_thumb_is_of (one, file, stamps[0], SIDE));
+  g_assert_false (banyan_thumb_is_of (one, file, later (stamps[0]), SIDE));
+  g_assert_false (banyan_thumb_is_of (one, file, stamps[0], SIDE / 2));
+  g_assert_false (banyan_thumb_is_of (one, next, stamps[0], SIDE));
   banyan_thumb_let_go (one);
   banyan_thumb_let_go (other);
   /* On the way back it is there at once. */
@@ -200,7 +208,7 @@ test_stand_in (void)
     {
       g_autoptr (GFile) file = file_get (i);
 
-      thumbs[i] = banyan_thumb_hold (file, modified[i], SIDE / 2, FALSE, came, NULL);
+      thumbs[i] = banyan_thumb_hold (file, stamps[i], SIDE / 2, FALSE, came, NULL);
     }
   until_come (N_FILES);
   for (guint i = 0; i < N_FILES; i++)
@@ -244,19 +252,45 @@ test_stand_in_twice (void)
   n_came = 0;
   until_come (1);
   texture = banyan_thumb_get_texture (first);
-  second = banyan_thumb_hold (file, modified[3], 100, FALSE, came, NULL);
+  second = banyan_thumb_hold (file, stamps[3], 100, FALSE, came, NULL);
   g_assert_true (banyan_thumb_stand_in (second, first));
-  third = banyan_thumb_hold (file, modified[3], 300, FALSE, came, NULL);
+  third = banyan_thumb_hold (file, stamps[3], 300, FALSE, came, NULL);
   g_assert_true (banyan_thumb_stand_in (third, second));
   g_assert_true (banyan_thumb_get_shown (third) == texture);
-  other = banyan_thumb_hold (file, modified[3], 100, FALSE, came, NULL);
+  other = banyan_thumb_hold (file, stamps[3], 100, FALSE, came, NULL);
   g_assert_true (banyan_thumb_stand_in (other, NULL));
   g_assert_true (banyan_thumb_get_shown (other) == texture);
-  changed = banyan_thumb_hold (file, modified[3] + 1, SIDE, FALSE, came, NULL);
+  changed = banyan_thumb_hold (file, later (stamps[3]), SIDE, FALSE, came, NULL);
   g_assert_false (banyan_thumb_stand_in (changed, third));
   g_assert_null (banyan_thumb_get_shown (changed));
   banyan_thumb_let_go (changed);
   banyan_thumb_let_go (other);
+  banyan_thumbs_forget ();
+}
+
+/* Another file has taken the name of one, changed at the same moment: only its size is another. What there is of the first
+ * is none of the second, by whatever way. */
+static void
+test_alike (void)
+{
+  g_autoptr (GFile) file = file_get (5);
+  BanyanStamp larger = stamps[5];
+  BanyanThumb *one = hold (5), *before = hold (5), *other, *another;
+
+  larger.bytes++;
+  n_came = 0;
+  until_come (2);
+  g_assert_nonnull (banyan_thumb_peek (file, stamps[5]));
+  g_assert_null (banyan_thumb_peek (file, larger));
+  g_assert_false (banyan_thumb_is_of (one, file, larger, SIDE));
+  other = banyan_thumb_hold (file, larger, SIDE, FALSE, came, NULL);
+  g_assert_null (banyan_thumb_get_texture (other));
+  g_assert_false (banyan_thumb_stand_in (other, before));
+  another = banyan_thumb_hold (file, larger, SIDE / 2, FALSE, came, NULL);
+  g_assert_false (banyan_thumb_stand_in (another, NULL));
+  banyan_thumb_let_go (another);
+  banyan_thumb_let_go (other);
+  banyan_thumb_let_go (one);
   banyan_thumbs_forget ();
 }
 
@@ -265,7 +299,7 @@ static void
 test_deep (void)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, "deep.jpg", NULL);
-  BanyanThumb *thumb = banyan_thumb_hold (file, deep_modified, 128, FALSE, came, NULL);
+  BanyanThumb *thumb = banyan_thumb_hold (file, deep_stamp, 128, FALSE, came, NULL);
 
   n_came = 0;
   until_come (1);
@@ -304,7 +338,7 @@ static void
 check_size (gboolean square, int pixels, int width, int height)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, square ? "square.jpg" : "large.jpg", NULL);
-  gint64 its = square ? square_modified : large_modified;
+  BanyanStamp its = square ? square_stamp : large_stamp;
   BanyanThumb *thumb = banyan_thumb_hold (file, its, pixels, FALSE, came, NULL);
   GdkTexture *texture;
   g_autofree guint32 *data = g_new0 (guint32, 1000 * 1000);
@@ -340,7 +374,7 @@ test_size (void)
 
 /* How large the thumbnail is drawn in a place of 600 by 400. */
 static void
-check_place (const char *name, gint64 its, int pixels, int width, int height)
+check_place (const char *name, BanyanStamp its, int pixels, int width, int height)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
   BanyanThumb *thumb = banyan_thumb_hold (file, its, pixels, FALSE, came, NULL);
@@ -359,12 +393,12 @@ check_place (const char *name, gint64 its, int pixels, int width, int height)
 static void
 test_place (void)
 {
-  check_place ("large.jpg", large_modified, 128, 533, 400);
-  check_place ("large.jpg", large_modified, 330, 533, 400);
-  check_place ("square.jpg", square_modified, 330, 400, 400);
-  check_place ("large.jpg", large_modified, 1024, 533, 400);
-  check_place ("0.jpg", modified[0], SIDE, 400, 400);
-  check_place ("small.jpg", small_modified, 128, 100, 75);
+  check_place ("large.jpg", large_stamp, 128, 533, 400);
+  check_place ("large.jpg", large_stamp, 330, 533, 400);
+  check_place ("square.jpg", square_stamp, 330, 400, 400);
+  check_place ("large.jpg", large_stamp, 1024, 533, 400);
+  check_place ("0.jpg", stamps[0], SIDE, 400, 400);
+  check_place ("small.jpg", small_stamp, 128, 100, 75);
 }
 
 /* What is in sight for a moment, while a list is scrolled, costs no question. */
@@ -401,7 +435,7 @@ test_first (void)
         {
           g_autoptr (GFile) file = file_get (0);
 
-          first = banyan_thumb_hold (file, modified[0], SIDE, TRUE, came, NULL);
+          first = banyan_thumb_hold (file, stamps[0], SIDE, TRUE, came, NULL);
         }
       for (int turn = 0; turn < 10; turn++)
         {
@@ -427,13 +461,13 @@ test_never (void)
   n_came = 0;
   thumb = hold (1);
   until_come (1);
-  g_assert_true (banyan_thumb_peek (file, modified[1]) == banyan_thumb_get_texture (thumb));
-  g_assert_null (banyan_thumb_peek (file, modified[1] + 1));
+  g_assert_true (banyan_thumb_peek (file, stamps[1]) == banyan_thumb_get_texture (thumb));
+  g_assert_null (banyan_thumb_peek (file, later (stamps[1])));
   banyan_thumbs_set_where (BANYAN_THUMBS_NEVER);
   g_assert_null (hold (1));
-  g_assert_null (banyan_thumb_peek (file, modified[1]));
+  g_assert_null (banyan_thumb_peek (file, stamps[1]));
   /* Whoever has one lets go of it. */
-  g_assert_false (banyan_thumb_is_of (thumb, file, modified[1], SIDE));
+  g_assert_false (banyan_thumb_is_of (thumb, file, stamps[1], SIDE));
   banyan_thumb_let_go (thumb);
   banyan_thumbs_forget ();
   banyan_thumbs_set_where (BANYAN_THUMBS_ALWAYS);
@@ -445,22 +479,22 @@ test_never (void)
 }
 
 /* When it was changed. */
-static gint64
+static BanyanStamp
 file_new (GFile *file)
 {
   struct stat its;
 
   g_assert_true (g_file_set_contents (g_file_peek_path (file), "x", 1, NULL));
   g_assert_cmpint (g_stat (g_file_peek_path (file), &its), ==, 0);
-  return (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC + its.st_mtim.tv_nsec / 1000;
+  return (BanyanStamp) { (gint64) its.st_mtim.tv_sec * G_USEC_PER_SEC + its.st_mtim.tv_nsec / 1000, its.st_size };
 }
 
 /* DEEP: with 16 bits for a colour. */
-static gint64
+static BanyanStamp
 picture_new (const char *name, int width, int height, gboolean deep)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, name, NULL);
-  gint64 its = file_new (file);
+  BanyanStamp its = file_new (file);
   g_autofree char *uri = g_file_get_uri (file);
   gsize wide = (gsize) width * (deep ? 8 : 4);
   guint32 *pixels = g_malloc (wide * (gsize) height);
@@ -472,7 +506,7 @@ picture_new (const char *name, int width, int height, gboolean deep)
   bytes = g_bytes_new_take (pixels, wide * (gsize) height);
   texture = gdk_memory_texture_new (width, height, deep ? GDK_MEMORY_R16G16B16A16 : GDK_MEMORY_DEFAULT, bytes, wide);
   png = gdk_texture_save_to_png_bytes (texture);
-  g_assert_true (banyan_thumb_write (uri, its, 1, BANYAN_THUMB_XX_LARGE, png, NULL));
+  g_assert_true (banyan_thumb_write (uri, its, BANYAN_THUMB_XX_LARGE, png, NULL));
   return its;
 }
 
@@ -496,19 +530,20 @@ main (int argc, char **argv)
       g_autoptr (GFile) file = file_get (i);
       g_autofree char *uri = g_file_get_uri (file);
 
-      modified[i] = file_new (file);
-      g_assert_true (banyan_thumb_write (uri, modified[i], 1, BANYAN_THUMB_LARGE, png, NULL));
+      stamps[i] = file_new (file);
+      g_assert_true (banyan_thumb_write (uri, stamps[i], BANYAN_THUMB_LARGE, png, NULL));
       g_weak_ref_init (&seen[i], NULL);
     }
-  large_modified = picture_new ("large.jpg", 1000, 750, FALSE);
-  square_modified = picture_new ("square.jpg", 1000, 1000, FALSE);
-  small_modified = picture_new ("small.jpg", 100, 75, FALSE);
-  deep_modified = picture_new ("deep.jpg", 100, 75, TRUE);
+  large_stamp = picture_new ("large.jpg", 1000, 750, FALSE);
+  square_stamp = picture_new ("square.jpg", 1000, 1000, FALSE);
+  small_stamp = picture_new ("small.jpg", 100, 75, FALSE);
+  deep_stamp = picture_new ("deep.jpg", 100, 75, TRUE);
   g_test_add_func ("/thumbs/shared", test_shared);
   g_test_add_func ("/thumbs/limits", test_limits);
   g_test_add_func ("/thumbs/at-once", test_at_once);
   g_test_add_func ("/thumbs/stand-in", test_stand_in);
   g_test_add_func ("/thumbs/stand-in-twice", test_stand_in_twice);
+  g_test_add_func ("/thumbs/alike", test_alike);
   g_test_add_func ("/thumbs/deep", test_deep);
   g_test_add_func ("/thumbs/size", test_size);
   g_test_add_func ("/thumbs/place", test_place);

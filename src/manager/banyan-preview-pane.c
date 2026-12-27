@@ -110,7 +110,7 @@ preview_tell_of_several (BanyanPreviewPane *self, const BanyanAbout *about)
 
   preview_say (self, FILES, text);
   preview_say (self, SIZE, size);
-  banyan_stage_set_pictures (BANYAN_STAGE (self->stage), BANYAN_STAGE_STACK, about->pictures, about->modified);
+  banyan_stage_set_pictures (BANYAN_STAGE (self->stage), BANYAN_STAGE_STACK, about->pictures, about->stamps);
 }
 
 static void
@@ -157,7 +157,7 @@ preview_tell (const BanyanAbout *about, gpointer data)
       return;
     }
   banyan_stage_set_pictures (BANYAN_STAGE (self->stage), about->is_folder ? BANYAN_STAGE_FOUR : BANYAN_STAGE_ONE, about->pictures,
-                             about->modified);
+                             about->stamps);
 }
 
 static gboolean
@@ -272,7 +272,7 @@ preview_selection_changed (BanyanPreviewPane *self)
   gtk_label_set_label (GTK_LABEL (self->name), words);
   g_debug ("preview of '%s'", words);
   banyan_stage_begin (BANYAN_STAGE (self->stage), location, icon,
-                      details != NULL ? banyan_thumb_peek (location, details->modified) : NULL, file != NULL && is_worth_waiting (file),
+                      details != NULL ? banyan_thumb_peek (location, banyan_details_get_stamp (details)) : NULL, file != NULL && is_worth_waiting (file),
                       passing);
   preview_tell_at_once (self, file);
   /* One click is answered at once; a file that is one of many the user goes through waits until this is the last. */

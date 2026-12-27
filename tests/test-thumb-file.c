@@ -71,7 +71,7 @@ take_away (void)
 static gboolean
 is_there (gint64 modified, BanyanThumbSize size)
 {
-  g_autoptr (GBytes) bytes = banyan_thumb_read (URI, modified, 5, size);
+  g_autoptr (GBytes) bytes = banyan_thumb_read (URI, (BanyanStamp) { modified, 5 }, size);
 
   return bytes != NULL;
 }
@@ -204,7 +204,7 @@ test_picture_alone (void)
   gsize length;
 
   put (BANYAN_THUMB_NORMAL, png_new (128, 96, URI, "1766734567.123456"));
-  bytes = banyan_thumb_read (URI, MODIFIED, 5, BANYAN_THUMB_NORMAL);
+  bytes = banyan_thumb_read (URI, (BanyanStamp) { MODIFIED, 5 }, BANYAN_THUMB_NORMAL);
   g_assert_nonnull (bytes);
   data = g_bytes_get_data (bytes, &length);
   g_assert_null (memmem (data, length, "iCCP", 4));
@@ -230,22 +230,23 @@ test_write (void)
   g_autoptr (GFileInfo) info = NULL;
   g_autoptr (GError) error = NULL;
   struct stat status;
-  gint64 modified;
+  BanyanStamp stamp, larger;
 
   g_assert_true (g_file_set_contents (name, "x", 1, NULL));
   g_assert_cmpint (g_stat (name, &status), ==, 0);
-  modified = (gint64) status.st_mtim.tv_sec * G_USEC_PER_SEC + status.st_mtim.tv_nsec / 1000;
-  g_assert_false (banyan_thumb_write (uri, modified, 1, BANYAN_THUMB_LARGE, nonsense, &error));
+  stamp = larger = (BanyanStamp) { (gint64) status.st_mtim.tv_sec * G_USEC_PER_SEC + status.st_mtim.tv_nsec / 1000, 1 };
+  larger.bytes = 2;
+  g_assert_false (banyan_thumb_write (uri, stamp, BANYAN_THUMB_LARGE, nonsense, &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
   g_clear_error (&error);
   g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
 
-  banyan_thumb_write (uri, modified, 1, BANYAN_THUMB_LARGE, bytes, &error);
+  banyan_thumb_write (uri, stamp, BANYAN_THUMB_LARGE, bytes, &error);
   g_assert_no_error (error);
-  read = banyan_thumb_read (uri, modified, 1, BANYAN_THUMB_LARGE);
+  read = banyan_thumb_read (uri, stamp, BANYAN_THUMB_LARGE);
   g_assert_nonnull (read);
   /* Another file of the same second under that name. */
-  other = banyan_thumb_read (uri, modified, 2, BANYAN_THUMB_LARGE);
+  other = banyan_thumb_read (uri, larger, BANYAN_THUMB_LARGE);
   g_assert_null (other);
   g_assert_cmpint (g_stat (path, &status), ==, 0);
   g_assert_cmpint (status.st_mode & 0777, ==, 0600);
@@ -262,7 +263,7 @@ test_write (void)
   g_unlink (path);
   g_assert_cmpint (g_rmdir (folder), ==, 0);
   g_assert_true (g_file_set_contents (folder, "", 0, NULL));
-  g_assert_false (banyan_thumb_write (uri, modified, 1, BANYAN_THUMB_LARGE, bytes, &error));
+  g_assert_false (banyan_thumb_write (uri, stamp, BANYAN_THUMB_LARGE, bytes, &error));
   g_assert_nonnull (error);
   g_unlink (folder);
   g_unlink (name);

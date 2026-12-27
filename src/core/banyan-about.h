@@ -29,7 +29,7 @@ typedef struct
   gboolean more_inside; /* and there are more, not counted */
 
   GPtrArray *pictures; /* GFile: those that may have a thumbnail, the first ones by name in a folder */
-  GArray *modified;    /* gint64: when each was changed */
+  GArray *stamps;      /* BanyanStamp: which state of each */
 } BanyanAbout;
 
 /* ABOUT is of the last question alone, and gone after this. */

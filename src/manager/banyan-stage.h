@@ -22,6 +22,6 @@ void banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture
 void banyan_stage_show_icon (BanyanStage *self);
 void banyan_stage_clear (BanyanStage *self);
 void banyan_stage_set_text (BanyanStage *self, const char *text);
-void banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *modified);
+void banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *stamps);
 
 G_END_DECLS

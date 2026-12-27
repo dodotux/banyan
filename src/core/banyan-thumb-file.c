@@ -150,8 +150,7 @@ is_modified (const char *value, gsize length, gint64 modified)
 typedef struct
 {
   const char *uri; /* NULL: whatever is said in there */
-  gint64 modified;
-  gint64 bytes; /* not every program says that */
+  BanyanStamp stamp; /* not every program says how large the file was */
   gboolean uri_found;
   gboolean modified_found;
 } Expected;
@@ -173,14 +172,14 @@ text_fits (Expected *expected, const char *data, gsize length)
     }
   if (g_str_equal (data, "Thumb::Size"))
     {
-      g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, expected->bytes);
+      g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, expected->stamp.bytes);
 
       return value_length == strlen (bytes) && memcmp (value, bytes, value_length) == 0;
     }
   if (g_str_equal (data, "Thumb::MTime"))
     {
       expected->modified_found = TRUE;
-      return is_modified (value, value_length, expected->modified);
+      return is_modified (value, value_length, expected->stamp.modified);
     }
   return TRUE;
 }
@@ -227,8 +226,8 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const Expected *s
         g_byte_array_append (png, data + at, (guint) (size + CHUNK_FRAME));
       if (header && says != NULL)
         {
-          g_autofree char *time = g_strdup_printf ("%" G_GINT64_FORMAT, says->modified / G_USEC_PER_SEC);
-          g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, says->bytes);
+          g_autofree char *time = g_strdup_printf ("%" G_GINT64_FORMAT, says->stamp.modified / G_USEC_PER_SEC);
+          g_autofree char *bytes = g_strdup_printf ("%" G_GINT64_FORMAT, says->stamp.bytes);
 
           add_text (png, "Thumb::URI", says->uri);
           add_text (png, "Thumb::MTime", time);
@@ -279,18 +278,18 @@ file_read (const char *path)
   return g_steal_pointer (&data);
 }
 
-/* The thumbnail of the file at the address URI, changed at MODIFIED (microseconds since the epoch) and with so many BYTES, in SIZE or, when
+/* The thumbnail of the file at the address URI as it is now, by its STAMP, in SIZE or, when
  * there is none, in a larger one: a PNG that may be decoded. NULL: there is none that is up to date. */
 GBytes *
-banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size)
+banyan_thumb_read (const char *uri, BanyanStamp stamp, BanyanThumbSize size)
 {
   g_return_val_if_fail (uri != NULL, NULL);
 
-  if (modified < 0)
+  if (stamp.modified < 0)
     return NULL;
   for (guint i = size; i < BANYAN_N_THUMB_SIZES; i++)
     {
-      Expected expected = { uri, modified, bytes, FALSE, FALSE };
+      Expected expected = { uri, stamp, FALSE, FALSE };
       g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
       g_autoptr (GByteArray) data = file_read (path);
       GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL) : NULL;
@@ -306,7 +305,7 @@ banyan_thumb_read (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSi
 GBytes *
 banyan_thumb_take (GBytes *made)
 {
-  Expected anything = { NULL, 0, 0, FALSE, FALSE };
+  Expected anything = { .uri = NULL };
   gsize length;
   const guint8 *data = g_bytes_get_data (made, &length);
   GByteArray *clean = data != NULL && length <= BANYAN_THUMB_MOST_BYTES ? png_dup (data, length, &anything, NULL) : NULL;
@@ -314,19 +313,19 @@ banyan_thumb_take (GBytes *made)
   return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
 }
 
-/* Keeps PNG, made of that file as it was at MODIFIED, for all programs: whole or not at all, and for the user alone. */
+/* Keeps PNG, made of that file as it was by its STAMP, for all programs: whole or not at all, and for the user alone. */
 gboolean
-banyan_thumb_write (const char *uri, gint64 modified, gint64 bytes, BanyanThumbSize size, GBytes *png, GError **error)
+banyan_thumb_write (const char *uri, BanyanStamp stamp, BanyanThumbSize size, GBytes *png, GError **error)
 {
-  const Expected its = { uri, modified, bytes, TRUE, TRUE };
-  Expected anything = { NULL, 0, 0, FALSE, FALSE };
+  const Expected its = { uri, stamp, TRUE, TRUE };
+  Expected anything = { .uri = NULL };
   g_autofree char *path = banyan_thumb_path (uri, size);
   g_autofree char *dir = g_path_get_dirname (path);
   g_autoptr (GByteArray) data = NULL;
   gsize length;
   const guint8 *given = g_bytes_get_data (png, &length);
 
-  if (modified >= 0 && length <= BANYAN_THUMB_MOST_BYTES)
+  if (stamp.modified >= 0 && length <= BANYAN_THUMB_MOST_BYTES)
     data = png_dup (given, length, &anything, &its);
   if (data == NULL)
     {

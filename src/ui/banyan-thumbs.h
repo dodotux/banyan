@@ -12,13 +12,13 @@ G_BEGIN_DECLS
 typedef struct _BanyanThumb BanyanThumb;
 typedef void (*BanyanThumbCame) (gpointer data);
 
-BanyanThumb *banyan_thumb_hold (GFile *file, gint64 modified, int pixels, gboolean first, BanyanThumbCame came, gpointer data);
-GdkTexture *banyan_thumb_peek (GFile *file, gint64 modified);
+BanyanThumb *banyan_thumb_hold (GFile *file, BanyanStamp stamp, int pixels, gboolean first, BanyanThumbCame came, gpointer data);
+GdkTexture *banyan_thumb_peek (GFile *file, BanyanStamp stamp);
 gboolean banyan_thumb_stand_in (BanyanThumb *self, BanyanThumb *before);
 void banyan_thumb_let_go (BanyanThumb *self);
 GdkTexture *banyan_thumb_get_texture (BanyanThumb *self);
 GdkTexture *banyan_thumb_get_shown (BanyanThumb *self);
-gboolean banyan_thumb_is_of (BanyanThumb *self, GFile *file, gint64 modified, int pixels);
+gboolean banyan_thumb_is_of (BanyanThumb *self, GFile *file, BanyanStamp stamp, int pixels);
 void banyan_thumb_place (GdkTexture *texture, const graphene_rect_t *box, graphene_rect_t *place);
 void banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *color, const graphene_rect_t *box,
                         graphene_rect_t *drawn);

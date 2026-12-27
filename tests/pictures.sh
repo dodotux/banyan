@@ -93,6 +93,13 @@ expect "has one when it is called a picture" "thumbnail of '$h/pics/p0000.jpg'"
 from_here; mv "$h/pics/p0000.jpg" "$h/pics/p0000b.jpg"
 expect "one that is called something else keeps its picture" "'p0000b.jpg' as it was" "thumbnail of '$h/pics/p0000b.jpg'"
 rm "$h/pics/p0000b.jpg"; made "both made once" 2 2
+# Two of one moment, as from an archive: only their sizes differ.
+from_here; echo "good early" >"$h/pics/p0000c.jpg"; echo "good much-later" >"$h/pics/p0000d.jpg"
+touch -d 2026-01-02 "$h/pics/p0000c.jpg" "$h/pics/p0000d.jpg"
+expect "two pictures" "thumbnail of '$h/pics/p0000c.jpg'" "thumbnail of '$h/pics/p0000d.jpg'"
+sleep 0.4; from_here; mv "$h/pics/p0000d.jpg" "$h/pics/p0000c.jpg"
+expect "one that takes the place of the other is not shown with its picture" "thumbnail of '$h/pics/p0000c.jpg'"
+rm "$h/pics/p0000c.jpg"; made "each made once, and the one again by its new name" 3 3
 from_here; gsettings set $view/icons/ icon-size 256
 expect "the smaller picture stays until the larger one has come" "'p0001.jpg' as it was"
 expect "among the largest icons" "thumbnail of '$h/pics/p0001.jpg'"
