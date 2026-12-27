@@ -3,7 +3,8 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # A thumbnailer that does what the first word in the file says; the second one is what it calls the file in
-# $BWRAP_LOG. The picture it makes is $FAKE_PNG. "pid" there is the process Banyan has begun, the shell around this one.
+# $BWRAP_LOG. The picture it makes is $FAKE_PNG. "pid" there is the process Banyan has begun, the shell around this one, and
+# "own" this one itself.
 #
 # Usage: fake-thumbnailer.sh INPUT OUTPUT SIZE
 set -eu
@@ -23,11 +24,11 @@ litter) echo part >"$2.part"; mkdir -p "${2%/*}/a/b"; echo part >"${2%/*}/a/b/pa
 shut) mkdir -p "${2%/*}/a/b"; echo part >"${2%/*}/a/b/part"; chmod 500 "${2%/*}/a/b"; cp "$FAKE_PNG" "$2" ;;
 late) cp "$FAKE_PNG" "$2"; exit 1 ;;
 trickle) # it holds on to its output, and what it has begun does so when it is killed itself
-	echo "pid $PPID" >>"$BWRAP_LOG"; { echo part; exec sleep 5; } >"/proc/$PPID/fd/1" ;;
+	printf "own %s\npid %s\n" $$ "$PPID" >>"$BWRAP_LOG"; { echo part; exec sleep 5; } >"/proc/$PPID/fd/1" ;;
 flood) # past its own output, and with no end
-	echo "pid $PPID" >>"$BWRAP_LOG"; exec cat /dev/zero >"/proc/$PPID/fd/1" ;;
+	printf "own %s\npid %s\n" $$ "$PPID" >>"$BWRAP_LOG"; exec cat /dev/zero >"/proc/$PPID/fd/1" ;;
 litterhang) echo part >"$2.part"; exec sleep 5 ;;
 crash) kill -s KILL $$ ;;
-hang) echo "pid $PPID" >>"$BWRAP_LOG"; exec sleep 5 ;;
+hang) printf "own %s\npid %s\n" $$ "$PPID" >>"$BWRAP_LOG"; exec sleep 5 ;;
 esac
 echo "end $name" >>"$BWRAP_LOG"

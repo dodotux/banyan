@@ -23,10 +23,12 @@
  */
 #include "banyan-thumb-queue.h"
 
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "banyan-mounts.h"
 #include "banyan-reader.h"
@@ -36,6 +38,8 @@
 #ifndef MAKE_SEC /* tests have no time for that */
 #define MAKE_SEC 20
 #endif
+/* And so much more to be heard: where Banyan itself has stood still, what is there already is not read yet. */
+#define HEAR_SEC 1
 #ifndef FAILED_SEC
 #define FAILED_SEC (10 * 60)
 #endif
@@ -83,6 +87,7 @@ typedef struct
   GCancellable *reading; /* what it gives out */
   GByteArray *made;      /* that, as far as it has come */
   guint n_awaited;       /* its end, and that of what it gives out */
+  gboolean late;         /* its time is over, but for HEAR_SEC */
   gboolean good;         /* it said that it has made it, and nobody stopped it */
 } Job;
 
@@ -214,11 +219,16 @@ job_tidy (Job *job)
   g_clear_pointer (&job->made, g_byte_array_unref);
 }
 
-/* The program is killed, and with it goes all that it has begun and written; what it still gives out nobody reads. */
+/* The program is killed, and with it goes all that it has begun and written; what it still gives out nobody reads. A sandbox
+ * takes along what is in it only once it stands, a few ms after it was begun: so its whole group is killed. */
 static void
 job_stop (Job *job)
 {
+  const char *leader = g_subprocess_get_identifier (job->process);
+
   job->good = FALSE;
+  if (leader != NULL)
+    kill (-(pid_t) atoi (leader), SIGKILL);
   g_subprocess_force_exit (job->process);
   g_cancellable_cancel (job->reading);
 }
@@ -609,10 +619,11 @@ set_limit (int what, rlim_t most)
   setrlimit (what, &limit);
 }
 
-/* In the process that is to be the thumbnailer, before it is that. */
+/* In the process that is to be the thumbnailer, before it is that: it leads a group of its own, too (job_stop()). */
 static void
 limit_itself (gpointer data)
 {
+  setpgid (0, 0);
   set_limit (RLIMIT_DATA, MOST_MEMORY);
   set_limit (RLIMIT_FSIZE, MOST_FILE);
   set_limit (RLIMIT_CORE, 0);
@@ -623,6 +634,12 @@ job_took_too_long (gpointer data)
 {
   Job *job = data;
 
+  if (!job->late)
+    {
+      job->late = TRUE;
+      job->wait_id = g_timeout_add_seconds (HEAR_SEC, job_took_too_long, job);
+      return G_SOURCE_REMOVE;
+    }
   job->wait_id = 0;
   g_debug ("thumbnailer stopped");
   job_stop (job);
@@ -703,6 +720,7 @@ job_make (Job *job)
   job->queue->n_making++;
   job->wait_id = g_timeout_add_seconds (MAKE_SEC, job_took_too_long, job);
   job->good = TRUE;
+  job->late = FALSE;
   job->made = g_byte_array_new ();
   job->reading = g_cancellable_new ();
   job->n_awaited = 2;

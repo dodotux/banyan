@@ -503,6 +503,30 @@ test_replaced (void)
   g_assert_true (has_thumb (bad));
 }
 
+/* Banyan itself has stood still, longer than a program may take: what that has made meanwhile is not thrown away. */
+static void
+test_stood_still (void)
+{
+  g_autoptr (GFile) file = file_new ("still.jpg", "slow still", 60);
+  Wait wait;
+
+  ask (&wait, file, FALSE);
+  while (n_lines ("begin still") == 0)
+    g_main_context_iteration (NULL, FALSE);
+  g_usleep (1500 * 1000);
+  until_told (&wait, 1);
+  g_assert_true (wait.has_thumb);
+}
+
+/* A dead one that nobody has waited for, as in a container without init, does not run. */
+static gboolean
+runs (pid_t pid)
+{
+  g_autofree char *path = g_strdup_printf ("/proc/%d/stat", (int) pid), *text = NULL;
+
+  return g_file_get_contents (path, &text, NULL, NULL) && strstr (text, ") Z ") == NULL;
+}
+
 /* The program goes with whoever asked for it. */
 static void
 test_left (void)
@@ -521,6 +545,11 @@ test_left (void)
   text = log_dup ();
   pid = (pid_t) atoi (strstr (text, "pid ") + 4);
   g_assert_cmpint (kill (pid, 0), ==, -1);
+  /* And what that has begun, which a real sandbox takes along only once it stands. */
+  pid = (pid_t) atoi (strstr (text, "own ") + 4);
+  for (int turn = 0; turn < 100 && runs (pid); turn++)
+    g_usleep (5000);
+  g_assert_false (runs (pid));
   g_assert_cmpint (waits[0].told + waits[1].told, ==, 0);
   /* What was on its way finds nobody. */
   for (int turn = 0; turn < 50; turn++)
@@ -649,6 +678,7 @@ main (int argc, char **argv)
   ADD ("rest", test_rest);
   ADD ("changed-meanwhile", test_changed_meanwhile);
   ADD ("replaced", test_replaced);
+  ADD ("stood-still", test_stood_still);
   ADD ("left", test_left);
   ADD ("left-reading", test_left_reading);
   status = g_test_run ();
