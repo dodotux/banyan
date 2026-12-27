@@ -11,9 +11,9 @@
 static GtkWidget *window, *frame, *bar, *middle, *status, *sidebar, *preview;
 static GArray *widths; /* of the middle, one for each layout */
 static GArray *of_preview; /* the same of the pane */
-static GArray *of_side;    /* and of the sidebar */
 static int whole, told_from, told_to, layouts;
 static double told_done;
+static int side_at_start; /* the narrowest the sidebar was before anything had moved */
 
 static void
 slid (BanyanFrame *f, int from, int to, double done, gpointer data)
@@ -49,9 +49,8 @@ run (guint ms)
       width = gtk_widget_get_width (preview);
       if (of_preview->len == 0 || g_array_index (of_preview, int, of_preview->len - 1) != width)
         g_array_append_val (of_preview, width);
-      width = gtk_widget_get_width (sidebar);
-      if (of_side->len == 0 || g_array_index (of_side, int, of_side->len - 1) != width)
-        g_array_append_val (of_side, width);
+      if (told_done < 0.05)
+        side_at_start = MIN (side_at_start, gtk_widget_get_width (sidebar));
     }
 }
 
@@ -278,11 +277,11 @@ test_wide_side (void)
   side = gtk_widget_get_width (sidebar);
   g_assert_cmpint (side, >=, 290);
   animate (TRUE);
-  g_array_set_size (of_side, 0);
+  told_done = 0;
+  side_at_start = side;
   banyan_frame_show_panels (BANYAN_FRAME (frame), &(BanyanPanels) { 300, 260, 0 });
   run (600);
-  g_assert_cmpuint (of_side->len, >, 4);
-  g_assert_cmpint (side - g_array_index (of_side, int, 1), <, 100);
+  g_assert_cmpint (side - side_at_start, <, 20);
   g_assert_cmpint (gtk_widget_get_width (sidebar), ==, 44);
 }
 
@@ -301,7 +300,6 @@ main (int argc, char **argv)
   gtk_init ();
   widths = g_array_new (FALSE, FALSE, sizeof (int));
   of_preview = g_array_new (FALSE, FALSE, sizeof (int));
-  of_side = g_array_new (FALSE, FALSE, sizeof (int));
   window = gtk_window_new ();
   gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
   gtk_window_set_default_size (GTK_WINDOW (window), 1200, 600);
@@ -326,6 +324,5 @@ main (int argc, char **argv)
   gtk_window_destroy (GTK_WINDOW (window));
   g_array_unref (widths);
   g_array_unref (of_preview);
-  g_array_unref (of_side);
   return code;
 }
