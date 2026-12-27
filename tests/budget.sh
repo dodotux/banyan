@@ -260,38 +260,18 @@ if [ ! -f "$work/done" ]; then
 	exit 2
 fi
 
-# The middle one of the numbers of a state.
-median() {
-	v=$(awk -v s="$1" '$1 == s { print $2 }' "$work/numbers" | sort -n | awk '{ a[NR] = $1 } END { printf "%d", a[int((NR + 1) / 2)] }')
-	case $v in '' | *[!0-9]*) echo "budget.sh: no number for $1" >&2; exit 2 ;; esac
-	echo "$v"
-}
+arch=$(uname -m)
+# shellcheck source=tests/judge.sh
+. "$here/judge.sh"
 empty_kb=$(median empty)
 window=$(median home)
 rows=$(median in-9)
 left=$(median out-9)
-arch=$(uname -m)
 thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)
 echo "$arch, renderer ${GSK_RENDERER:-cairo}, transparent huge pages: $thp"
 echo "an empty GTK window $empty_kb KiB USS; Banyan $window KiB USS, $(median home-pss) KiB PSS; first folder after $(median start-ms) ms"
 echo "not judged, frames for the compositor: the empty window $(median empty-frames) KiB, Banyan $(median home-frames) KiB"
 
-compared=0
-# STATE KIB GOAL
-judge() {
-	was=$(awk -F '\t' -v a="$arch" -v s="$1" '$1 == a && $2 == s { print $3 }' "$numbers")
-	printf '%s\t%s\t%s\n' "$arch" "$1" "$2" >>"$work/record"
-	if [ "$2" -gt "$3" ]; then bad "$1: $2 KiB, over the goal of $3"; return 0; fi
-	case $was in
-	'') echo "     $1: $2 KiB, goal $3; NOT compared: no number for $arch"; return 0 ;;
-	*[!0-9-]*) echo "budget.sh: $numbers: '$was' is not a number" >&2; exit 2 ;;
-	esac
-	compared=1
-	limit=$((was + was / 10))
-	[ "$limit" -ge $((was + SLACK)) ] || limit=$((was + SLACK))
-	if [ "$2" -gt "$limit" ]; then bad "$1: $2 KiB, was $was: over the limit of $limit"
-	else ok "$1: $2 KiB, was $was, limit $limit, goal $3"; fi
-}
 judge window $(($(median no-sidebar-own) - $(median bare-own))) 2048
 judge sidebar $(($(median with-sidebar-own) - $(median no-sidebar-own))) 512
 judge rows $((rows - window)) 1536
@@ -326,9 +306,6 @@ for view in columns list icons gallery; do
 	if [ "$t" -lt "$STALL_MS" ]; then ok "$view: reading 100 000 files ($(median "$view-read-ms") ms) holds the window for $t ms at most, goal 50"
 	else bad "$view: reading 100 000 files holds the window for $t ms, goal 50, limit $STALL_MS"; fi
 done
-if [ "$failures" -gt 0 ] || [ "$compared" = 0 ]; then
-	echo "--- lines for tests/budget.tsv"
-	cat "$work/record"
-fi
+say_record
 echo "== $failures failed"
 [ "$failures" = 0 ]
