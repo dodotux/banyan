@@ -12,6 +12,7 @@
 #include "banyan-history.h"
 #include "banyan-look.h"
 #include "banyan-menu.h"
+#include "banyan-open.h"
 #include "banyan-single.h"
 
 #include <string.h>
@@ -586,11 +587,11 @@ file_launched (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr (BanyanPane) self = data;
   g_autoptr (GError) error = NULL;
-  g_autofree char *name = g_file_get_basename (gtk_file_launcher_get_file (GTK_FILE_LAUNCHER (source)));
+  g_autofree char *name = g_file_get_basename (G_FILE (source));
   g_autofree char *display_name = g_filename_display_name (name);
   g_autofree char *text = NULL;
 
-  if (gtk_file_launcher_launch_finish (GTK_FILE_LAUNCHER (source), result, &error)
+  if (banyan_open_finish (result, &error)
       || g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) || self->view == NULL)
     return;
   text = g_strdup_printf ("Cannot open “%s”: %s", display_name, error->message);
@@ -600,12 +601,8 @@ file_launched (GObject *source, GAsyncResult *result, gpointer data)
 static void
 pane_activate (BanyanPane *self, GFile *file)
 {
-  g_autoptr (GtkFileLauncher) launcher = gtk_file_launcher_new (file);
-
   pane_say (self, NULL);
-  /* Without the window as its parent: GTK asks the compositor for a handle of that, and crashes when the
-   * window is closed before the answer. */
-  gtk_file_launcher_launch (launcher, NULL, NULL, file_launched, g_object_ref (self));
+  banyan_open_file (GTK_WIDGET (self), file, file_launched, g_object_ref (self));
 }
 
 /* The window that shows what is selected */

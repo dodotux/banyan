@@ -92,6 +92,7 @@ from_here; key Return
 expect "a file with no application: said so" "message 'Cannot open “zz.nothing-opens-this”: "
 from_here; key Down Return
 expect "the next smallest" "selected 'b.txt'"
+expect "that one is opened by the default application itself, nobody is asked" "opens 'b.txt' with 'opener.desktop'"
 expect_file "Enter opens a file with the default application" "$w/opened" "$w/home/tree/b.txt"
 gsettings reset org.dodotux.banyan sort-by
 n=0
