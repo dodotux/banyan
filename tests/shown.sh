@@ -154,6 +154,16 @@ refuse "and stays" "visible no"
 from_here; echo "toggle file://$f/tall.png" >&3
 expect "asked for the same one it is closed" "visible no"
 sleep 0.3
+# What the mouse does with the bar: the picture stands from 440 to 840 and from 217 to 503.
+show wide.png; expect "a picture with its bar" "preview mapped"; sleep 0.4
+from_here; "$pointer" 1280 720 to 768 234 wait 60 down up wait 60
+expect "a click on a button of the bar: the whole screen" "on the whole screen"
+sleep 0.4; from_here; "$pointer" 1280 720 to 640 300 wait 60 to 1208 18 wait 300 down up wait 60
+expect "and one there: back to the window" "in a window"
+sleep 0.4; "$pointer" 1280 720 to 600 234 wait 60 down to 500 334 up wait 60
+from_here; "$pointer" 1280 720 to 716 334 wait 60 down up wait 60
+expect "the bar moves the window, and closes it where it is then" "visible no"
+sleep 0.3
 show isles
 expect "a folder" "card of 'isles'"
 sleep 0.3; from_here; key Return

@@ -904,6 +904,8 @@ window_whole_changed (BanyanPreviewWindow *self)
   gboolean whole = gtk_window_is_fullscreen (GTK_WINDOW (self));
 
   gtk_widget_set_visible (self->bar, !whole);
+  /* It lies over the other one, and would take its clicks though it is not seen. */
+  gtk_widget_set_can_target (self->over, whole);
   gtk_revealer_set_reveal_child (GTK_REVEALER (self->over), FALSE);
   if (whole)
     gtk_widget_add_css_class (GTK_WIDGET (self), "whole");
@@ -1192,6 +1194,7 @@ banyan_preview_window_init (BanyanPreviewWindow *self)
   gtk_revealer_set_transition_type (GTK_REVEALER (self->over), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
   gtk_revealer_set_child (GTK_REVEALER (self->over), bar_new (self, 1));
   gtk_widget_set_valign (self->over, GTK_ALIGN_START);
+  gtk_widget_set_can_target (self->over, FALSE);
   self->stack = gtk_stack_new ();
   gtk_stack_set_hhomogeneous (GTK_STACK (self->stack), FALSE);
   gtk_stack_set_vhomogeneous (GTK_STACK (self->stack), FALSE);
