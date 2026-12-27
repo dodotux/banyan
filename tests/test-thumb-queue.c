@@ -750,8 +750,11 @@ test_once_failed (void)
   g_assert_false (has_picture (file, 2000));
   g_assert_false (has_picture (file, 1800));
   g_assert_cmpuint (n_lines ("begin half"), ==, 1);
-  g_assert_true (has_thumb (file));
+  /* One of no more pixels than a thumbnail may have is another matter. */
+  g_assert_true (has_picture (file, 1024));
   g_assert_cmpuint (n_lines ("begin half"), ==, 2);
+  g_assert_true (has_thumb (file));
+  g_assert_cmpuint (n_lines ("begin half"), ==, 3);
   g_assert_false (has_thumb (bad));
   g_assert_false (has_picture (bad, 2000));
   g_assert_cmpuint (n_lines ("begin bad"), ==, 1);

@@ -417,6 +417,9 @@ slot_ask_on (BanyanStage *self, Slot *slot)
       if (slot->failed || slot->asked <= HALF_WAY)
         return;
       slot->failed = TRUE;
+      /* Unless that is here already. */
+      if (slot->picture != NULL && MAX (gdk_texture_get_width (slot->picture), gdk_texture_get_height (slot->picture)) >= HALF_WAY * NEAR_ENOUGH)
+        return;
     }
   slot->half = side > HALF_WAY && (slot->failed || (!slot->half && !is_quick (slot->file)));
   if (slot->half)
@@ -502,6 +505,15 @@ banyan_stage_set_next (BanyanStage *self, GFile *file, BanyanStamp stamp)
   stage_prepare (self);
 }
 
+/* Whether what BEFORE has is of the file of SLOT too. A single file that is as it was is the same one, though it may be called something
+ * else by now: with another one selected banyan_stage_begin() would have been told. */
+static gboolean
+is_same (BanyanStage *self, guint n_before, const Slot *before, const Slot *slot)
+{
+  return g_file_equal (before->file, slot->file)
+         || (self->kind == BANYAN_STAGE_ONE && n_before == 1 && before->stamp.modified > 0 && banyan_stamp_equal (before->stamp, slot->stamp));
+}
+
 /* The thumbnails of FILES, each as it is by its place in STAMPS, as they come. */
 void
 banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *files, GArray *stamps)
@@ -530,7 +542,7 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
       if (self->large)
         for (guint k = 0; k < n_before; k++)
           /* The same file as it was: what has come of it, or is on its way, stays. */
-          if (before[k].thumb != NULL && banyan_stamp_equal (before[k].stamp, slot.stamp) && g_file_equal (before[k].file, slot.file))
+          if (before[k].thumb != NULL && banyan_stamp_equal (before[k].stamp, slot.stamp) && is_same (self, n_before, &before[k], &slot))
             {
               slot.thumb = g_steal_pointer (&before[k].thumb);
               slot.asked = before[k].asked;
@@ -554,7 +566,7 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
         continue;
       g_object_ref (slot.file);
       for (guint k = 0; k < n_before; k++)
-        if (before[k].picture != NULL && g_file_equal (before[k].file, slot.file))
+        if (before[k].picture != NULL && is_same (self, n_before, &before[k], &slot))
           g_set_object (&slot.picture, before[k].picture);
       if (self->large)
         slot_ask_on (self, &slot);
@@ -617,6 +629,10 @@ stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
   graphene_rect_t drawn;
   GdkRGBA color;
   guint n = 0;
+
+  /* The strip and what is said below it may have left nothing. */
+  if (width < 1 || height < 1)
+    return;
 
   if (self->text != NULL)
     {
@@ -711,7 +727,8 @@ static void
 stage_fit_later (BanyanStage *self)
 {
   g_clear_handle_id (&self->fit_id, g_source_remove);
-  if (self->n_slots > 0)
+  /* With a text or an icon here the next one may be a picture. */
+  if (self->n_slots > 0 || self->next.file != NULL)
     self->fit_id = g_timeout_add (FIT_MSEC, stage_fit_pictures, self);
 }
 

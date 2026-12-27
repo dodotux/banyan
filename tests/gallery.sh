@@ -38,13 +38,15 @@ mkdir -p "$h/isles/a/deep" "$h/isles/empty" "$h/row" "$h/.local/share/thumbnaile
 echo "good inside" >"$h/isles/a/one.jpg"
 echo "good photo" >"$h/isles/photo.jpg"
 echo "good screen" >"$h/isles/screen.png"
-mkdir "$h/sizes"
+mkdir "$h/sizes" "$h/turn"
+echo first >"$h/turn/1.txt"
+{ echo "good turned"; head -c 600000 /dev/zero; } >"$h/turn/2.jpg"
 echo "good little" >"$h/sizes/1.jpg"
 for i in 2 3 4; do { echo "good much"; head -c 600000 /dev/zero; } >"$h/sizes/$i.jpg"; done
 echo "crash bad" >"$h/isles/spoilt.jpg"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/isles/words.txt"
 for i in $(seq -w 1 60); do echo "good r$i" >"$h/row/r$i.jpg"; done
-touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/*
+touch -d 2026-01-02 "$h"/isles/* "$h/isles/a/one.jpg" "$h"/row/* "$h"/sizes/* "$h"/turn/*
 # Before the one of Banyan itself, where that is installed.
 printf '[Thumbnailer Entry]\nExec=%s/fake-thumbnailer.sh %%i %%o %%s\nMimeType=image/jpeg;image/png;\n' "$here" \
 	>"$h/.local/share/thumbnailers/a-fake.thumbnailer"
@@ -165,6 +167,12 @@ expect "of the small one" "selected '1.jpg'" "gallery asks" "gallery has a pictu
 echo "PASS nothing stands in that would fill the place, and shrink" >>"$w/results"
 sleep 0.3; refuse "nor its icon" "gallery shows an icon"
 
+go "~/sizes/2.jpg"; expect "a photo" "selected '2.jpg'" "gallery has the next one ready"
+sleep 0.5; from_here; mv "$h/sizes/2.jpg" "$h/sizes/2b.jpg"
+expect "that gets another name" "gallery asks"
+sleep 0.6; refuse "is not made once more" "gallery wants"
+mv "$h/sizes/2b.jpg" "$h/sizes/2.jpg"; sleep 0.3
+
 go "~/isles/photo.jpg"; expect "a file asked for" "selected 'photo.jpg'"
 from_here; gsettings set org.dodotux.banyan preview-pane true
 expect "the pane beside it has the words" "preview of 'photo.jpg'" "preview Type 'JPEG image'"
@@ -184,8 +192,13 @@ refuse "where no thumbnails are wanted there is no picture" "gallery wants"
 gsettings reset org.dodotux.banyan thumbnails
 
 # A screen as large as they come.
+go "~/turn"; expect "a text, with a photo after it" "selected '1.txt'" "gallery has the next one ready"
 from_here; wlr-randr --output HEADLESS-1 --custom-mode 3840x2160 --scale 1.5; sleep 0.5; super 2
-expect "a large screen" "gallery wants a picture of 1024"
+expect "a large screen: the next one is made anew" "gallery has the next one ready"
+sleep 1; from_here; key Right
+expect "for that" "selected '2.jpg'" "gallery has a picture"
+sleep 0.5; refuse "and there before it is wanted" "gallery wants"
+go "~/isles/screen.png"; expect "of a kind that takes long" "gallery wants a picture of 1024"
 sleep 1; from_here; key Left; sleep 0.5; key Right
 expect "of a kind that takes long there is one half way first" "selected 'screen.png'" "gallery wants a picture of 1024" "gallery wants a picture of 2"
 from_here; key Left

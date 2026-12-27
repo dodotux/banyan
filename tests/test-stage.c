@@ -176,6 +176,27 @@ test_text (void)
   g_assert_true (is_empty ());
 }
 
+/* A large one gets what the strip leaves, and that may be nothing. */
+static void
+test_no_room (void)
+{
+  GtkWidget *other = gtk_window_new (), *before = stage;
+  g_autoptr (GskRenderNode) node = NULL;
+
+  gtk_window_set_default_size (GTK_WINDOW (other), 260, 200);
+  stage = banyan_stage_new (TRUE);
+  gtk_widget_set_valign (stage, GTK_ALIGN_START);
+  gtk_window_set_child (GTK_WINDOW (other), stage);
+  gtk_window_present (GTK_WINDOW (other));
+  run (300);
+  g_assert_cmpint (gtk_widget_get_height (stage), ==, 0);
+  show ("a", NULL, FALSE, TRUE);
+  node = drawn ();
+  g_assert_null (node);
+  gtk_window_destroy (GTK_WINDOW (other));
+  stage = before;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -193,6 +214,7 @@ main (int argc, char **argv)
   g_test_add_func ("/stage/at-once", test_at_once);
   g_test_add_func ("/stage/wait", test_wait);
   g_test_add_func ("/stage/text", test_text);
+  g_test_add_func ("/stage/no-room", test_no_room);
   code = g_test_run ();
   gtk_window_destroy (GTK_WINDOW (window));
   return code;

@@ -136,8 +136,13 @@ expect "what it leads to is made by another program" "columns 'Home/broken/lnk.s
 refuse "that is no step of the user" "no forward"
 go "~/quick"
 expect "a folder to keep" "path 'Home/quick'"
-ctrl d
-finish 1
+ctrl d; sleep 0.5
+gsettings set org.dodotux.banyan view gallery
+timeout 10 "$bin" "$h/late.slowstat" >/dev/null 2>&1; sleep 0.3
+expect "a gallery before its folder is known" "window mapped"; sleep 1.5
+if grep "without a current allocation" "$w/out" >&2; then fail "it draws nothing that has no place yet"; fi
+echo "PASS it draws nothing that has no place yet" >>"$w/results"
+finish 2
 if grep -qx "file://$h/quick" "$h/marks.slowopen"; then echo "PASS a favorite made last is written before the program ends" >>"$w/results"
 else echo "FAIL a favorite made last is written before the program ends" >>"$w/results"; fi
 SESSION

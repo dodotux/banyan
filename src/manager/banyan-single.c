@@ -708,6 +708,8 @@ banyan_single_new (BanyanViewKind kind, GSettings *settings, BanyanState *state)
       g_signal_connect_swapped (wheel, "scroll", G_CALLBACK (stage_wheel), self);
       gtk_widget_add_controller (self->stage, wheel);
       gtk_widget_set_parent (self->stage, GTK_WIDGET (self));
+      /* It has no place before there is a folder. */
+      gtk_widget_set_child_visible (self->stage, FALSE);
     }
   return GTK_WIDGET (self);
 }

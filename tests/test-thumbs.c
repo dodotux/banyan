@@ -207,6 +207,30 @@ test_once_room (void)
   banyan_thumbs_forget ();
 }
 
+/* Thumbnails that found no room beside a picture for one place come when that has gone. */
+static void
+test_once_gives_way (void)
+{
+  g_autoptr (GFile) file = g_file_new_build_filename (dir, "square.jpg", NULL);
+  BanyanThumb *thumbs[128], *some[5];
+
+  n_came = 0;
+  for (guint i = 0; i < 5; i++)
+    some[i] = banyan_thumb_hold_once (file, square_stamp, 960 + (int) i, came, NULL);
+  until_come (5);
+  n_came = 0;
+  for (guint i = 0; i < 128; i++)
+    thumbs[i] = hold (i);
+  wait_msec (1000);
+  g_assert_cmpint (n_came, <, 128);
+  for (guint i = 0; i < 5; i++)
+    banyan_thumb_let_go (some[i]);
+  until_come (128);
+  for (guint i = 0; i < 128; i++)
+    banyan_thumb_let_go (thumbs[i]);
+  banyan_thumbs_forget ();
+}
+
 static void
 wait_msec (guint msec)
 {
@@ -722,6 +746,7 @@ main (int argc, char **argv)
   g_test_add_func ("/thumbs/once", test_once);
   g_test_add_func ("/thumbs/once-none", test_once_none);
   g_test_add_func ("/thumbs/once-room", test_once_room);
+  g_test_add_func ("/thumbs/once-gives-way", test_once_gives_way);
   g_test_add_func ("/thumbs/where", test_where);
   g_test_add_func ("/thumbs/never", test_never);
   status = g_test_run ();

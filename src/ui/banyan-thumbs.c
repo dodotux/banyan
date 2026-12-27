@@ -546,14 +546,18 @@ banyan_thumb_let_go (BanyanThumb *self)
     return;
   n_kept_bytes += picture->bytes;
   picture->used = ++clock_;
-  if (picture->texture == NULL || picture->once)
+  /* That was never in the way of others. */
+  if (picture->texture == NULL)
+    {
+      g_hash_table_remove (pictures, picture->key);
+      return;
+    }
+  if (picture->once)
     g_hash_table_remove (pictures, picture->key);
   else
-    {
-      make_room ();
-      if (n_refused > 0 && rest_id == 0)
-        rest_anew ();
-    }
+    make_room ();
+  if (n_refused > 0 && rest_id == 0)
+    rest_anew ();
 }
 
 /* NULL: it is not there, yet or at all. */

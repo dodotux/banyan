@@ -303,13 +303,16 @@ job_end (Job *job, GObject *thumb)
   g_object_unref (self);
 }
 
-/* A picture for one place may be too much for the program that makes the thumbnail of the same file. */
+/* A picture for one place may be too much for the program that makes the thumbnail of the same file, and one of more pixels than
+ * any thumbnail has for a program that makes a smaller one. */
 static char *
 job_failed_key (Job *job)
 {
   g_autofree char *uri = g_file_get_uri (job->file);
 
-  return job->once ? g_strconcat ("once ", uri, NULL) : g_steal_pointer (&uri);
+  if (!job->once)
+    return g_steal_pointer (&uri);
+  return g_strconcat (job->side > banyan_thumb_pixels (BANYAN_THUMB_XX_LARGE) ? "large " : "once ", uri, NULL);
 }
 
 /* It was tried a while ago, and nothing has changed since. */
