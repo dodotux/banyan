@@ -270,12 +270,14 @@ line for every key from the first day.
 - **Another file takes the place of the one before at once**, without a transition, when it is ready; when that takes longer than 0.3 s its icon is
   there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
   `Prepare` names is read ahead.
+- **It stands over the window that asked**, and no nearer to the edges of the screen than 32 pixels, unless it is taken there.
 - **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
+  The one shown last is kept while the process stays, ten seconds after the window is closed: opened again, it is there at once.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and the window says so.
 - **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What
   can be played is what the GStreamer of the system can. They are played in the process of the window itself, which no sandbox holds.
-- **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files, from a text too, which Page Up, Page Down, Home and End scroll, as the wheel does; Enter opens the file with the default
-  application, and a folder in the window that asked, and closes the preview; P stops a film or a sound and lets it go on; F and F11 give it the whole screen, as a double click on a
+- **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files. In a text those up and down scroll it, as Page Up, Page Down, Home, End and the wheel do, and only those to the side lead
+  on. Enter opens the file with the default application, and a folder in the window that asked, and closes the preview; P stops a film or a sound and lets it go on; F and F11 give it the whole screen, as a double click on a
   picture does. There the bar is seen while the pointer moves.
 - **It follows the window that asked**: another file selected there is shown here. In the columns and the list the arrows lead to the file before and the next
   one; among icons those that point up and down to the row above and below. It is closed with that window.

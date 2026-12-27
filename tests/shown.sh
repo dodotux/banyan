@@ -17,7 +17,7 @@ bin=$(full "$1")
 ask=$(full "$2")
 new_png=$(full "$3")
 pointer=$(full "$4")
-export ask pointer
+export ask pointer new_png
 me=shown.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -48,7 +48,13 @@ printf 'a\000b\n' >"$h/f/zero.txt"
 { printf 'RIFF\044\372\000\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\372\000\000'
 	head -c 64000 /dev/zero | tr '\000' '\200'; } >"$h/f/still.wav"
 echo "no sound at all" >"$h/f/spoilt.wav"
-mkdir -p "$h/.config/labwc"
+mkdir -p "$h/.config/labwc" "$h/.local/share/applications"
+# The default application for text: writes down what it was asked to open.
+# shellcheck disable=SC2016 # $1 is the opener's own
+printf '#!/bin/sh\necho "$1" >>"%s/opened"\n' "$work" >"$work/opener"
+chmod +x "$work/opener"
+printf '[Desktop Entry]\nType=Application\nName=Opener\nExec=%s %%f\nMimeType=text/plain;\n' "$work/opener" >"$h/.local/share/applications/opener.desktop"
+printf '[Default Applications]\ntext/plain=opener.desktop\n' >"$h/.config/mimeapps.list"
 cat >"$h/.config/labwc/rc.xml" <<'XML'
 <labwc_config><keyboard><default/>
 <keybind key="W-7"><action name="SnapToEdge" direction="left"/></keybind>
@@ -102,8 +108,11 @@ sleep 0.3; from_here; key Page_Down
 expect "goes on with a key" "scrolled to 5"
 from_here; key End
 expect "to its end" "scrolled to "
-from_here; key Down
-expect "an arrow leads to another file all the same" "step 3"
+from_here; key Up
+expect "an arrow up or down is for the text" "scrolled to "
+sleep 0.2; refuse "and leads to no other file" "step "
+from_here; key Right
+expect "that to the side does" "step 5"
 show endless.txt
 expect "a very long one: the first of it" "text of 'endless.txt'" "lines, and there are more"
 show latin.txt
@@ -175,8 +184,23 @@ sleep 0.4; "$pointer" 1280 720 to 600 234 wait 60 down to 500 334 up wait 60
 from_here; "$pointer" 1280 720 to 716 334 wait 60 down up wait 60
 expect "the bar moves the window, and closes it where it is then" "visible no"
 sleep 0.3
+show wide.png
+expect "the same one again is there at once" "has it still" "picture of 'wide.png'" "preview mapped"
+sleep 0.4; refuse "it is not read" "reads 'wide.png'"
+from_here; key space; expect "it is closed" "visible no"
+"$new_png" "$f/wide.png" 410 250; sleep 0.3
+show wide.png
+expect "it has been written anew: so is the picture" "reads 'wide.png'" "window of 410 by 286"
+"$new_png" "$f/wide.png" 400 250
+from_here; key space; expect "and closed" "visible no"
+sleep 0.3
+show words.txt; expect "a text with a program" "text of 'words.txt'"
+sleep 0.4; from_here; key Return
+expect "Enter opens it in that, and nobody is asked" "opens 'words.txt' with 'opener.desktop'" "visible no"
+expect_file "which gets the file" "$w/opened" "$f/words.txt"
+sleep 0.3
 show large.png
-expect "a large one, with room for the shadow around it" "with 47 beside it for the shadow" "picture of 'large.png'"
+expect "a large one, with room for the shadow around it, and further from the edges of the screen" "has 1152 by 697, with 47 beside it for the shadow" "picture of 'large.png'"
 sleep 0.4; from_here; super 7
 expect "on one half of the screen it has all of that" "has all of its place" "reads 'large.png' for 640 by 684"
 sleep 0.4; from_here; super 8
@@ -209,7 +233,7 @@ echo "PASS its process stays for a while, and ends when nobody asks any more" >>
 labwc --exit
 SESSION
 
-run_session 75 "$work/session.sh" || true
+run_session 85 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
 [ "$failures" = 0 ] || { echo "--- the end of the output"; tail -n "${TAIL:-14}" "$work/out"; }
