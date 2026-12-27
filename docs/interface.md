@@ -254,6 +254,9 @@ They are those all programs of the user share, the thumbnail specification of fr
   until the new one is there. A picture is drawn as large as its place, and one that is smaller itself as it is.
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
+- **A picture for one place on the screen** can be made as well, for a place larger than any thumbnail: by the same programs
+  in the same sandbox, in just the size of that place, up to 2560 pixels, and refused beyond that. It is shown and not kept, neither
+  in the cache nor anywhere else; when nobody waits for it any more its program is stopped.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,
   `TryExec`, `MimeType`; looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, where a file hides those of the same
   name after it; of two that take a type the one whose name comes first). A type nobody takes, and a file whose
@@ -261,10 +264,11 @@ They are those all programs of the user share, the thumbnail specification of fr
   again for ten minutes, unless it is changed. They are read once, when the first thumbnail is to be made.
 - **JPEG files have one of ours**, `<libexecdir>/banyan-thumbnailer INPUT OUTPUT SIZE`, with its
   `<datadir>/thumbnailers/banyan.thumbnailer`: any program that goes by such files may use it. It takes a few MiB for a
-  photo, and turns it as the camera was held. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
+  photo, and turns it as the camera was held; SIZE is 2560 at most, and a picture larger than 1024 pixels, which takes up to 40 MiB,
+  is written without compression, for somebody waits for it. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
   one takes these files.
 - **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, and nothing to write
-  to but memory of its own, which goes with it: what it has made is handed to Banyan, 8 MiB at most, and nothing is left in the
+  to but memory of its own, which goes with it: what it has made is handed to Banyan, 8 MiB at most, or 25 of a picture for one place, and nothing is left in the
   folder for temporary files. The program is told no name but `file` and the ending; where the file is it
   could find out, and tell nobody. Each of its processes may take 1.25 GiB of memory, and write no file larger than 640 MiB, in memory or
   not: enough for a picture of a hundred million pixels, or a film of 4K. Without `bwrap` none are made, and those that are there are shown.

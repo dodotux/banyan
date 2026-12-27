@@ -203,7 +203,7 @@ test_sizes (void)
   } sizes[] = {
     { 1, 1, "128", 1, 1 },         { 100, 60, "128", 100, 60 },    { 128, 128, "128", 128, 128 }, { 129, 128, "128", 128, 127 },
     { 1, 60000, "256", 1, 256 },   { 60000, 1, "256", 256, 1 },    { 1023, 1025, "1024", 1022, 1024 },
-    { 4000, 3000, "512", 512, 384 }, { 1800, 1799, "1", 1, 1 },
+    { 4000, 3000, "512", 512, 384 }, { 1800, 1799, "1", 1, 1 },     { 4000, 3000, "2560", 2560, 1920 }, { 2000, 1500, "2376", 2000, 1500 },
   };
 
   for (guint i = 0; i < G_N_ELEMENTS (sizes); i++)
@@ -228,6 +228,10 @@ test_memory (void)
   g_assert_cmpint (thumbnail ("256"), ==, 0);
   g_test_message ("%ld KiB for 12 megapixels", peak_kb);
   g_assert_cmpint (peak_kb, <, 16 * 1024);
+  /* The picture itself twice, as it lies and turned. */
+  g_assert_cmpint (thumbnail ("2560"), ==, 0);
+  g_test_message ("%ld KiB for a large one", peak_kb);
+  g_assert_cmpint (peak_kb, <, 40 * 1024);
 #endif
 }
 
@@ -243,7 +247,7 @@ test_refused (void)
   g_assert_cmpint (thumbnail ("128"), ==, 1);
   jpeg_new (&(Kind) { .width = 400, .height = 300, .colors = JCS_RGB });
   g_assert_cmpint (thumbnail ("0"), ==, 2);
-  g_assert_cmpint (thumbnail ("1025"), ==, 2);
+  g_assert_cmpint (thumbnail ("2561"), ==, 2);
   g_assert_cmpint (thumbnail ("12x"), ==, 2);
   g_assert_cmpint (thumbnail (""), ==, 2);
   /* Of one that was cut off there is what came. */

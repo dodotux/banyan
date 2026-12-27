@@ -214,6 +214,44 @@ test_picture_alone (void)
   g_assert_cmpuint (length, ==, 8 + 25 + 19 + 12);
 }
 
+/* What was made for one place may be larger than a thumbnail, and has an end too. */
+static void
+test_picture (void)
+{
+  static const struct
+  {
+    guint32 width, height;
+    gboolean thumb, picture;
+  } sizes[] = { { 1024, 700, TRUE, TRUE }, { 1025, 700, FALSE, TRUE }, { 2560, 2560, FALSE, TRUE }, { 2561, 100, FALSE, FALSE }, { 100, 2561, FALSE, FALSE } };
+  g_autoptr (GBytes) endless = g_bytes_new_take (g_malloc0 (BANYAN_PICTURE_MOST_BYTES + 1), BANYAN_PICTURE_MOST_BYTES + 1);
+  g_autoptr (GByteArray) full = g_byte_array_new ();
+  g_autofree guint8 *pixels = g_malloc0 (BANYAN_PICTURE_MOST_BYTES);
+
+  for (guint i = 0; i < G_N_ELEMENTS (sizes); i++)
+    {
+      g_autoptr (GByteArray) png = png_new (sizes[i].width, sizes[i].height, URI, "1");
+      g_autoptr (GBytes) made = g_bytes_new (png->data, png->len);
+      g_autoptr (GBytes) thumb = banyan_thumb_take (made), picture = banyan_picture_take (made);
+
+      g_assert_true ((thumb != NULL) == sizes[i].thumb);
+      g_assert_true ((picture != NULL) == sizes[i].picture);
+    }
+  g_assert_null (banyan_picture_take (endless));
+  /* A PNG in every other respect: it is the length alone that tells. */
+  for (int i = 0; i < 2; i++)
+    {
+      g_autoptr (GBytes) made = NULL, picture = NULL;
+
+      g_byte_array_set_size (full, 0);
+      add_header (full, 2560, 2560);
+      add_part (full, "IDAT", pixels, BANYAN_PICTURE_MOST_BYTES - full->len - 24 + (guint) i);
+      add_part (full, "IEND", NULL, 0);
+      made = g_bytes_new (full->data, full->len);
+      picture = banyan_picture_take (made);
+      g_assert_true ((picture != NULL) == (i == 0));
+    }
+}
+
 static void
 test_write (void)
 {
@@ -285,6 +323,7 @@ main (int argc, char **argv)
   g_test_add_func ("/thumb-file/larger", test_larger);
   g_test_add_func ("/thumb-file/broken", test_broken);
   g_test_add_func ("/thumb-file/picture-alone", test_picture_alone);
+  g_test_add_func ("/thumb-file/picture", test_picture);
   g_test_add_func ("/thumb-file/write", test_write);
   status = g_test_run ();
   take_away ();

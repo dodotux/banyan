@@ -185,9 +185,9 @@ text_fits (Expected *expected, const char *data, gsize length)
 }
 
 /* The PNG in DATA with the picture alone, and with what is said in SAYS (NULL: nothing); NULL: it is no whole
- * PNG of a size a thumbnail may have, or not the EXPECTED one. */
+ * PNG with sides of MOST pixels or less, or not the EXPECTED one. */
 static GByteArray *
-png_dup (const guint8 *data, gsize length, Expected *expected, const Expected *says)
+png_dup (const guint8 *data, gsize length, guint32 most, Expected *expected, const Expected *says)
 {
   g_autoptr (GByteArray) png = NULL;
   gboolean has_data = FALSE;
@@ -216,7 +216,7 @@ png_dup (const guint8 *data, gsize length, Expected *expected, const Expected *s
             return NULL;
           width = read_number (body);
           height = read_number (body + 4);
-          if (width == 0 || height == 0 || width > SIDE_MAX || height > SIDE_MAX)
+          if (width == 0 || height == 0 || width > most || height > most)
             return NULL;
         }
       if (memcmp (kind, "tEXt", 4) == 0 && !text_fits (expected, (const char *) body, size))
@@ -292,7 +292,7 @@ banyan_thumb_read (const char *uri, BanyanStamp stamp, BanyanThumbSize size)
       Expected expected = { uri, stamp, FALSE, FALSE };
       g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
       g_autoptr (GByteArray) data = file_read (path);
-      GByteArray *png = data != NULL ? png_dup (data->data, data->len, &expected, NULL) : NULL;
+      GByteArray *png = data != NULL ? png_dup (data->data, data->len, SIDE_MAX, &expected, NULL) : NULL;
 
       if (png != NULL)
         return g_byte_array_free_to_bytes (png);
@@ -300,17 +300,30 @@ banyan_thumb_read (const char *uri, BanyanStamp stamp, BanyanThumbSize size)
   return NULL;
 }
 
+static GBytes *
+take (GBytes *made, gsize most_bytes, guint32 most_side)
+{
+  Expected anything = { .uri = NULL };
+  gsize length;
+  const guint8 *data = g_bytes_get_data (made, &length);
+  GByteArray *clean = data != NULL && length <= most_bytes ? png_dup (data, length, most_side, &anything, NULL) : NULL;
+
+  return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
+}
+
 /* The picture alone of the PNG a thumbnailer has MADE, which may be decoded; NULL: it is no thumbnail. The file may have got
  * the better of the program that looked into it: these may be any bytes. */
 GBytes *
 banyan_thumb_take (GBytes *made)
 {
-  Expected anything = { .uri = NULL };
-  gsize length;
-  const guint8 *data = g_bytes_get_data (made, &length);
-  GByteArray *clean = data != NULL && length <= BANYAN_THUMB_MOST_BYTES ? png_dup (data, length, &anything, NULL) : NULL;
+  return take (made, BANYAN_THUMB_MOST_BYTES, SIDE_MAX);
+}
 
-  return clean != NULL ? g_byte_array_free_to_bytes (clean) : NULL;
+/* The same of one that was made for a place on the screen, and may be larger. */
+GBytes *
+banyan_picture_take (GBytes *made)
+{
+  return take (made, BANYAN_PICTURE_MOST_BYTES, BANYAN_PICTURE_SIDE);
 }
 
 /* Keeps PNG, made of that file as it was by its STAMP, for all programs: whole or not at all, and for the user alone. */
@@ -326,7 +339,7 @@ banyan_thumb_write (const char *uri, BanyanStamp stamp, BanyanThumbSize size, GB
   const guint8 *given = g_bytes_get_data (png, &length);
 
   if (stamp.modified >= 0 && length <= BANYAN_THUMB_MOST_BYTES)
-    data = png_dup (given, length, &anything, &its);
+    data = png_dup (given, length, SIDE_MAX, &anything, &its);
   if (data == NULL)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "not a thumbnail");

@@ -29,6 +29,7 @@ void banyan_thumb_queue_set_where (BanyanThumbQueue *self, BanyanThumbsWhere whe
 
 BanyanThumbAsk *banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean first,
                                         BanyanThumbFunc func, gpointer data);
+BanyanThumbAsk *banyan_thumb_queue_ask_once (BanyanThumbQueue *self, GFile *file, int side, BanyanThumbFunc func, gpointer data);
 void banyan_thumb_ask_drop (BanyanThumbAsk *ask);
 
 G_END_DECLS

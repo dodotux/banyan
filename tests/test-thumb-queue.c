@@ -57,6 +57,9 @@ open (const char *path, int flags, ...)
   return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
 }
 
+/* The side the last picture was to be handed out with. */
+static int decoded_side;
+
 typedef struct
 {
   BanyanThumbAsk *ask;
@@ -67,6 +70,7 @@ typedef struct
 static GObject *
 decode (GBytes *png, int side)
 {
+  g_atomic_int_set (&decoded_side, side);
   return g_object_new (G_TYPE_OBJECT, NULL);
 }
 
@@ -98,6 +102,13 @@ ask (Wait *wait, GFile *file, gboolean first)
 {
   wait->told = 0;
   wait->ask = banyan_thumb_queue_ask (queue, file, 256, first, told, wait);
+}
+
+static void
+ask_once (Wait *wait, GFile *file, int side)
+{
+  wait->told = 0;
+  wait->ask = banyan_thumb_queue_ask_once (queue, file, side, told, wait);
 }
 
 static gboolean
@@ -138,6 +149,16 @@ has_thumb (GFile *file)
   ask (&wait, file, FALSE);
   until_told (&wait, 1);
   g_assert_cmpint (wait.told, ==, 1);
+  return wait.has_thumb;
+}
+
+static gboolean
+has_picture (GFile *file, int side)
+{
+  Wait wait;
+
+  ask_once (&wait, file, side);
+  until_told (&wait, 1);
   return wait.has_thumb;
 }
 
@@ -593,6 +614,129 @@ test_left_reading (void)
     }
 }
 
+/* For how many sizes there is a thumbnail of FILE. */
+static guint
+n_kept (GFile *file)
+{
+  g_autofree char *uri = g_file_get_uri (file);
+  guint n = 0;
+
+  for (guint i = 0; i < BANYAN_N_THUMB_SIZES; i++)
+    {
+      g_autofree char *path = banyan_thumb_path (uri, (BanyanThumbSize) i);
+
+      n += g_file_test (path, G_FILE_TEST_EXISTS);
+    }
+  return n;
+}
+
+/* A picture for one place is of just that size, larger than any thumbnail if need be, and nothing is kept of it. */
+static void
+test_once (void)
+{
+  g_autoptr (GFile) file = file_new ("place.jpg", "large place", 60), small = file_new ("small.jpg", "good small", 60);
+
+  g_assert_true (has_picture (file, 2376));
+  g_assert_cmpuint (n_lines ("begin place 2376"), ==, 1);
+  g_assert_cmpint (g_atomic_int_get (&decoded_side), ==, 2376);
+  g_assert_cmpuint (n_kept (file), ==, 0);
+  g_assert_true (has_picture (small, 700));
+  g_assert_cmpuint (n_lines ("begin small 700"), ==, 1);
+  g_assert_cmpuint (n_kept (small), ==, 0);
+  /* A thumbnail of no more pixels than are in the place is made as ever, and does for a place as large as that. */
+  g_assert_true (has_thumb (small));
+  g_assert_cmpuint (n_kept (small), ==, 1);
+  g_assert_true (has_picture (small, 200));
+  g_assert_cmpuint (n_lines ("begin small"), ==, 2);
+}
+
+/* There is one of 1024 pixels: a larger place needs more. */
+static void
+test_once_beyond (void)
+{
+  g_autoptr (GFile) file = file_new ("beyond.jpg", "large beyond", 60);
+  g_autofree char *uri = g_file_get_uri (file), *png = NULL;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GBytes) bytes = NULL;
+  gsize length;
+
+  g_assert_true (g_file_get_contents (g_getenv ("FAKE_PNG"), &png, &length, NULL));
+  bytes = g_bytes_new (png, length);
+  banyan_thumb_write (uri, (BanyanStamp) { (gint64) (time (NULL) - 60) * G_USEC_PER_SEC, (gint64) strlen ("large beyond") },
+                      BANYAN_THUMB_XX_LARGE, bytes, &error);
+  g_assert_no_error (error);
+  g_object_unref (file_new ("beyond.jpg", "large beyond", 60));
+  g_assert_true (has_picture (file, 1500));
+  g_assert_cmpuint (n_lines ("begin beyond 1500"), ==, 1);
+}
+
+/* Nobody wants it any more, and it would not be kept: its program goes at once, and is no failure of the file. */
+static void
+test_once_dropped (void)
+{
+  g_autoptr (GFile) file = file_new ("passed.jpg", "hang passed", 60);
+  g_autofree char *text = NULL;
+  gint64 until = g_get_monotonic_time () + 700 * 1000;
+  Wait wait, again;
+  pid_t pid;
+
+  ask_once (&wait, file, 2000);
+  while (n_lines ("pid") == 0)
+    g_main_context_iteration (NULL, FALSE);
+  text = log_dup ();
+  pid = (pid_t) atoi (strstr (text, "own ") + 4);
+  banyan_thumb_ask_drop (wait.ask);
+  /* The user is back before it is gone. */
+  ask_once (&again, file, 2000);
+  while (runs (pid) && g_get_monotonic_time () < until)
+    g_main_context_iteration (NULL, FALSE);
+  g_assert_false (runs (pid));
+  while (n_lines ("begin passed") < 2)
+    g_main_context_iteration (NULL, FALSE);
+  banyan_thumb_ask_drop (again.ask);
+  g_object_unref (file_new ("passed.jpg", "good passed", 60));
+  g_assert_true (has_picture (file, 2000));
+  g_assert_cmpint (wait.told + again.told, ==, 0);
+}
+
+/* As many as the user goes past: each leaves its place to the next. */
+static void
+test_once_many (void)
+{
+  g_autoptr (GFile) last = file_new ("last.jpg", "good last", 60);
+
+  for (guint i = 0; i < 12; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("past%u.jpg", i);
+      g_autoptr (GFile) file = file_new (name, "hang past", 60);
+      guint before = n_lines ("begin past");
+      Wait wait;
+
+      ask_once (&wait, file, 2000);
+      while (n_lines ("begin past") == before)
+        g_main_context_iteration (NULL, FALSE);
+      banyan_thumb_ask_drop (wait.ask);
+    }
+  g_assert_true (has_picture (last, 2000));
+}
+
+/* That there is no large one says nothing of the thumbnail; the large one is not tried again and again. Without a thumbnail
+ * there is no large one either. */
+static void
+test_once_failed (void)
+{
+  g_autoptr (GFile) file = file_new ("half.jpg", "small half", 60), bad = file_new ("bad.jpg", "crash bad", 60);
+
+  g_assert_false (has_picture (file, 2000));
+  g_assert_false (has_picture (file, 1800));
+  g_assert_cmpuint (n_lines ("begin half"), ==, 1);
+  g_assert_true (has_thumb (file));
+  g_assert_cmpuint (n_lines ("begin half"), ==, 2);
+  g_assert_false (has_thumb (bad));
+  g_assert_false (has_picture (bad, 2000));
+  g_assert_cmpuint (n_lines ("begin bad"), ==, 1);
+}
+
 static void
 run (gconstpointer data)
 {
@@ -681,6 +825,11 @@ main (int argc, char **argv)
   ADD ("stood-still", test_stood_still);
   ADD ("left", test_left);
   ADD ("left-reading", test_left_reading);
+  ADD ("once", test_once);
+  ADD ("once-beyond", test_once_beyond);
+  ADD ("once-dropped", test_once_dropped);
+  ADD ("once-many", test_once_many);
+  ADD ("once-failed", test_once_failed);
   status = g_test_run ();
   clean = g_strdup_printf ("chmod -R u+rwx '%s'; rm -rf '%s'", top, top);
   if (system (clean) != 0)

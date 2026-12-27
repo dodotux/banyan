@@ -25,7 +25,9 @@
 
 #define MOST_MEMORY (512UL * 1024 * 1024)
 #define MOST_SECONDS 15
-#define SIDE_MAX 1024
+#define SIDE_MAX 2560
+/* Up to this side it is a thumbnail, which is kept. */
+#define SIDE_KEPT 1024
 
 typedef struct
 {
@@ -227,14 +229,31 @@ picture_turn (Picture picture, int orientation)
 static int
 picture_write (const Picture *picture, const char *path)
 {
-  png_image image;
+  png_structp png = png_create_write_struct (PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  png_infop info = png != NULL ? png_create_info_struct (png) : NULL;
+  FILE *file = fopen (path, "wb");
+  int done = 0;
 
-  memset (&image, 0, sizeof image);
-  image.version = PNG_IMAGE_VERSION;
-  image.width = picture->width;
-  image.height = picture->height;
-  image.format = PNG_FORMAT_RGB;
-  return png_image_write_to_file (&image, path, 0, picture->pixels, 0, NULL);
+  if (info != NULL && file != NULL && setjmp (png_jmpbuf (png)) == 0)
+    {
+      png_init_io (png, file);
+      png_set_IHDR (png, info, picture->width, picture->height, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+                    PNG_FILTER_TYPE_DEFAULT);
+      png_set_sRGB (png, info, PNG_sRGB_INTENT_PERCEPTUAL);
+      /* The user waits for a large one, which is shown and not kept: to compress it takes three times as long as all the rest. */
+      if (picture->width > SIDE_KEPT || picture->height > SIDE_KEPT)
+        {
+          png_set_compression_level (png, 0);
+          png_set_filter (png, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
+        }
+      png_write_info (png, info);
+      for (unsigned y = 0; y < picture->height; y++)
+        png_write_row (png, picture->pixels + (size_t) y * picture->width * 3);
+      png_write_end (png, info);
+      done = 1;
+    }
+  png_destroy_write_struct (&png, &info);
+  return file != NULL && fclose (file) == 0 && done;
 }
 
 static void

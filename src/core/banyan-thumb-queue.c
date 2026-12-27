@@ -15,6 +15,9 @@
  * thumbnail could be made of is remembered and not tried again until it is changed, or for FAILED_SEC: it may have been
  * no fault of the file, but of a disk that was full.
  *
+ * A picture for one place on the screen (banyan_thumb_queue_ask_once()) goes the same way, but is made in just the size asked
+ * for, larger than any thumbnail if need be, and not kept: when nobody waits for it any more its program is stopped.
+ *
  * Asking twice for the same costs nothing more. What nobody waits for any more is taken out of the queue; a program
  * that runs by then comes to its end, for its work is kept. None outlives this object. Nothing runs when nothing is
  * asked for.
@@ -76,6 +79,7 @@ typedef struct
   int ref_count;           /* of the main thread alone */
   GFile *file;
   int side; /* in pixels, of what is handed out; the thumbnail may be larger */
+  gboolean once; /* it is made in just that size and not kept */
   char *key;
   GPtrArray *asks; /* BanyanThumbAsk; empty: nobody waits */
   Step step;
@@ -89,6 +93,7 @@ typedef struct
   guint n_awaited;       /* its end, and that of what it gives out */
   gboolean late;         /* its time is over, but for HEAR_SEC */
   gboolean good;         /* it said that it has made it, and nobody stopped it */
+  gboolean dropped;      /* it was stopped since nobody waited any more */
 } Job;
 
 struct _BanyanThumbAsk
@@ -110,7 +115,7 @@ struct _BanyanThumbQueue
   guint n_looking;
   guint n_making;
   guint most_making;
-  GHashTable *failed; /* address -> Failed */
+  GHashTable *failed; /* address -> Failed; of pictures for one place job_failed_key() */
 };
 
 /* No thumbnail could be made of a file. */
@@ -298,6 +303,24 @@ job_end (Job *job, GObject *thumb)
   g_object_unref (self);
 }
 
+/* A picture for one place may be too much for the program that makes the thumbnail of the same file. */
+static char *
+job_failed_key (Job *job)
+{
+  g_autofree char *uri = g_file_get_uri (job->file);
+
+  return job->once ? g_strconcat ("once ", uri, NULL) : g_steal_pointer (&uri);
+}
+
+/* It was tried a while ago, and nothing has changed since. */
+static gboolean
+job_has_failed (Job *job, const char *key)
+{
+  const Failed *failed = g_hash_table_lookup (job->queue->failed, key);
+
+  return failed != NULL && banyan_stamp_equal (failed->stamp, job->stamp) && g_get_monotonic_time () < failed->until;
+}
+
 static void
 job_fail (Job *job)
 {
@@ -307,7 +330,7 @@ job_fail (Job *job)
   if (g_hash_table_size (self->failed) >= MOST_FAILED)
     g_hash_table_remove_all (self->failed);
   *failed = (Failed) { job->stamp, g_get_monotonic_time () + (gint64) FAILED_SEC * G_USEC_PER_SEC };
-  g_hash_table_replace (self->failed, g_file_get_uri (job->file), failed);
+  g_hash_table_replace (self->failed, job_failed_key (job), failed);
   job_end (job, NULL);
 }
 
@@ -317,6 +340,7 @@ typedef struct
   Job *job; /* owned; of the main thread */
   GFile *file;
   int side;
+  gboolean once;
   BanyanThumbsWhere where;
   BanyanThumbDecode decode;
   GBytes *made;    /* by the thumbnailer; NULL: nothing, or none has run */
@@ -356,6 +380,7 @@ errand_start (Job *job, GTaskThreadFunc func, GAsyncReadyCallback done)
   errand->job = job_ref (job);
   errand->file = g_object_ref (job->file);
   errand->side = job->side;
+  errand->once = job->once;
   errand->where = job->queue->where;
   errand->decode = job->queue->decode;
   if (job->good)
@@ -426,7 +451,8 @@ look_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_autoptr (GBytes) png = NULL;
   const char *type;
 
-  if (info != NULL)
+  /* The largest thumbnail has too few pixels for a larger place. */
+  if (info != NULL && (!errand->once || errand->side <= banyan_thumb_pixels (BANYAN_THUMB_XX_LARGE)))
     png = banyan_thumb_read (uri, errand->stamp, banyan_thumb_size_for (errand->side));
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
@@ -455,10 +481,10 @@ take_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
   g_autoptr (GError) error = NULL;
 
   if (errand->made != NULL && info != NULL && banyan_stamp_equal (errand->stamp, errand->expected))
-    png = banyan_thumb_take (errand->made);
+    png = errand->once ? banyan_picture_take (errand->made) : banyan_thumb_take (errand->made);
   if (png != NULL)
     errand->thumb = errand->decode (png, errand->side);
-  if (errand->thumb != NULL && !banyan_thumb_write (uri, errand->stamp, banyan_thumb_size_for (errand->side), png, &error))
+  if (errand->thumb != NULL && !errand->once && !banyan_thumb_write (uri, errand->stamp, banyan_thumb_size_for (errand->side), png, &error))
     g_debug ("thumbnail not kept: %s", error->message);
   g_task_return_boolean (task, TRUE);
 }
@@ -493,17 +519,15 @@ looked (GObject *source, GAsyncResult *result, gpointer data)
   g_autoptr (Errand) errand = data;
   Job *job = errand->job;
   BanyanThumbQueue *self = job->queue;
-  g_autofree char *uri = NULL;
-  const Failed *failed;
+  g_autofree char *uri = NULL, *key = NULL;
 
   if (self == NULL)
     return;
   self->n_looking--;
   job->stamp = errand->stamp;
   uri = g_file_get_uri (job->file);
-  failed = g_hash_table_lookup (self->failed, uri);
-  if (job->asks->len == 0 || errand->thumb != NULL || errand->program == NULL
-      || (failed != NULL && banyan_stamp_equal (failed->stamp, job->stamp) && g_get_monotonic_time () < failed->until))
+  key = job_failed_key (job);
+  if (job->asks->len == 0 || errand->thumb != NULL || errand->program == NULL || job_has_failed (job, uri) || job_has_failed (job, key))
     {
       job_end (job, errand->thumb);
       return;
@@ -565,7 +589,7 @@ job_dup_command (Job *job, const char *bwrap)
   gboolean plain = dot != NULL && dot[1] != '\0' && strspn (dot + 1, G_CSET_a_2_z G_CSET_A_2_Z G_CSET_DIGITS) == strlen (dot + 1);
   g_autofree char *inside = g_strconcat (INSIDE "/file", plain ? dot : "", NULL);
   g_autofree char *uri = g_strconcat ("file://", inside, NULL);
-  g_autofree char *side = g_strdup_printf ("%d", banyan_thumb_pixels (banyan_thumb_size_for (job->side)));
+  g_autofree char *side = g_strdup_printf ("%d", job->once ? job->side : banyan_thumb_pixels (banyan_thumb_size_for (job->side)));
 
   g_strv_builder_add (words, bwrap);
   for (guint i = 0; i < G_N_ELEMENTS (box); i++)
@@ -647,6 +671,22 @@ job_took_too_long (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* The program that was stopped since nobody waited is gone. Somebody may want the same again by now. */
+static void
+job_gone (Job *job)
+{
+  job->dropped = FALSE;
+  job_tidy (job);
+  if (job->asks->len == 0)
+    {
+      job_end (job, NULL);
+      return;
+    }
+  g_clear_pointer (&job->program, g_strfreev);
+  job_wait (job, LOOK);
+  queue_go_on (job->queue);
+}
+
 /* One of the two that were awaited is there; JOB is let go of. */
 static void
 job_heard (Job *job)
@@ -655,9 +695,14 @@ job_heard (Job *job)
     {
       job->queue->n_making--;
       g_clear_handle_id (&job->wait_id, g_source_remove);
-      job->step = TAKES;
-      job->queue->n_looking++;
-      errand_start (job, take_thread, taken);
+      if (job->dropped)
+        job_gone (job);
+      else
+        {
+          job->step = TAKES;
+          job->queue->n_looking++;
+          errand_start (job, take_thread, taken);
+        }
     }
   job_unref (job);
 }
@@ -686,7 +731,7 @@ got_part (GObject *source, GAsyncResult *result, gpointer data)
       job_heard (job);
       return;
     }
-  if (job->made->len + length > BANYAN_THUMB_MOST_BYTES)
+  if (job->made->len + length > (job->once ? BANYAN_PICTURE_MOST_BYTES : BANYAN_THUMB_MOST_BYTES))
     {
       g_debug ("thumbnailer stopped");
       job_stop (job);
@@ -756,18 +801,13 @@ queue_go_on (BanyanThumbQueue *self)
   g_object_unref (self);
 }
 
-/* The thumbnail of FILE, with a longer side of SIDE pixels at most. FUNC is told once, later, with DATA, and the ask is gone then, as it is after banyan_thumb_ask_drop() and when SELF
- * goes. FIRST: before all others that wait. */
-BanyanThumbAsk *
-banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean first, BanyanThumbFunc func,
-                        gpointer data)
+static BanyanThumbAsk *
+queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean once, gboolean first, BanyanThumbFunc func, gpointer data)
 {
   g_autofree char *uri = g_file_get_uri (file);
-  g_autofree char *key = g_strdup_printf ("%d %s", side, uri);
+  g_autofree char *key = g_strdup_printf ("%s%d %s", once ? "once " : "", side, uri);
   BanyanThumbAsk *ask;
   Job *job;
-
-  g_return_val_if_fail (BANYAN_IS_THUMB_QUEUE (self) && func != NULL, NULL);
 
   job = g_hash_table_lookup (self->jobs, key);
   if (job == NULL)
@@ -777,6 +817,7 @@ banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean 
       job->ref_count = 1;
       job->file = g_object_ref (file);
       job->side = side;
+      job->once = once;
       job->key = g_steal_pointer (&key);
       job->asks = g_ptr_array_new ();
       g_hash_table_insert (self->jobs, job->key, job);
@@ -798,6 +839,27 @@ banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean 
   return ask;
 }
 
+/* The thumbnail of FILE, with a longer side of SIDE pixels at most. FUNC is told once, later, with DATA, and the ask is gone then, as it is after banyan_thumb_ask_drop() and when SELF
+ * goes. FIRST: before all others that wait. */
+BanyanThumbAsk *
+banyan_thumb_queue_ask (BanyanThumbQueue *self, GFile *file, int side, gboolean first, BanyanThumbFunc func,
+                        gpointer data)
+{
+  g_return_val_if_fail (BANYAN_IS_THUMB_QUEUE (self) && func != NULL, NULL);
+
+  return queue_ask (self, file, side, FALSE, first, func, data);
+}
+
+/* The same of a picture for one place on the screen, with a longer side of just SIDE pixels, BANYAN_PICTURE_SIDE at most, unless
+ * that of the file has less or there is a thumbnail that does. The user looks at that place: it is made before all others. */
+BanyanThumbAsk *
+banyan_thumb_queue_ask_once (BanyanThumbQueue *self, GFile *file, int side, BanyanThumbFunc func, gpointer data)
+{
+  g_return_val_if_fail (BANYAN_IS_THUMB_QUEUE (self) && func != NULL, NULL);
+
+  return queue_ask (self, file, MIN (side, BANYAN_PICTURE_SIDE), TRUE, TRUE, func, data);
+}
+
 /* Nobody waits for it any more. */
 void
 banyan_thumb_ask_drop (BanyanThumbAsk *ask)
@@ -812,6 +874,11 @@ banyan_thumb_ask_drop (BanyanThumbAsk *ask)
     }
   g_ptr_array_remove (job->asks, ask);
   g_free (ask);
+  if (job->asks->len == 0 && job->once && job->step == MAKES && !job->dropped)
+    {
+      job->dropped = TRUE;
+      job_stop (job);
+    }
   if (job->asks->len > 0 || !(job->step == LOOK || job->step == RESTS || job->step == MAKE))
     return;
   g_queue_remove (&job->queue->look, job);
