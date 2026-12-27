@@ -19,6 +19,9 @@
 # A window begins there with 960 by 600, as the tests know where things are in one: Banyan remembers that size. A test
 # that writes a state of its own, or none, sets own_state.
 #
+# GTK's own transitions of styles are off, but where memory is weighed: GTK 4.24 loses 32 bytes in each frame of one
+# (gtk_css_number_value_multiply()), and LeakSanitizer says so now and then. The panels of Banyan slide without them.
+#
 # GTK_A11Y=none: the session has no accessibility bus, and GTK would warn about it. The settings go to a
 # file in the empty home (GSETTINGS_BACKEND=keyfile), so gsettings in the session changes them for banyan
 # and nothing outside is touched. GSK_RENDERER and WLR_RENDERER may be given from outside.
@@ -40,6 +43,10 @@ run_session() {
 	if [ -z "${own_state:-}" ] && [ ! -e "$work/home/.local/state/dodo/banyan/state" ]; then
 		mkdir -p "$work/home/.local/state/dodo/banyan"
 		printf '[window]\nwidth=960\nheight=600\n' >"$work/home/.local/state/dodo/banyan/state"
+	fi
+	if [ "${me:-}" != budget.sh ]; then
+		mkdir -p "$work/home/.config/gtk-4.0"
+		echo '* { transition: none; }' >"$work/home/.config/gtk-4.0/gtk.css"
 	fi
 	env -u DISPLAY -u WAYLAND_DISPLAY -u GTK_THEME -u XDG_CONFIG_DIRS -u XDG_CURRENT_DESKTOP w="$work" bin="$bin" here="$here" \
 		HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
@@ -64,7 +71,9 @@ report_steps() {
 report_criticals() {
 	grep -E -e '-CRITICAL' -e '-ERROR' -e 'ERROR:' "$1" >"$work/criticals" && grc=0 || grc=$?
 	case $grc in
-	0) bad "no critical from GTK or GLib"; tail -n 15 "$work/criticals" ;;
+	0) bad "no critical from GTK or GLib"; tail -n 15 "$work/criticals"
+		# Whose leak it is.
+		sed -n '/ERROR: LeakSanitizer/,/^SUMMARY/p' "$1" | head -n 60 ;;
 	1) ok "no critical from GTK or GLib" ;;
 	*) bad "no critical from GTK or GLib: banyan's output could not be read" ;;
 	esac
