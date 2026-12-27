@@ -94,10 +94,11 @@ static const char rules[] =
   "preview stage.sheet { background: @view_bg_color; color: @view_fg_color; border-radius: 6px; box-shadow: 0 0 0 1px @chamarel_line; }"
   "preview .of { color: @chamarel_muted; }"
   /* The window itself is not seen, only a part of it (banyan-float.c). */
-  "window.preview, window.preview.csd { background: none; box-shadow: none; border: none; outline: none; margin: 0; }"
+  /* Its own shadow is not seen either, but it leaves room around the window for that of the part. */
+  "window.preview, window.preview.csd { background: none; box-shadow: 0 12px 32px 2px transparent; border: none; outline: none; margin: 0; }"
   "window.preview .seen { background: @window_bg_color; color: @window_fg_color; border-radius: 10px;"
   " box-shadow: 0 0 0 1px @headerbar_border_color, 0 12px 32px 2px rgba(0, 0, 0, .32); }"
-  "window.preview.whole .seen, window.preview.maximized .seen { border-radius: 0; box-shadow: none; }"
+  "window.preview.filled .seen { border-radius: 0; box-shadow: none; }"
   "window.preview .name { font-weight: 600; }"
   "window.preview bar { min-height: 36px; }"
   "window.preview bar .items { padding: 0 4px; border-spacing: 6px; }"

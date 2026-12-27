@@ -8,7 +8,8 @@
  * of it has its middle always at the same place. Clicks beside that go to the window below, which is what the input region
  * is for; and as the edges of the window are not where one sees them, they are dragged here.
  *
- * Signal: "dragged", the user gives it another size by an edge or a corner.
+ * Signals: "dragged", the user gives it another size by an edge or a corner; "room", with a width and a height: the window has got so
+ * much, which may be less than it asked for. A size that is set then is that of the same frame.
  */
 #include "banyan-float.h"
 
@@ -30,6 +31,9 @@ struct _BanyanFloat
   int x;
   int y;
   GdkRectangle now; /* where it is */
+  int room_width;   /* of all of it */
+  int room_height;
+  gboolean allocating;
 
   int across; /* the edge that is held, or the pointer is at: -1 left, 1 right, 0 neither */
   int down;   /* the same of top and bottom */
@@ -39,6 +43,7 @@ struct _BanyanFloat
 enum
 {
   DRAGGED,
+  ROOM,
   N_SIGNALS
 };
 
@@ -46,7 +51,7 @@ static guint signals[N_SIGNALS];
 
 G_DEFINE_FINAL_TYPE (BanyanFloat, banyan_float, GTK_TYPE_WIDGET)
 
-/* Clicks are for what is seen, and a little around it. */
+/* Clicks are for what is seen, and a little around it, but not beyond the window: GTK would resize that. */
 static void
 float_set_region (BanyanFloat *self)
 {
@@ -55,13 +60,14 @@ float_set_region (BanyanFloat *self)
   graphene_point_t there;
   double x, y;
   int around = self->filled ? 0 : GRIP;
+  GdkRectangle seen = { self->now.x - around, self->now.y - around, self->now.width + 2 * around, self->now.height + 2 * around };
   cairo_region_t *region;
 
-  if (surface == NULL || !gtk_widget_compute_point (GTK_WIDGET (self), GTK_WIDGET (native), &GRAPHENE_POINT_INIT ((float) self->now.x, (float) self->now.y), &there))
+  gdk_rectangle_intersect (&seen, &(GdkRectangle) { 0, 0, self->room_width, self->room_height }, &seen);
+  if (surface == NULL || !gtk_widget_compute_point (GTK_WIDGET (self), GTK_WIDGET (native), &GRAPHENE_POINT_INIT ((float) seen.x, (float) seen.y), &there))
     return;
   gtk_native_get_surface_transform (native, &x, &y);
-  region = cairo_region_create_rectangle (&(GdkRectangle) { (int) (x + there.x) - around, (int) (y + there.y) - around,
-                                                             self->now.width + 2 * around, self->now.height + 2 * around });
+  region = cairo_region_create_rectangle (&(GdkRectangle) { (int) (x + there.x), (int) (y + there.y), seen.width, seen.height });
   gdk_surface_set_input_region (surface, region);
   cairo_region_destroy (region);
 }
@@ -72,6 +78,14 @@ banyan_float_size_allocate (GtkWidget *widget, int width, int height, int baseli
   BanyanFloat *self = BANYAN_FLOAT (widget);
   int least_width, least_height;
 
+  if (width != self->room_width || height != self->room_height)
+    {
+      self->room_width = width;
+      self->room_height = height;
+      self->allocating = TRUE;
+      g_signal_emit (self, signals[ROOM], 0, width, height);
+      self->allocating = FALSE;
+    }
   if (self->filled)
     self->now = (GdkRectangle) { 0, 0, width, height };
   else
@@ -183,7 +197,8 @@ banyan_float_set_size (BanyanFloat *self, int width, int height)
   self->width = width;
   self->height = height;
   self->placed = FALSE;
-  gtk_widget_queue_allocate (GTK_WIDGET (self));
+  if (!self->allocating)
+    gtk_widget_queue_allocate (GTK_WIDGET (self));
 }
 
 void
@@ -212,6 +227,7 @@ banyan_float_class_init (BanyanFloatClass *klass)
   widget_class->size_allocate = banyan_float_size_allocate;
 
   signals[DRAGGED] = g_signal_new ("dragged", BANYAN_TYPE_FLOAT, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[ROOM] = g_signal_new ("room", BANYAN_TYPE_FLOAT, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_INT);
 }
 
 static void

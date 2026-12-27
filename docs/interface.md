@@ -264,6 +264,9 @@ line for every key from the first day.
 - **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, its middle always at the same
   place, until the user gives it one by an edge: then it keeps that until it is closed. For the compositor the window has the largest size all the time; what is not
   seen of it lets clicks through. A picture has a point of the desktop for each of its own at most.
+- **A place the compositor gives it**, a half or a quarter of the screen or all of it, it fills with what is seen, and has its own size again after that. The bar moves
+  the window; taken to a screen of another size it is as large as it can be there. A compositor that does not tell of the new screen
+  leaves it no more room than the first one had.
 - **Another file takes the place of the one before at once**, without a transition, when it is ready; when that takes longer than 0.3 s its icon is
   there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
   `Prepare` names is read ahead.

@@ -48,6 +48,16 @@ printf 'a\000b\n' >"$h/f/zero.txt"
 { printf 'RIFF\044\372\000\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\372\000\000'
 	head -c 64000 /dev/zero | tr '\000' '\200'; } >"$h/f/still.wav"
 echo "no sound at all" >"$h/f/spoilt.wav"
+mkdir -p "$h/.config/labwc"
+cat >"$h/.config/labwc/rc.xml" <<'XML'
+<labwc_config><keyboard><default/>
+<keybind key="W-7"><action name="SnapToEdge" direction="left"/></keybind>
+<keybind key="W-8"><action name="UnSnap"/></keybind>
+<keybind key="W-9"><action name="MoveToOutput" output="HEADLESS-2"/></keybind>
+</keyboard></labwc_config>
+XML
+# The second screen is off until it is wanted.
+export WLR_HEADLESS_OUTPUTS=2
 for i in 1 2 3 4 5 6 7 8 9; do "$new_png" "$h/f/p$i.png" 41$i 300; done
 # shellcheck source=tests/preview-service.sh
 . "$here/preview-service.sh"
@@ -57,6 +67,7 @@ set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
 f=$w/home/f
+wlr-randr --output HEADLESS-2 --off --output HEADLESS-1 --pos 0,0
 echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >"$w/display"
 mkfifo "$w/in"
 "$ask" <"$w/in" >>"$w/out" 2>&1 &
@@ -164,6 +175,18 @@ sleep 0.4; "$pointer" 1280 720 to 600 234 wait 60 down to 500 334 up wait 60
 from_here; "$pointer" 1280 720 to 716 334 wait 60 down up wait 60
 expect "the bar moves the window, and closes it where it is then" "visible no"
 sleep 0.3
+show large.png
+expect "a large one, with room for the shadow around it" "with 47 beside it for the shadow" "picture of 'large.png'"
+sleep 0.4; from_here; super 7
+expect "on one half of the screen it has all of that" "has all of its place" "reads 'large.png' for 640 by 684"
+sleep 0.4; from_here; super 8
+expect "and then its own size again" "has a size of its own" "reads 'large.png' for 1088 by 597"
+wlr-randr --output HEADLESS-2 --on --custom-mode 2560x1600 --pos 1280,0; sleep 0.4
+from_here; super 9; sleep 0.4
+show tall.png; show large.png
+expect "on a larger screen it is as large as it can get there, without anything beside the picture" "window of 1280 by 676"
+sleep 0.3; from_here; key space; expect "it is closed there" "visible no"
+wlr-randr --output HEADLESS-2 --off; sleep 0.3
 show isles
 expect "a folder" "card of 'isles'"
 sleep 0.3; from_here; key Return
@@ -186,7 +209,7 @@ echo "PASS its process stays for a while, and ends when nobody asks any more" >>
 labwc --exit
 SESSION
 
-run_session 58 "$work/session.sh" || true
+run_session 75 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
 [ "$failures" = 0 ] || { echo "--- the end of the output"; tail -n "${TAIL:-14}" "$work/out"; }

@@ -103,6 +103,9 @@ struct _BanyanPreviewWindow
   GdkMonitor *monitor; /* weak; whose room this is: */
   int most_width;  /* of what is seen, in points, and so large is the window; 0: nothing is known of the screen */
   int most_height;
+  int room_width;  /* of the window as the compositor has made it; 0: it is not there yet */
+  int room_height;
+  gboolean filled; /* what is seen has all of the window: the whole screen, or a part of it the compositor gave it */
   int bar_height;
   int width;       /* of what is seen */
   int height;
@@ -167,13 +170,11 @@ bar_height (BanyanPreviewWindow *self)
 static void
 window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
 {
-  gboolean whole = gtk_window_is_fullscreen (GTK_WINDOW (self));
-
   if (gtk_widget_get_mapped (GTK_WIDGET (self)))
     {
       double scale = banyan_canvas_get_scale (BANYAN_CANVAS (self->canvas));
 
-      if (whole || self->by_user || gtk_window_is_maximized (GTK_WINDOW (self)))
+      if (self->filled || self->by_user)
         {
           *width = gtk_widget_get_width (self->stack);
           *height = gtk_widget_get_height (self->stack);
@@ -200,16 +201,21 @@ window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
     }
 }
 
-/* As large as what is shown. */
+/* As large as what is shown, where there is so much room at most. */
 static void
-window_fit (BanyanPreviewWindow *self)
+window_fit_into (BanyanPreviewWindow *self, int most_width, int most_height)
 {
   const char *shown = gtk_stack_get_visible_child_name (GTK_STACK (self->stack));
-  int most_width, most_height, width = CARD_WIDTH, height = CARD_HEIGHT, bar = bar_height (self);
+  int width = CARD_WIDTH, height = CARD_HEIGHT, bar = bar_height (self);
 
-  if (self->by_user || shown == NULL || gtk_window_is_fullscreen (GTK_WINDOW (self)))
+  if (self->by_user || shown == NULL || self->filled)
     return;
-  window_get_most (self, &most_width, &most_height);
+  /* A window that was taken to a larger screen may not get what it asks for: GTK keeps to the room of the first one. */
+  if (self->room_width > 0)
+    {
+      most_width = MIN (most_width, self->room_width);
+      most_height = MIN (most_height, self->room_height);
+    }
   most_height -= bar;
   if (strcmp (shown, "picture") == 0 && self->load != NULL && self->load->texture != NULL)
     banyan_canvas_fit (self->load->width, self->load->height, most_width, most_height, &width, &height);
@@ -233,6 +239,29 @@ window_fit (BanyanPreviewWindow *self)
   self->height = height;
   g_debug ("window of %d by %d", width, height);
   banyan_float_set_size (BANYAN_FLOAT (self->seen_part), width, height);
+}
+
+static void
+window_fit (BanyanPreviewWindow *self)
+{
+  int width, height;
+
+  window_get_most (self, &width, &height);
+  window_fit_into (self, width, height);
+}
+
+/* The window gets its size at this moment: nothing may be asked of it, not even another one. */
+static void
+seen_part_has_room (BanyanPreviewWindow *self, int width, int height)
+{
+  double beside, above;
+
+  gtk_native_get_surface_transform (GTK_NATIVE (self), &beside, &above);
+  g_debug ("has %d by %d, with %d beside it for the shadow", width, height, (int) beside);
+  self->room_width = width;
+  self->room_height = height;
+  if (self->most_width > 0)
+    window_fit_into (self, self->most_width, self->most_height);
 }
 
 static void
@@ -897,7 +926,30 @@ window_flip_whole_by_key (GtkWidget *widget, GVariant *args, gpointer data)
   return GDK_EVENT_STOP;
 }
 
-/* The whole screen is of what is shown; the bar comes when the pointer moves. */
+/* The compositor gives the window its place, and all of that is of what is seen: the whole screen, by a double click on the bar all but its panels,
+ * or a half of that. */
+static void
+window_place_changed (BanyanPreviewWindow *self)
+{
+  GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (self));
+  gboolean tiled = surface != NULL && (gdk_toplevel_get_state (GDK_TOPLEVEL (surface)) & GDK_TOPLEVEL_STATE_TILED) != 0;
+  gboolean filled = tiled || gtk_window_is_maximized (GTK_WINDOW (self)) || gtk_window_is_fullscreen (GTK_WINDOW (self));
+
+  if (filled == self->filled)
+    return;
+  self->filled = filled;
+  g_debug ("%s", filled ? "has all of its place" : "has a size of its own");
+  if (filled)
+    gtk_widget_add_css_class (GTK_WIDGET (self), "filled");
+  else
+    gtk_widget_remove_css_class (GTK_WIDGET (self), "filled");
+  banyan_float_set_filled (BANYAN_FLOAT (self->seen_part), filled);
+  /* It may be another file by now. */
+  if (!filled)
+    window_fit (self);
+}
+
+/* On the whole screen the bar comes when the pointer moves. */
 static void
 window_whole_changed (BanyanPreviewWindow *self)
 {
@@ -912,21 +964,7 @@ window_whole_changed (BanyanPreviewWindow *self)
   else
     gtk_widget_remove_css_class (GTK_WIDGET (self), "whole");
   g_debug ("%s", whole ? "on the whole screen" : "in a window");
-  banyan_float_set_filled (BANYAN_FLOAT (self->seen_part), whole || gtk_window_is_maximized (GTK_WINDOW (self)));
-  /* It may be another file by now. */
-  if (!whole)
-    window_fit (self);
-}
-
-/* A double click on the bar. */
-static void
-window_maximized_changed (BanyanPreviewWindow *self)
-{
-  gboolean filled = gtk_window_is_maximized (GTK_WINDOW (self)) || gtk_window_is_fullscreen (GTK_WINDOW (self));
-
-  banyan_float_set_filled (BANYAN_FLOAT (self->seen_part), filled);
-  if (!filled)
-    window_fit (self);
+  window_place_changed (self);
 }
 
 static gboolean
@@ -1026,11 +1064,13 @@ banyan_preview_window_realize (GtkWidget *widget)
   GTK_WIDGET_CLASS (banyan_preview_window_parent_class)->realize (widget);
   /* After GTK's own. */
   g_signal_connect (gtk_native_get_surface (GTK_NATIVE (widget)), "compute-size", G_CALLBACK (window_compute_size), widget);
+  g_signal_connect_swapped (gtk_native_get_surface (GTK_NATIVE (widget)), "notify::state", G_CALLBACK (window_place_changed), widget);
 }
 
 static void
 banyan_preview_window_unrealize (GtkWidget *widget)
 {
+  g_signal_handlers_disconnect_by_func (gtk_native_get_surface (GTK_NATIVE (widget)), window_place_changed, widget);
   g_signal_handlers_disconnect_by_func (gtk_native_get_surface (GTK_NATIVE (widget)), window_compute_size, widget);
   GTK_WIDGET_CLASS (banyan_preview_window_parent_class)->unrealize (widget);
 }
@@ -1188,6 +1228,8 @@ banyan_preview_window_init (BanyanPreviewWindow *self)
   gtk_window_set_titlebar (GTK_WINDOW (self), none);
   gtk_widget_add_css_class (GTK_WIDGET (self), "banyan");
   gtk_widget_add_css_class (GTK_WIDGET (self), "preview");
+  /* The shadow of what is seen goes beyond the window. */
+  gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_VISIBLE);
 
   self->bar = bar_new (self, 0);
   self->over = gtk_revealer_new ();
@@ -1211,6 +1253,7 @@ banyan_preview_window_init (BanyanPreviewWindow *self)
   gtk_widget_set_overflow (overlay, GTK_OVERFLOW_HIDDEN);
   self->seen_part = banyan_float_new (overlay, LEAST_WIDTH, LEAST_HEIGHT);
   g_signal_connect_object (self->seen_part, "dragged", G_CALLBACK (seen_part_dragged), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->seen_part, "room", G_CALLBACK (seen_part_has_room), self, G_CONNECT_SWAPPED);
   gtk_window_set_child (GTK_WINDOW (self), self->seen_part);
 
   controller = gtk_event_controller_key_new ();
@@ -1232,7 +1275,7 @@ banyan_preview_window_init (BanyanPreviewWindow *self)
   g_signal_connect_swapped (controller, "pressed", G_CALLBACK (stack_pressed), self);
   gtk_widget_add_controller (self->stack, controller);
   g_signal_connect (self, "notify::fullscreened", G_CALLBACK (window_whole_changed), NULL);
-  g_signal_connect (self, "notify::maximized", G_CALLBACK (window_maximized_changed), NULL);
+  g_signal_connect (self, "notify::maximized", G_CALLBACK (window_place_changed), NULL);
 }
 
 BanyanPreviewWindow *
