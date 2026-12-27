@@ -4,6 +4,8 @@
 
 #include <gtk/gtk.h>
 
+#include "banyan-file.h"
+
 G_BEGIN_DECLS
 
 /* How the pictures lie. */
@@ -20,6 +22,8 @@ G_DECLARE_FINAL_TYPE (BanyanStage, banyan_stage, BANYAN, STAGE, GtkWidget)
 GtkWidget *banyan_stage_new (gboolean large);
 gboolean banyan_stage_is_large (BanyanStage *self);
 void banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture *picture, gboolean awaits, gboolean passing);
+GdkTexture *banyan_stage_get_ready (BanyanStage *self, GFile *file, BanyanStamp stamp);
+void banyan_stage_set_next (BanyanStage *self, GFile *file, BanyanStamp stamp);
 void banyan_stage_show_icon (BanyanStage *self);
 void banyan_stage_clear (BanyanStage *self);
 void banyan_stage_set_text (BanyanStage *self, const char *text);

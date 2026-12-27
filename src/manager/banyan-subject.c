@@ -6,6 +6,8 @@
  * once the user stays at a file: an arrow that is held down asks about the one it stops at. The picture of the file before goes
  * (banyan-stage.c).
  *
+ * On a large stage the picture of the file after it, on the way the user goes, is made as well, before it is wanted.
+ *
  * While nobody sees it, it keeps nothing but which files it is to follow, and asks nothing.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
@@ -39,6 +41,9 @@ struct _BanyanSubject
   BanyanAsker *asker;
   guint ask_id;
   gint64 changed; /* when the selection was changed last */
+  guint position; /* of the file that was selected last, and whether the user came to it from one after it */
+  gboolean backwards;
+  BanyanFile *unread; /* the next one, of which nothing is known yet; NULL: none is awaited */
 };
 
 static BanyanFolder *
@@ -52,6 +57,56 @@ GFile *
 banyan_subject_get_dir (BanyanSubject *self)
 {
   return banyan_folder_get_dir (subject_get_folder (self));
+}
+
+static void
+subject_forget_unread (BanyanSubject *self)
+{
+  if (self->unread != NULL)
+    g_signal_handlers_disconnect_by_data (self->unread, self);
+  g_clear_object (&self->unread);
+}
+
+static void subject_tell_next (BanyanSubject *self, gboolean one);
+
+static void
+unread_changed (BanyanSubject *self)
+{
+  if (banyan_file_get_details (self->unread) != NULL)
+    subject_tell_next (self, TRUE);
+}
+
+/* The file the user is likely to come to next, if there is a picture of it to be made. */
+static void
+subject_tell_next (BanyanSubject *self, gboolean one)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  g_autoptr (BanyanFile) file = NULL;
+  g_autoptr (GFile) location = NULL;
+  const BanyanDetails *details;
+
+  subject_forget_unread (self);
+  if (!banyan_stage_is_large (self->stage))
+    return;
+  if (one && gtk_bitset_get_size (selected) == 1)
+    {
+      guint n = g_list_model_get_n_items (G_LIST_MODEL (self->selection)), at = gtk_bitset_get_minimum (selected);
+      /* From either end there is but one way. */
+      gboolean back = at > 0 && (self->backwards || at + 1 >= n);
+
+      file = g_list_model_get_item (G_LIST_MODEL (self->selection), back ? at - 1 : at + 1);
+    }
+  details = file != NULL ? banyan_file_get_details (file) : NULL;
+  /* The strip has it read, in a moment. */
+  if (file != NULL && details == NULL)
+    {
+      self->unread = g_object_ref (file);
+      g_signal_connect_swapped (file, "changed", G_CALLBACK (unread_changed), self);
+    }
+  if (details != NULL && details->size > 0 && !banyan_file_is_folder (file)
+      && g_str_has_prefix (banyan_type_of_name (banyan_file_get_name (file), banyan_file_get_kind (file)), "image/"))
+    location = g_file_get_child (banyan_subject_get_dir (self), banyan_file_get_name (file));
+  banyan_stage_set_next (self->stage, location, location != NULL ? banyan_details_get_stamp (details) : (BanyanStamp) { 0, 0 });
 }
 
 /* The disk has answered. */
@@ -77,6 +132,7 @@ subject_told (const BanyanAbout *about, gpointer data)
     banyan_stage_show_icon (self->stage);
   else
     banyan_stage_set_pictures (self->stage, about->is_folder ? BANYAN_STAGE_FOUR : BANYAN_STAGE_ONE, about->pictures, about->stamps);
+  subject_tell_next (self, about->n_files == 1);
 }
 
 static gboolean
@@ -149,8 +205,14 @@ subject_changed (BanyanSubject *self)
   GdkTexture *picture = NULL;
 
   banyan_asker_stop (self->asker);
+  subject_forget_unread (self);
   if (file != NULL)
     {
+      g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+      guint position = gtk_bitset_get_minimum (selected);
+
+      self->backwards = position < self->position;
+      self->position = position;
       icon = banyan_file_dup_icon (file);
       location = g_file_get_child (banyan_subject_get_dir (self), banyan_file_get_name (file));
       details = banyan_file_get_details (file);
@@ -159,7 +221,9 @@ subject_changed (BanyanSubject *self)
     icon = g_content_type_get_icon (n > 1 ? "text/plain" : "inode/directory");
   if (self->funcs->began != NULL)
     self->funcs->began (file, n, self->data);
-  if (details != NULL && (passing || !awaits || details->size >= SOON_BYTES || !banyan_stage_is_large (self->stage)))
+  if (details != NULL)
+    picture = banyan_stage_get_ready (self->stage, location, banyan_details_get_stamp (details));
+  if (picture == NULL && details != NULL && (passing || !awaits || details->size >= SOON_BYTES || !banyan_stage_is_large (self->stage)))
     picture = banyan_thumb_peek (location, banyan_details_get_stamp (details));
   if (!self->alone)
     banyan_stage_begin (self->stage, location, icon, picture, awaits, passing);
@@ -195,6 +259,7 @@ subject_stop (BanyanSubject *self)
   g_signal_handlers_disconnect_by_data (subject_get_folder (self), self);
   g_clear_handle_id (&self->ask_id, g_source_remove);
   banyan_asker_stop (self->asker);
+  subject_forget_unread (self);
 }
 
 static void
@@ -216,6 +281,9 @@ banyan_subject_follow (BanyanSubject *self, GtkSelectionModel *selection)
     return;
   subject_stop (self);
   g_set_object (&self->selection, selection);
+  /* In another folder the way begins anew. */
+  self->position = 0;
+  self->backwards = FALSE;
   subject_start (self);
 }
 

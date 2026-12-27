@@ -7,7 +7,8 @@
  *
  * A large one takes all the room it is given, and its pictures are made for just that place (banyan_thumb_hold_once()): first
  * there is what is in memory, then that. Our own thumbnailer has it at once; others take a second for a picture of more
- * pixels than a thumbnail has, and are asked for one of so many before it.
+ * pixels than a thumbnail has, and are asked for one of so many before it. Once what is on it is as good as it gets, the picture of the
+ * file that is likely to be next is made (banyan_stage_set_next()), and kept off the stage until it is wanted.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
@@ -45,6 +46,8 @@
 
 /* What was there goes in so long a time. */
 #define CHANGE_USEC (150 * 1000)
+/* And the same picture with fewer pixels in that long: nobody is to wait for a sharp one. */
+#define SHARPEN_USEC (50 * 1000)
 /* A file that should have a picture, or a text, has its icon when that did not come within so long. */
 #define WAIT_MSEC 120
 /* A large one is made anew each time, which takes longer. */
@@ -74,18 +77,22 @@ struct _BanyanStage
   BanyanStageKind kind;
   Slot slots[MOST];
   guint n_slots;
+  Slot next;    /* its picture is not shown yet; no file: none is to be made */
   guint fit_id; /* they may have to be of another size */
 
   GskRenderNode *before; /* what goes; NULL: nothing was there */
   guint tick_id;         /* 0: nothing is on its way */
   gint64 start;          /* 0: at the next frame */
   double done;
+  gint64 lasts;          /* so long is the way */
 };
 
 G_DEFINE_FINAL_TYPE (BanyanStage, banyan_stage, GTK_TYPE_WIDGET)
 
 static void stage_draw (BanyanStage *self, GtkSnapshot *snapshot);
 static void stage_ask_on (BanyanStage *self);
+static void stage_prepare (BanyanStage *self);
+static gboolean is_of (const Slot *slot, GFile *file, BanyanStamp stamp);
 
 /* As the g_debug() lines call it. */
 static const char *
@@ -113,7 +120,7 @@ stage_step (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
 
   if (self->start == 0)
     self->start = now;
-  self->done = (double) (now - self->start) / CHANGE_USEC;
+  self->done = (double) (now - self->start) / (double) self->lasts;
   gtk_widget_queue_draw (widget);
   if (self->done < 1)
     return G_SOURCE_CONTINUE;
@@ -147,6 +154,7 @@ stage_change (BanyanStage *self, gboolean at_once)
   self->before = before;
   self->start = 0;
   self->done = 0;
+  self->lasts = CHANGE_USEC;
   self->tick_id = gtk_widget_add_tick_callback (widget, stage_step, NULL, NULL);
 }
 
@@ -174,7 +182,7 @@ stage_empty (BanyanStage *self)
 static void
 stage_take_pictures (BanyanStage *self)
 {
-  gboolean changed = FALSE;
+  gboolean changed = FALSE, others = FALSE;
 
   for (guint i = 0; i < self->n_slots; i++)
     {
@@ -183,14 +191,24 @@ stage_take_pictures (BanyanStage *self)
 
       if (picture == NULL || picture == slot->picture)
         continue;
-      if (!changed)
-        stage_change (self, FALSE);
+      /* One that is on its way here gets sharp on that way. */
+      if (!changed && (slot->picture == NULL || self->tick_id == 0))
+        {
+          stage_change (self, FALSE);
+          self->lasts = SHARPEN_USEC;
+        }
       changed = TRUE;
+      others = others || slot->picture == NULL;
       g_set_object (&slot->picture, picture);
       g_debug ("%s has a picture of %d by %d", stage_name (self), gdk_texture_get_width (picture), gdk_texture_get_height (picture));
     }
+  if (others)
+    self->lasts = CHANGE_USEC;
   if (changed)
-    g_clear_handle_id (&self->wait_id, g_source_remove);
+    {
+      g_clear_handle_id (&self->wait_id, g_source_remove);
+      gtk_widget_queue_draw (GTK_WIDGET (self));
+    }
 }
 
 static void
@@ -223,6 +241,8 @@ banyan_stage_begin (BanyanStage *self, GFile *file, GIcon *icon, GdkTexture *pic
   if (picture != NULL)
     g_object_ref (picture);
   stage_empty (self);
+  if (self->next.file != NULL && (file == NULL || !g_file_equal (file, self->next.file)))
+    slot_clear (&self->next);
   g_set_object (&self->icon, icon);
   self->kind = BANYAN_STAGE_ONE;
   if (picture != NULL)
@@ -257,6 +277,7 @@ banyan_stage_clear (BanyanStage *self)
 
   stage_stop (self);
   stage_empty (self);
+  slot_clear (&self->next);
   g_clear_object (&self->icon);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
@@ -409,6 +430,40 @@ slot_ask_on (BanyanStage *self, Slot *slot)
   g_debug ("gallery wants a picture of %d", side);
 }
 
+static void
+next_came (gpointer data)
+{
+  BanyanStage *self = data;
+
+  if (banyan_thumb_get_texture (self->next.thumb) != NULL)
+    g_debug ("gallery has the next one ready");
+}
+
+/* The next picture is made once nothing more is to come of those that are here. */
+static void
+stage_prepare (BanyanStage *self)
+{
+  g_autoptr (GdkTexture) small = NULL;
+  int side;
+
+  if (!self->large || self->next.file == NULL || self->fit_id != 0)
+    return;
+  for (guint i = 0; i < self->n_slots; i++)
+    if (self->slots[i].thumb != NULL && !banyan_thumb_is_over (self->slots[i].thumb))
+      return;
+  if (self->next.thumb != NULL && banyan_thumb_get_texture (self->next.thumb) != NULL)
+    small = g_object_ref (banyan_thumb_get_texture (self->next.thumb));
+  else if ((small = banyan_thumb_peek (self->next.file, self->next.stamp)) != NULL)
+    g_object_ref (small);
+  side = MIN (stage_pixels (self, BANYAN_STAGE_ONE, small), BANYAN_PICTURE_SIDE);
+  /* Whatever came of it, it is not tried again for the same place. */
+  if (self->next.asked >= side * NEAR_ENOUGH && self->next.asked <= side / NEAR_ENOUGH)
+    return;
+  g_clear_pointer (&self->next.thumb, banyan_thumb_let_go);
+  self->next.asked = side;
+  self->next.thumb = banyan_thumb_hold_once (self->next.file, self->next.stamp, side, next_came, self);
+}
+
 /* What has come may not be the best there is, or the place may have changed. */
 static void
 stage_ask_on (BanyanStage *self)
@@ -416,6 +471,35 @@ stage_ask_on (BanyanStage *self)
   for (guint i = 0; self->large && i < self->n_slots; i++)
     if (self->slots[i].file != NULL)
       slot_ask_on (self, &self->slots[i]);
+  stage_prepare (self);
+}
+
+static gboolean
+is_of (const Slot *slot, GFile *file, BanyanStamp stamp)
+{
+  return slot->file != NULL && banyan_stamp_equal (slot->stamp, stamp) && g_file_equal (slot->file, file);
+}
+
+/* The picture of FILE as it is by its STAMP that was made before it was wanted, for this place; NULL: there is none. */
+GdkTexture *
+banyan_stage_get_ready (BanyanStage *self, GFile *file, BanyanStamp stamp)
+{
+  g_return_val_if_fail (BANYAN_IS_STAGE (self), NULL);
+
+  return is_of (&self->next, file, stamp) && self->next.thumb != NULL ? banyan_thumb_get_texture (self->next.thumb) : NULL;
+}
+
+/* On a large stage: FILE as it is by its STAMP is likely to be shown next; NULL: nobody knows. */
+void
+banyan_stage_set_next (BanyanStage *self, GFile *file, BanyanStamp stamp)
+{
+  g_return_if_fail (BANYAN_IS_STAGE (self));
+
+  if (file == NULL || !is_of (&self->next, file, stamp))
+    slot_clear (&self->next);
+  if (file != NULL && self->next.file == NULL)
+    self->next = (Slot) { .file = g_object_ref (file), .stamp = stamp };
+  stage_prepare (self);
 }
 
 /* The thumbnails of FILES, each as it is by its place in STAMPS, as they come. */
@@ -453,6 +537,17 @@ banyan_stage_set_pictures (BanyanStage *self, BanyanStageKind kind, GPtrArray *f
               slot.half = before[k].half;
               slot.failed = before[k].failed;
             }
+      if (self->large && kind == BANYAN_STAGE_ONE && is_of (&self->next, slot.file, slot.stamp))
+        {
+          /* It is ready, or will be sooner than a new one. One that takes long has another before it, half way. */
+          if (slot.thumb == NULL && self->next.thumb != NULL
+              && (banyan_thumb_get_texture (self->next.thumb) != NULL || (is_quick (slot.file) && !banyan_thumb_is_over (self->next.thumb))))
+            {
+              slot.thumb = banyan_thumb_hold_once (slot.file, slot.stamp, self->next.asked, thumb_came, self);
+              slot.asked = self->next.asked;
+            }
+          slot_clear (&self->next);
+        }
       if (!self->large)
         slot.thumb = banyan_thumb_hold (slot.file, slot.stamp, stage_pixels (self, kind, NULL), TRUE, thumb_came, self);
       if (slot.thumb == NULL && !self->large)
@@ -647,6 +742,7 @@ banyan_stage_dispose (GObject *object)
 {
   stage_stop (BANYAN_STAGE (object));
   stage_empty (BANYAN_STAGE (object));
+  slot_clear (&BANYAN_STAGE (object)->next);
   g_clear_object (&BANYAN_STAGE (object)->icon);
   G_OBJECT_CLASS (banyan_stage_parent_class)->dispose (object);
 }

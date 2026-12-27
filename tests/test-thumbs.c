@@ -163,35 +163,47 @@ test_once_none (void)
   banyan_thumb_let_go (thumb);
 }
 
-/* All of them together keep to their limit: a window full of thumbnails leaves room for so many, and then one is told that there
- * is none, and has it when others have gone. */
+/* Pictures for one place count beside the thumbnails, up to a limit of their own for all together: beyond it one is told that there
+ * is no room, and has it when others have gone. The thumbnails get no more than before for that. */
 static void
 test_once_room (void)
 {
   g_autoptr (GFile) file = g_file_new_build_filename (dir, "square.jpg", NULL);
-  BanyanThumb *thumbs[128], *some[2];
+  BanyanThumb *thumbs[132], *some[6];
 
   n_came = 0;
   for (guint i = 0; i < 116; i++)
     thumbs[i] = hold (i);
   until_come (116);
-  /* 29 of 32 MiB. */
+  /* 29 MiB; and 3.5 or more each. */
   n_came = 0;
-  some[0] = banyan_thumb_hold_once (file, square_stamp, 600, came, NULL);
-  until_come (1);
-  g_assert_nonnull (banyan_thumb_get_texture (some[0]));
-  some[1] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
-  until_come (2);
-  g_assert_true (banyan_thumb_is_over (some[1]));
-  g_assert_null (banyan_thumb_get_texture (some[1]));
-  banyan_thumb_let_go (some[1]);
-  for (guint i = 0; i < 116; i++)
+  for (guint i = 0; i < 5; i++)
+    {
+      some[i] = banyan_thumb_hold_once (file, square_stamp, 960 + (int) i, came, NULL);
+      until_come ((int) i + 1);
+      g_assert_nonnull (banyan_thumb_get_texture (some[i]));
+    }
+  some[5] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
+  until_come (6);
+  g_assert_true (banyan_thumb_is_over (some[5]));
+  g_assert_null (banyan_thumb_get_texture (some[5]));
+  banyan_thumb_let_go (some[5]);
+  for (guint i = 1; i < 5; i++)
+    banyan_thumb_let_go (some[i]);
+  some[5] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
+  until_come (7);
+  g_assert_nonnull (banyan_thumb_get_texture (some[5]));
+  /* With seven of the 48 taken by those there is room for all 32 of the thumbnails, and for no more. */
+  n_came = 0;
+  for (guint i = 116; i < 132; i++)
+    thumbs[i] = hold (i);
+  until_come (12);
+  wait_msec (300);
+  g_assert_cmpint (n_came, ==, 12);
+  for (guint i = 0; i < 132; i++)
     banyan_thumb_let_go (thumbs[i]);
-  some[1] = banyan_thumb_hold_once (file, square_stamp, 990, came, NULL);
-  until_come (3);
-  g_assert_nonnull (banyan_thumb_get_texture (some[1]));
   banyan_thumb_let_go (some[0]);
-  banyan_thumb_let_go (some[1]);
+  banyan_thumb_let_go (some[5]);
   banyan_thumbs_forget ();
 }
 

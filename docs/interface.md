@@ -227,7 +227,8 @@ line for every key from the first day.
   else the icon of its type; of a folder the first four pictures in it; of several files three of their pictures. When a folder is opened
   its first file is selected. The picture that is in memory is there at once, unless the file has less than 512 KiB and the user stays at it, and another one, made for just this place
   (see "Thumbnails"), after it: at once for a JPEG file; of another kind, in a place of more than 1024 pixels, first one of so many. An
-  arrow that is held down asks only about the file it stops at. A picture that is smaller than its place is shown as large as it is. A
+  arrow that is held down asks only about the file it stops at. Once a picture is there that of the next file is made, on the way the user
+  went last, and is there at once when the user goes on. A picture that is smaller than its place is shown as large as it is. A
   double click on it is one on the file, and the wheel over it leads to the next file or the one before.
 - **The strip** has all files of the folder in one row, each with its thumbnail or icon and up to two lines of its name, unless
   the settings want none. The file that is selected with a key comes to its middle in 200 ms, or at once with GTK's animations off; after a
@@ -267,7 +268,7 @@ They are those all programs of the user share, the thumbnail specification of fr
   alone is given on, without colour profiles and texts.
 - **A picture for one place on the screen** can be made as well, for a place larger than any thumbnail: by the same programs
   in the same sandbox, in just the size of that place, up to 2560 pixels, and refused beyond that. The gallery shows them. They are not kept, neither
-  in the cache nor in memory once they are out of sight; when nobody waits for one any more its program is stopped. They count among the 32 MiB, and one that has
+  in the cache nor in memory once they are out of sight; when nobody waits for one any more its program is stopped. They count beside the 32 MiB of the thumbnails, up to 48 MiB for all together, and one that has
   no room there is made with 1024 pixels at most.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,
   `TryExec`, `MimeType`; looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, where a file hides those of the same

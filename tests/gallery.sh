@@ -40,7 +40,7 @@ echo "good photo" >"$h/isles/photo.jpg"
 echo "good screen" >"$h/isles/screen.png"
 mkdir "$h/sizes"
 echo "good little" >"$h/sizes/1.jpg"
-{ echo "good much"; head -c 600000 /dev/zero; } >"$h/sizes/2.jpg"
+for i in 2 3 4; do { echo "good much"; head -c 600000 /dev/zero; } >"$h/sizes/$i.jpg"; done
 echo "crash bad" >"$h/isles/spoilt.jpg"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/isles/words.txt"
 for i in $(seq -w 1 60); do echo "good r$i" >"$h/row/r$i.jpg"; done
@@ -142,11 +142,24 @@ said "selected 'r12.jpg'" && fail "the strip has not moved"
 from_here; key End
 expect "to the end" "selected 'r60.jpg'" "strip at $((60 * 112 - 4 - 942))"
 
-go "~/sizes"; expect "two files, a small one and a large one" "selected '1.jpg'" "gallery has a picture"
-sleep 1; from_here; key Right
-expect "of the large one its thumbnail" "selected '2.jpg'" "gallery asks" "gallery has a picture"
+# A picture for the place has more than 256 pixels, a thumbnail has not.
+go "~/row"; expect "the row once more" "selected 'r01.jpg'" "gallery has the next one ready"
+sleep 0.5; made=$(grep -c "^begin r02 [3-9]" "$BWRAP_LOG"); from_here; key Right
+expect "the next picture is made before it is wanted" "selected 'r02.jpg'" "gallery has a picture" "gallery has the next one ready"
+[ "$(grep -c "^begin r02 [3-9]" "$BWRAP_LOG")" = "$made" ] || fail "and not made again"
+refuse "nor asked for" "gallery wants"
+key Right Right; sleep 0.8; from_here; key Left
+expect "on the way back" "selected 'r03.jpg'" "gallery has the next one ready"
+sleep 0.3; made=$(grep -c "^begin r02 [3-9]" "$BWRAP_LOG"); from_here; key Left
+expect "it is the one before" "selected 'r02.jpg'"
+sleep 0.5; [ "$(grep -c "^begin r02 [3-9]" "$BWRAP_LOG")" = "$made" ] || fail "that is ready"
+echo "PASS that is ready" >>"$w/results"
+
+go "~/sizes"; expect "a small file and large ones" "selected '1.jpg'" "gallery has a picture"
+sleep 1; from_here; key End
+expect "of a large one its thumbnail" "selected '4.jpg'" "gallery asks" "gallery has a picture"
 [ "$(line_of "gallery has a picture")" -lt "$(line_of "gallery asks")" ] || fail "is there before the disk is asked"
-sleep 1; from_here; key Left
+sleep 1; from_here; key Home
 expect "of the small one" "selected '1.jpg'" "gallery asks" "gallery has a picture"
 [ "$(line_of "gallery has a picture")" -gt "$(line_of "gallery asks")" ] || fail "no thumbnail stands in: it would fill the place, and shrink"
 echo "PASS nothing stands in that would fill the place, and shrink" >>"$w/results"

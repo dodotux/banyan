@@ -12,7 +12,7 @@
  * and those before stay.
  *
  * A picture for one place on the screen (banyan_thumb_hold_once()) is of just the size of that, and larger than any
- * thumbnail if need be. It goes when nobody holds it, and when there is no room for it whoever asked is told, and may ask for less.
+ * thumbnail if need be. It goes when nobody holds it; it counts beside the others, up to MOST_WITH_LARGE for all; and when there is no room for it whoever asked is told, and may ask for less.
  *
  * Files that pass by while a list is scrolled are not asked for: only when nothing new has come into sight for
  * REST_MSEC; but for the one the user looks at now. Where the thumbnails come from: banyan-thumb-queue.c. Nothing of all this is there before the first file
@@ -27,6 +27,8 @@
 #include <math.h>
 
 #define MOST_BYTES (32 * 1024 * 1024)
+/* With the pictures for one place, of which there may be two of 17 MiB on the largest screen, the next one being made before it is wanted. */
+#define MOST_WITH_LARGE (48 * 1024 * 1024)
 #define KEPT_BYTES (8 * 1024 * 1024)
 #define REST_MSEC 100
 /* A picture for one place has come, and was drawn since: what that took besides is given back to the system. */
@@ -70,7 +72,7 @@ static GHashTable *pictures; /* its key -> Picture */
 static GQueue waiting;       /* Picture: to be asked for once nothing new comes into sight */
 static guint rest_id;
 static guint trim_id;
-static gsize n_bytes, n_kept_bytes; /* of all of them, and of those nobody holds */
+static gsize n_bytes, n_kept_bytes, n_once_bytes; /* of all of them, of those nobody holds, and of those for one place */
 static guint n_refused;
 static guint64 clock_;
 
@@ -84,6 +86,8 @@ picture_free (gpointer data)
   if (picture->waits != NULL)
     g_queue_delete_link (&waiting, picture->waits);
   n_bytes -= picture->bytes;
+  if (picture->once)
+    n_once_bytes -= picture->bytes;
   if (picture->holds->len == 0)
     n_kept_bytes -= picture->bytes;
   n_refused -= picture->refused > 0;
@@ -94,11 +98,20 @@ picture_free (gpointer data)
   g_free (picture);
 }
 
+/* Whether MORE bytes are too many for those that are held; ONCE: they are of a picture for one place. */
+static gboolean
+is_too_much (gssize more, gboolean once)
+{
+  gssize all = (gssize) (n_bytes - n_kept_bytes) + more;
+
+  return all > MOST_WITH_LARGE || (!once && all - (gssize) n_once_bytes > MOST_BYTES);
+}
+
 /* The one not looked at for the longest time goes first. */
 static void
 make_room (void)
 {
-  while (n_kept_bytes > 0 && (n_kept_bytes > KEPT_BYTES || n_bytes > MOST_BYTES))
+  while (n_kept_bytes > 0 && (n_kept_bytes > KEPT_BYTES || is_too_much ((gssize) n_kept_bytes, FALSE)))
     {
       GHashTableIter iter;
       gpointer value;
@@ -288,7 +301,7 @@ picture_came (GObject *thumb, gpointer data)
     }
   bytes = 4 * (gsize) gdk_texture_get_width (GDK_TEXTURE (thumb)) * (gsize) gdk_texture_get_height (GDK_TEXTURE (thumb));
   /* A window full of them was asked for before the first had come. The pane, which is first, has but a few. */
-  if ((!picture->first || picture->once) && n_bytes - n_kept_bytes + bytes > MOST_BYTES + picture_replaces (picture))
+  if ((!picture->first || picture->once) && is_too_much ((gssize) bytes - (gssize) picture_replaces (picture), picture->once))
     {
       if (picture->once)
         {
@@ -302,6 +315,8 @@ picture_came (GObject *thumb, gpointer data)
   picture->texture = GDK_TEXTURE (g_object_ref (thumb));
   picture->bytes = bytes;
   n_bytes += bytes;
+  if (picture->once)
+    n_once_bytes += bytes;
   for (guint i = 0; i < holds->len; i++)
     g_clear_pointer (&((BanyanThumb *) holds->pdata[i])->before, banyan_thumb_let_go);
   make_room ();
@@ -333,7 +348,7 @@ picture_ask (Picture *picture)
 static void
 wait_for_refused (void)
 {
-  gsize there = n_bytes - n_kept_bytes;
+  gssize more = 0;
   GHashTableIter iter;
   gpointer value;
 
@@ -344,9 +359,9 @@ wait_for_refused (void)
     {
       Picture *picture = value;
 
-      if (picture->refused == 0 || there + picture->refused > MOST_BYTES + picture_replaces (picture))
+      if (picture->refused == 0 || is_too_much (more + (gssize) picture->refused - (gssize) picture_replaces (picture), FALSE))
         continue;
-      there += picture->refused;
+      more += (gssize) picture->refused;
       picture_wait (picture);
     }
 }
@@ -360,7 +375,7 @@ ask_for_those_in_sight (gpointer data)
     {
       Picture *picture = g_queue_peek_head (&waiting);
 
-      if (picture->first || n_bytes - n_kept_bytes < MOST_BYTES + picture_replaces (picture))
+      if (picture->first || !is_too_much (1 - (gssize) picture_replaces (picture), FALSE))
         {
           picture_ask (picture);
           continue;
