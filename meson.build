@@ -96,10 +96,12 @@ if glycin.found()
   preview = executable('banyan-preview',
     preview_resources,
     'src/preview/banyan-canvas.c',
+    'src/preview/banyan-float.c',
     'src/preview/banyan-image.c',
     'src/preview/banyan-preview-application.c',
     'src/preview/banyan-preview-main.c',
     'src/preview/banyan-preview-window.c',
+    'src/preview/banyan-text.c',
     dependencies: [ui, glycin],
     install: true, install_dir: get_option('libexecdir'))
   configure_file(input: 'data/org.dodotux.Preview.service.in', output: 'org.dodotux.Preview.service',

@@ -259,16 +259,20 @@ line for every key from the first day.
 
 ## The preview window
 
-- **One file, over the window that asked**: a picture, or else its icon with its name, type, size and the time of its last change; of a folder how
+- **One file, over the window that asked**: a picture, a text, a film, or else its icon with its name, type, size and the time of its last change; of a folder how
   many files are in it. The settings for thumbnails do not matter here: who opens this window wants to see the file.
-- **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, until the user gives it one: then
-  it keeps that until it is closed. A picture has a point of the desktop for each of its own at most.
+- **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, its middle always at the same
+  place, until the user gives it one by an edge: then it keeps that until it is closed. For the compositor the window has the largest size all the time; what is not
+  seen of it lets clicks through. A picture has a point of the desktop for each of its own at most.
 - **Another file takes the place of the one before at once**, without a transition, when it is ready; when that takes longer than 0.3 s its icon is
   there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
   `Prepare` names is read ahead.
 - **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
-- **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files; Enter opens the file with the default
-  application, and a folder in the window that asked, and closes the preview; F and F11 give it the whole screen, as a double click on a
+- **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and the window says so.
+- **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What
+  can be played is what the GStreamer of the system can. They are played in the process of the window itself, which no sandbox holds.
+- **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files, from a text too, which Page Up, Page Down, Home and End scroll, as the wheel does; Enter opens the file with the default
+  application, and a folder in the window that asked, and closes the preview; P stops a film or a sound and lets it go on; F and F11 give it the whole screen, as a double click on a
   picture does. There the bar is seen while the pointer moves.
 - **It follows the window that asked**: another file selected there is shown here. In the columns and the list the arrows lead to the file before and the next
   one; among icons those that point up and down to the row above and below. It is closed with that window.

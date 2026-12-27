@@ -7,15 +7,17 @@
 # goes on it is a letter; an arrow in the preview moves the selection, and the picture with it; an arrow that is held down piles up no calls; Banyan
 # goes on when the preview is killed, and closes it with its own window.
 #
-# Usage: tests/space.sh BANYAN PREVIEW NEW_PNG   BANYAN: the program to test
+# Usage: tests/space.sh BANYAN PREVIEW NEW_PNG POINTER   BANYAN: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 3 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] || { echo "space.sh: usage: tests/space.sh BANYAN PREVIEW NEW_PNG" >&2; exit 2; }
+[ "$#" = 4 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] && [ -x "$4" ] || { echo "space.sh: usage: tests/space.sh BANYAN PREVIEW NEW_PNG POINTER" >&2; exit 2; }
 full() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bin=$(full "$1")
 preview=$(full "$2")
 new_png=$(full "$3")
+pointer=$(full "$4")
+export pointer
 me=space.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -59,6 +61,11 @@ from_here; key Right
 expect "the one that points right too" "selected 'mypic.png'" "picture of 'mypic.png'"
 from_here; key Up
 expect "and back" "selected 'my photo.png'" "picture of 'my photo.png'" "reads 'b.png'"
+# The window is larger than what is seen of it. That is 400 wide in the middle of the screen, over a window of 960 by 600; the row is left of it.
+sleep 0.3; from_here; "$pointer" 1280 720 to 300 160 wait 60 to 260 162 wait 60 down up wait 60
+expect "a click beside it is one on Banyan, and is followed" "selected 'b.png'" "picture of 'b.png'"
+sleep 0.4; wlrctl window focus title:b.png; sleep 0.2; from_here; key Down
+expect "with the keys there again" "selected 'my photo.png'" "picture of 'my photo.png'"
 from_here; key space; gone "Space closes it"
 from_here; key Up; sleep 0.4
 expect "the keys are here again" "selected 'b.png'"

@@ -7,16 +7,17 @@
 # until the user says otherwise; the next picture is ready before it is wanted; of many files that pass by the last one is shown; what cannot
 # be read has its icon; arrows and Enter are told to who asked; it goes with that one, and its process some time later.
 #
-# Usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG   PREVIEW: the program to test
+# Usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER   PREVIEW: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 3 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] || { echo "shown.sh: usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG" >&2; exit 2; }
+[ "$#" = 4 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] && [ -x "$4" ] || { echo "shown.sh: usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER" >&2; exit 2; }
 full() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bin=$(full "$1")
 ask=$(full "$2")
 new_png=$(full "$3")
-export ask
+pointer=$(full "$4")
+export ask pointer
 me=shown.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -30,22 +31,26 @@ ok() { echo "PASS $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 h=$work/home
-mkdir -p "$h/f/isles" "$h/.config/labwc"
+mkdir -p "$h/f/isles"
 for picture in wide:400:250 tall:300:420 large:3000:1500 dot:16:16; do
 	size=${picture#*:}
 	"$new_png" "$h/f/${picture%%:*}.png" "${size%:*}" "${size#*:}" || { echo "shown.sh: cannot make a picture" >&2; exit 2; }
 done
 echo "no picture at all" >"$h/f/spoilt.png"
 echo x >"$h/f/isles/one"
-echo x >"$h/f/thing.unknown"
+printf '\001\002\377\000' >"$h/f/thing.unknown"
+printf 'Boat leaves 07:40\nPier 3\n' >"$h/f/words.txt"
+seq 1 400 >"$h/f/long.txt"
+seq 1 300000 >"$h/f/endless.txt"
+printf 'caf\351 au lait\n' >"$h/f/latin.txt"
+printf 'a\000b\n' >"$h/f/zero.txt"
+# Eight seconds of nothing in a WAV file: 8000 samples a second of 8 bits.
+{ printf 'RIFF\044\372\000\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\372\000\000'
+	head -c 64000 /dev/zero | tr '\000' '\200'; } >"$h/f/still.wav"
+echo "no sound at all" >"$h/f/spoilt.wav"
 for i in 1 2 3 4 5 6 7 8 9; do "$new_png" "$h/f/p$i.png" 41$i 300; done
 # shellcheck source=tests/preview-service.sh
 . "$here/preview-service.sh"
-cat >"$h/.config/labwc/rc.xml" <<'RC'
-<labwc_config><keyboard><default/>
-<keybind key="W-1"><action name="ResizeTo" width="700" height="500"/></keybind>
-</keyboard></labwc_config>
-RC
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -78,6 +83,34 @@ expect "a file that is not there" "card of 'nowhere.png'"
 show thing.unknown
 expect "a file of no kind" "card of 'thing.unknown'"
 
+show words.txt
+expect "a text" "text of 'words.txt'" "3 lines"
+show long.txt
+expect "a long one" "text of 'long.txt'" "401 lines" "window of 860 by 633"
+sleep 0.3; from_here; key Page_Down
+expect "goes on with a key" "scrolled to 5"
+from_here; key End
+expect "to its end" "scrolled to "
+from_here; key Down
+expect "an arrow leads to another file all the same" "step 3"
+show endless.txt
+expect "a very long one: the first of it" "text of 'endless.txt'" "lines, and there are more"
+show latin.txt
+expect "one in letters nobody told us of: its icon" "card of 'latin.txt'"
+show zero.txt
+expect "and one that is none" "card of 'zero.txt'"
+show still.wav
+expect "a sound: it is played, below its icon" "plays a sound" "card of 'still.wav'"
+sleep 0.3; from_here; key p
+expect "a key stops it" "paused"
+from_here; key p
+expect "and lets it go on" "goes on"
+show isles
+expect "a folder after it: it is not heard any more" "plays no more" "card of 'isles'"
+show still.wav; expect "it is played once more" "plays a sound"
+show spoilt.wav
+expect "one that is none: it is not heard any more" "plays no more" "cannot be played" "card of 'spoilt.wav'"
+show wide.png; expect "a picture after it" "picture of 'wide.png'"
 from_here; key Right
 expect "an arrow is told to who asked" "step 5"
 from_here; key Up
@@ -95,12 +128,13 @@ expect "of many that pass by the last one is shown" "picture of 'p9.png'"
 n=$(tail -n "+$((mark + 1))" "$w/out" | grep -c "reads ")
 [ "$n" -le 4 ] || fail "and not each of them is read: $n"
 
-from_here; super 1
-expect "the user gives the window another size" "window sized by the user"
-show wide.png
-expect "it stays with the next file" "picture of 'wide.png'"
+show wide.png; expect "a picture of 400 by 250" "window of 400 by 286"; sleep 0.4
+# In the middle of the screen, of 1280 by 720.
+from_here; "$pointer" 1280 720 to 700 360 wait 60 to 841 360 wait 60 down to 901 360 up wait 60
+expect "its edge is dragged" "window sized by the user"
+show tall.png
+expect "it stays so with the next file" "picture of 'tall.png'"
 sleep 0.3; refuse "as large as it was" "window of"
-
 from_here; key F11
 expect "the whole screen" "on the whole screen"
 from_here; key Escape

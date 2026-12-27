@@ -98,9 +98,9 @@ test('preview', sh, args: [files('preview.sh'), banyan, new_png], timeout: 120,
 
 if glycin.found()
   ask_preview = executable('ask-preview', 'ask-preview.c', dependencies: gio)
-  test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png], timeout: 120,
+  test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png, pointer], timeout: 120,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
-  test('space', sh, args: [files('space.sh'), banyan, preview, new_png], timeout: 120,
+  test('space', sh, args: [files('space.sh'), banyan, preview, new_png, pointer], timeout: 120,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 endif
 
