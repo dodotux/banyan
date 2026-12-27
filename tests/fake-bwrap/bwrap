@@ -18,7 +18,6 @@ while [ "$#" -gt 0 ]; do
 	case $1 in
 	--unshare-all) net=yes; shift ;;
 	--die-with-parent) parent=yes; shift ;;
-	--new-session) session=yes; shift ;;
 	--clearenv) env=yes; shift ;;
 	--size) size=$2; shift 2 ;;
 	--tmpfs)
@@ -49,6 +48,8 @@ while [ "$#" -gt 0 ]; do
 	*) break ;;
 	esac
 done
+# Banyan has given it a session of its own, which it leads.
+[ "$(sed 's/.*) //' /proc/$$/stat | cut -d ' ' -f 4)" != "$$" ] || session=yes
 [ "$net$parent$session$env$root" = yesyesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || refuse "not shut in"
 # A shell gives out what the program has made: sh -c SCRIPT sh OUTPUT PROGRAM...
 [ "$1 $2 $4 $5" = "/bin/sh -c sh $out_there/thumb.png" ] || refuse "runs $1 $2"

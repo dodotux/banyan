@@ -555,7 +555,7 @@ job_dup_command (Job *job, const char *bwrap)
     "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig", "--proc", "/proc", "--dev", "/dev",
     "--size", MOST_TEMPORARY, "--tmpfs", "/dev/shm", "--remount-ro", "/dev", "--size", MOST_TEMPORARY, "--tmpfs", "/tmp",
     "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
-    "--setenv", "GIO_USE_VFS", "local", "--unshare-all", "--die-with-parent", "--new-session", "--chdir", "/",
+    "--setenv", "GIO_USE_VFS", "local", "--unshare-all", "--die-with-parent", "--chdir", "/",
   };
   g_autoptr (GStrvBuilder) words = g_strv_builder_new ();
   g_autofree char *path = g_file_get_path (job->file);
@@ -619,11 +619,12 @@ set_limit (int what, rlim_t most)
   setrlimit (what, &limit);
 }
 
-/* In the process that is to be the thumbnailer, before it is that: it leads a group of its own, too (job_stop()). */
+/* In the process that is to be the thumbnailer, before it is that. In a session of its own it has no terminal,
+ * and leads a group nobody leaves while the sandbox is made: bwrap's --new-session would leave it (job_stop()). */
 static void
 limit_itself (gpointer data)
 {
-  setpgid (0, 0);
+  setsid ();
   set_limit (RLIMIT_DATA, MOST_MEMORY);
   set_limit (RLIMIT_FSIZE, MOST_FILE);
   set_limit (RLIMIT_CORE, 0);
