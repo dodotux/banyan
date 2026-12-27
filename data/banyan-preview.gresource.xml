@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 The Dodotux authors -->
+<gresources>
+  <gresource prefix="/org/dodotux/Preview">
+    <file preprocess="xml-stripblanks">org.dodotux.Preview1.xml</file>
+  </gresource>
+</gresources>

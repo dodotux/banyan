@@ -5,6 +5,7 @@
 #   src/core/     the model of a folder: GIO only, no display; the desktop will use it too
 #   src/ui/       widgets shared with the desktop
 #   src/manager/  the program
+#   src/preview/  the window that shows one file, a program of its own
 #   src/thumbnailer/  makes the thumbnails of JPEG files, a program of its own
 # core and ui see no header of the manager: each is given only the directories it may include.
 project('banyan', 'c',
@@ -87,6 +88,23 @@ banyan = executable('banyan',
   'src/manager/banyan-window.c',
   dependencies: ui,
   install: true)
+
+# Without it Space does nothing.
+glycin = dependency('glycin-2', version: '>= 2.0', required: get_option('preview'))
+if glycin.found()
+  preview = executable('banyan-preview',
+    preview_resources,
+    'src/preview/banyan-canvas.c',
+    'src/preview/banyan-image.c',
+    'src/preview/banyan-preview-application.c',
+    'src/preview/banyan-preview-main.c',
+    'src/preview/banyan-preview-window.c',
+    dependencies: [ui, glycin, dependency('gtk4-wayland')],
+    install: true, install_dir: get_option('libexecdir'))
+  configure_file(input: 'data/org.dodotux.Preview.service.in', output: 'org.dodotux.Preview.service',
+    configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-preview'},
+    install_dir: get_option('datadir') / 'dbus-1/services')
+endif
 
 # Without it another thumbnailer of the system takes these files.
 jpeg = dependency('libjpeg', required: get_option('jpeg-thumbnailer'))

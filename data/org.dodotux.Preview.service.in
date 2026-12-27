@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+[D-BUS Service]
+Name=org.dodotux.Preview
+Exec=@PROGRAM@ --gapplication-service

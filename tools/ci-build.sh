@@ -34,19 +34,19 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
-		libjpeg62-turbo-dev libpng-dev \
+		libjpeg62-turbo-dev libpng-dev libglycin-2-dev glycin-loaders \
 		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
-	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Db_sanitize=address,undefined >/dev/null
+	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
 	meson test -C /tmp/asan --print-errorlogs
 	echo "--- the plain build, installed"
-	meson setup /tmp/build /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dbuildtype=debugoptimized >/dev/null
+	meson setup /tmp/build /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dbuildtype=debugoptimized >/dev/null
 	meson compile -C /tmp/build
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery"
+	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown"
 	for t in $tests; do
 		with=
 		case $t in sidebar) with=/tmp/build/tests/libfake-disks.so ;;
@@ -56,7 +56,9 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 		pictures | preview) with=/tmp/build/tests/new-png ;;
 		views-*) with="/tmp/build/tests/pointer ${t#views-}" ;;
 		rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
-		(sh "/src/tests/${t%%-*}.sh" /usr/bin/banyan $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
+		program=/usr/bin/banyan
+		case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png" ;; esac
+		(sh "/src/tests/${t%%-*}.sh" "$program" $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done
 	wait
 	for t in $tests; do echo "--- $t"; cat "/tmp/$t.log"; done

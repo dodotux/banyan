@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 The Dodotux authors -->
+<!-- The window that shows a file, at /org/dodotux/Preview (docs/interface.md). -->
+<node>
+  <interface name="org.dodotux.Preview1">
+    <method name="ShowFile">
+      <arg type="s" direction="in" name="uri"/>
+      <arg type="s" direction="in" name="window_handle"/>
+      <arg type="b" direction="in" name="close_if_already_visible"/>
+      <arg type="s" direction="in" name="activation_token"/>
+    </method>
+    <method name="Prepare">
+      <arg type="s" direction="in" name="uri"/>
+    </method>
+    <method name="Close"/>
+    <property name="Visible" type="b" access="read"/>
+    <signal name="SelectionEvent">
+      <arg type="u" name="direction"/>
+    </signal>
+    <signal name="NavigateTo">
+      <arg type="s" name="uri"/>
+    </signal>
+  </interface>
+</node>

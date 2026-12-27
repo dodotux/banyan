@@ -1,0 +1,963 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 The Dodotux authors */
+/*
+ * The window that shows one file: a picture, a text, or else its icon and what is known of it. It knows nothing of who asks: of
+ * the files beside this one it has only what it is told to prepare, and for another one it asks by a signal.
+ *
+ * The window is as large as what it shows, 85 % of the screen at most, and gets another size with each file until the user gives it one.
+ * What it showed before stays until the next is ready, and goes at once then: nothing moves, and nothing is empty in between. When that
+ * takes longer than WAIT_MSEC there is the icon.
+ *
+ * Pictures are read one at a time (banyan-image.c). When the user goes on meanwhile, the one that is on its way is shown all the
+ * same, and then the last one that was asked for: an arrow that is held down shows as many as can be read. The next one,
+ * if somebody has named it, is read when there is nothing else to do.
+ *
+ * Signals: "step", with a GtkDirectionType: another file is wanted; "enter": the user goes into the folder that is shown.
+ *
+ * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
+ */
+#include "banyan-preview-window.h"
+#include "banyan-about.h"
+#include "banyan-canvas.h"
+#include "banyan-image.h"
+#include "banyan-words.h"
+
+#include <gdk/wayland/gdkwayland.h>
+
+#include <string.h>
+
+/* Of the screen, or of the room its panels leave, of which the compositor tells before the window is there. */
+#define MOST_OF_SCREEN 0.85
+#define MOST_OF_ROOM 0.88
+#define LEAST_WIDTH 360
+#define LEAST_HEIGHT 220
+#define CARD_WIDTH 620
+#define CARD_HEIGHT 340
+#define ICON 128
+/* The icon is shown when there was nothing better for so long. */
+#define WAIT_MSEC 300
+/* And for so long before the window is there: it is not to come with one thing and turn to another. */
+#define FIRST_WAIT_MSEC 700
+/* The window has kept its size for so long: a picture is made anew for it. */
+#define FIT_MSEC 150
+/* A picture is made anew where it has fewer pixels than its place, or many more. */
+#define NEAR_ENOUGH 0.98
+#define FAR_TOO_MANY 1.3
+
+/* A picture that is there or on its way. */
+typedef struct
+{
+  BanyanPreviewWindow *window; /* NULL: nobody wants it any more, and it goes when it is there */
+  GFile *file;
+  GCancellable *cancellable;
+  GdkTexture *texture; /* NULL: not yet, or there is none */
+  int width;           /* of the picture itself */
+  int height;
+  gboolean over;       /* there is no more to come */
+} Load;
+
+struct _BanyanPreviewWindow
+{
+  GtkApplicationWindow parent_instance;
+
+  GtkWidget *names[2]; /* of the bar, and of the one over a whole screen */
+  GtkWidget *openers[2];
+  GtkWidget *bar;
+  GtkWidget *over; /* GtkRevealer */
+  GtkWidget *stack;
+  GtkWidget *canvas;
+  GtkWidget *icon;
+  GtkWidget *words[4]; /* the name, the type, how much, when */
+
+  GFile *file;     /* that was asked for last */
+  gboolean is_folder;
+  gboolean seen;   /* it is what is shown, or as much of it as there is */
+  BanyanAsker *asker;
+  guint wait_id;
+  Load *load;      /* the one that is read or shown */
+  Load *next;      /* the one that may be wanted next */
+  gboolean awaits; /* the picture of the file is to be read when the one that is on its way is there */
+  GFile *prepare;  /* NULL: nobody knows which will be next */
+  guint fit_id;
+
+  GCancellable *cancellable; /* of what is asked about the file beside the asker */
+  int most_width;  /* of what is shown, in points; 0: nothing is known of the screen */
+  int most_height;
+  int bar_height;
+  int width;       /* the size it has given itself */
+  int height;
+  gboolean by_user; /* the user has given it another one */
+  gboolean whole;   /* it has the whole screen, or had it a moment ago */
+  guint again_id;
+  double pointer_x;
+  double pointer_y;
+  guint still_id;  /* until the bar over the whole screen goes */
+};
+
+enum
+{
+  STEP,
+  ENTER,
+  N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
+
+G_DEFINE_FINAL_TYPE (BanyanPreviewWindow, banyan_preview_window, GTK_TYPE_APPLICATION_WINDOW)
+
+static void window_read_next (BanyanPreviewWindow *self);
+
+/* How large it is */
+
+/* What may be shown, in points: of the screen the window is on. */
+static void
+window_get_most (BanyanPreviewWindow *self, int *width, int *height)
+{
+  GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
+  GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (self));
+  GdkMonitor *monitor = surface != NULL && gtk_widget_get_mapped (GTK_WIDGET (self)) ? gdk_display_get_monitor_at_surface (display, surface) : NULL;
+
+  if (monitor != NULL)
+    {
+      GdkRectangle screen;
+
+      gdk_monitor_get_geometry (monitor, &screen);
+      self->most_width = (int) (screen.width * MOST_OF_SCREEN);
+      self->most_height = (int) (screen.height * MOST_OF_SCREEN);
+    }
+  *width = self->most_width > 0 ? self->most_width : 960;
+  *height = self->most_height > 0 ? self->most_height : 640;
+}
+
+/* Of the bar, which is there unless what is shown has the whole screen. */
+static int
+bar_height (BanyanPreviewWindow *self)
+{
+  if (self->bar_height == 0)
+    gtk_widget_measure (self->bar, GTK_ORIENTATION_VERTICAL, -1, &self->bar_height, NULL, NULL, NULL);
+  return self->bar_height;
+}
+
+/* The same in pixels of the screen, or, before it is known which screen, of that with the most of them. */
+static void
+window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
+{
+  gboolean whole = gtk_window_is_fullscreen (GTK_WINDOW (self));
+
+  if (gtk_widget_get_mapped (GTK_WIDGET (self)))
+    {
+      double scale = banyan_canvas_get_scale (BANYAN_CANVAS (self->canvas));
+
+      if (whole || self->by_user)
+        {
+          *width = gtk_widget_get_width (self->stack);
+          *height = gtk_widget_get_height (self->stack);
+        }
+      else
+        {
+          window_get_most (self, width, height);
+          *height -= bar_height (self);
+        }
+      *width = (int) (*width * scale + 0.5);
+      *height = (int) (*height * scale + 0.5);
+      return;
+    }
+  *width = *height = 1;
+  for (guint i = 0; i < g_list_model_get_n_items (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self)))); i++)
+    {
+      g_autoptr (GdkMonitor) monitor = g_list_model_get_item (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self))), i);
+      double scale = gdk_monitor_get_scale (monitor) * MOST_OF_SCREEN;
+      GdkRectangle screen;
+
+      gdk_monitor_get_geometry (monitor, &screen);
+      *width = MAX (*width, (int) (screen.width * scale + 0.5));
+      *height = MAX (*height, (int) (screen.height * scale - bar_height (self) * gdk_monitor_get_scale (monitor) + 0.5));
+    }
+}
+
+/* As large as what is shown. */
+static void
+window_fit (BanyanPreviewWindow *self)
+{
+  const char *shown = gtk_stack_get_visible_child_name (GTK_STACK (self->stack));
+  int most_width, most_height, width = CARD_WIDTH, height = CARD_HEIGHT, bar = bar_height (self);
+
+  if (self->by_user || shown == NULL || gtk_window_is_fullscreen (GTK_WINDOW (self)))
+    return;
+  window_get_most (self, &most_width, &most_height);
+  most_height -= bar;
+  if (strcmp (shown, "picture") == 0 && self->load != NULL && self->load->texture != NULL)
+    banyan_canvas_fit (self->load->width, self->load->height, most_width, most_height, &width, &height);
+  width = CLAMP (width, LEAST_WIDTH, MAX (LEAST_WIDTH, most_width));
+  height = CLAMP (height, LEAST_HEIGHT, MAX (LEAST_HEIGHT, most_height)) + bar;
+  if (width == self->width && height == self->height)
+    return;
+  self->width = width;
+  self->height = height;
+  g_debug ("window of %d by %d", width, height);
+  gtk_window_set_default_size (GTK_WINDOW (self), width, height);
+}
+
+static gboolean
+window_size_again (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+
+  self->again_id = 0;
+  self->whole = FALSE;
+  gtk_window_set_default_size (GTK_WINDOW (self), self->width, self->height);
+  return G_SOURCE_REMOVE;
+}
+
+/* GTK says it whenever the window has another size, those it gave itself too. */
+static void
+window_resized (BanyanPreviewWindow *self)
+{
+  int width, height;
+
+  gtk_window_get_default_size (GTK_WINDOW (self), &width, &height);
+  if (self->by_user || !gtk_widget_get_mapped (GTK_WIDGET (self)) || gtk_window_is_fullscreen (GTK_WINDOW (self))
+      || (width == self->width && height == self->height))
+    return;
+  /* Back from the whole screen the compositor gives it the size it had, and there may be another file in it. */
+  if (self->whole)
+    {
+      if (self->again_id == 0)
+        self->again_id = g_idle_add (window_size_again, self);
+      return;
+    }
+  self->by_user = TRUE;
+  g_debug ("window sized by the user");
+}
+
+/* Before it is there the compositor tells how much room there is on its screen. GTK has reckoned without that by now, and does so once
+ * more with the size that follows from it. */
+static void
+window_compute_size (GdkToplevel *toplevel, GdkToplevelSize *size, gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  int width, height;
+
+  if (self->most_width > 0)
+    return;
+  gdk_toplevel_size_get_bounds (size, &width, &height);
+  /* One that says nothing gives a number beyond any screen. */
+  if (width < 1 || height < 1 || width > G_MAXINT16 || height > G_MAXINT16)
+    return;
+  self->most_width = (int) (width * MOST_OF_SCREEN);
+  self->most_height = (int) (height * MOST_OF_ROOM);
+  g_debug ("room for %d by %d", self->most_width, self->most_height);
+  window_fit (self);
+  g_signal_emit_by_name (toplevel, "compute-size", size);
+}
+
+/* Pictures */
+
+static void
+load_free (Load *load)
+{
+  g_object_unref (load->file);
+  g_object_unref (load->cancellable);
+  g_clear_object (&load->texture);
+  g_free (load);
+}
+
+/* Nobody wants it any more. */
+static void
+load_drop (Load *load)
+{
+  if (load->over)
+    {
+      load_free (load);
+      return;
+    }
+  load->window = NULL;
+  g_cancellable_cancel (load->cancellable);
+}
+
+static void window_load_over (BanyanPreviewWindow *self, Load *load);
+
+static void
+load_came (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Load *load = data;
+  g_autoptr (GError) error = NULL;
+
+  load->texture = banyan_image_load_finish (result, &load->width, &load->height, &error);
+  load->over = TRUE;
+  if (load->window == NULL)
+    {
+      load_free (load);
+      return;
+    }
+  if (error != NULL)
+    g_debug ("no picture: %s", error->message);
+  window_load_over (load->window, load);
+}
+
+static Load *
+load_new (BanyanPreviewWindow *self, GFile *file)
+{
+  Load *load = g_new0 (Load, 1);
+  int width, height;
+  g_autofree char *name = g_file_get_basename (file);
+
+  load->window = self;
+  load->file = g_object_ref (file);
+  load->cancellable = g_cancellable_new ();
+  window_get_most_pixels (self, &width, &height);
+  g_debug ("reads '%s' for %d by %d", name, width, height);
+  banyan_image_load (file, width, height, load->cancellable, load_came, load);
+  return load;
+}
+
+/* What is shown */
+
+static void
+window_say_name (BanyanPreviewWindow *self, GFile *file)
+{
+  g_autofree char *name = g_file_get_basename (file);
+  g_autofree char *display_name = name != NULL ? g_filename_display_name (name) : g_file_get_uri (file);
+  g_autofree char *words = banyan_words_in_one (display_name);
+
+  gtk_window_set_title (GTK_WINDOW (self), words);
+  for (guint i = 0; i < G_N_ELEMENTS (self->names); i++)
+    gtk_label_set_label (GTK_LABEL (self->names[i]), words);
+  gtk_label_set_label (GTK_LABEL (self->words[0]), words);
+}
+
+/* KIND of what is shown now, all of it at once. */
+static void
+window_turn_to (BanyanPreviewWindow *self, const char *kind, GFile *file)
+{
+  window_say_name (self, file);
+  gtk_stack_set_visible_child_name (GTK_STACK (self->stack), kind);
+  g_debug ("%s of '%s'", kind, gtk_window_get_title (GTK_WINDOW (self)));
+  if (strcmp (kind, "picture") != 0)
+    banyan_canvas_set (BANYAN_CANVAS (self->canvas), NULL, 0, 0);
+  window_fit (self);
+  if (!gtk_widget_get_visible (GTK_WIDGET (self)))
+    gtk_window_present (GTK_WINDOW (self));
+}
+
+static gboolean
+window_waited (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+
+  self->wait_id = 0;
+  /* What is on its way takes its place later. */
+  window_turn_to (self, "card", self->file);
+  return G_SOURCE_REMOVE;
+}
+
+/* From now on for WAIT_MSEC. */
+static void
+window_wait (BanyanPreviewWindow *self)
+{
+  g_clear_handle_id (&self->wait_id, g_source_remove);
+  self->wait_id = g_timeout_add (gtk_widget_get_mapped (GTK_WIDGET (self)) ? WAIT_MSEC : FIRST_WAIT_MSEC, window_waited, self);
+}
+
+static void
+window_seen (BanyanPreviewWindow *self)
+{
+  self->seen = TRUE;
+  g_clear_handle_id (&self->wait_id, g_source_remove);
+}
+
+static void
+window_show_card (BanyanPreviewWindow *self)
+{
+  window_seen (self);
+  window_turn_to (self, "card", self->file);
+}
+
+static void
+window_show_picture (BanyanPreviewWindow *self, Load *load)
+{
+  if (g_file_equal (load->file, self->file))
+    window_seen (self);
+  else
+    window_wait (self);
+  banyan_canvas_set (BANYAN_CANVAS (self->canvas), load->texture, load->width, load->height);
+  g_debug ("picture has %d by %d of %d by %d", gdk_texture_get_width (load->texture), gdk_texture_get_height (load->texture), load->width, load->height);
+  window_turn_to (self, "picture", load->file);
+}
+
+/* The picture of the file is to be read now. */
+static void
+window_load (BanyanPreviewWindow *self)
+{
+  self->awaits = FALSE;
+  if (self->next != NULL && g_file_equal (self->next->file, self->file))
+    {
+      Load *ready = g_steal_pointer (&self->next);
+
+      g_clear_pointer (&self->load, load_drop);
+      self->load = ready;
+      if (ready->over)
+        window_load_over (self, ready);
+      return;
+    }
+  /* It would only hold up this one. */
+  g_clear_pointer (&self->next, load_drop);
+  if (self->load != NULL && !self->load->over)
+    {
+      self->awaits = TRUE;
+      return;
+    }
+  g_clear_pointer (&self->load, load_drop);
+  self->load = load_new (self, self->file);
+}
+
+static void
+window_load_over (BanyanPreviewWindow *self, Load *load)
+{
+  if (load == self->next)
+    {
+      if (load->texture != NULL)
+        g_debug ("has the next one ready");
+      return;
+    }
+  if (load->texture != NULL)
+    window_show_picture (self, load);
+  if (self->awaits)
+    {
+      window_load (self);
+      return;
+    }
+  if (load->texture == NULL)
+    {
+      g_clear_pointer (&self->load, load_drop);
+      window_show_card (self);
+    }
+  window_read_next (self);
+}
+
+/* The one that is likely to be next, once there is nothing else to be read. */
+static void
+window_read_next (BanyanPreviewWindow *self)
+{
+  if (self->prepare == NULL || !self->seen || (self->load != NULL && !self->load->over) || g_file_equal (self->prepare, self->file)
+      || (self->next != NULL && g_file_equal (self->next->file, self->prepare)))
+    return;
+  g_clear_pointer (&self->next, load_drop);
+  self->next = load_new (self, self->prepare);
+}
+
+/* FILE will probably be shown next; NULL: nobody knows. */
+void
+banyan_preview_window_prepare (BanyanPreviewWindow *self, GFile *file)
+{
+  g_return_if_fail (BANYAN_IS_PREVIEW_WINDOW (self));
+
+  g_set_object (&self->prepare, file);
+  if (self->next != NULL && (file == NULL || !g_file_equal (file, self->next->file)))
+    g_clear_pointer (&self->next, load_drop);
+  window_read_next (self);
+}
+
+/* The picture is made anew for a place that has another size. */
+static gboolean
+window_fit_picture (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  Load *load = self->load;
+  int width, height;
+  double scale = banyan_canvas_get_scale (BANYAN_CANVAS (self->canvas)), has;
+
+  self->fit_id = 0;
+  if (load == NULL || !load->over || load->texture == NULL || !self->seen)
+    return G_SOURCE_REMOVE;
+  banyan_canvas_fit (load->width, load->height, gtk_widget_get_width (self->canvas), gtk_widget_get_height (self->canvas), &width, &height);
+  has = gdk_texture_get_width (load->texture) / (width * scale);
+  if ((has < NEAR_ENOUGH && gdk_texture_get_width (load->texture) < load->width) || has > FAR_TOO_MANY)
+    {
+      /* That one stays on the canvas until this has come. */
+      self->load = load_new (self, load->file);
+      load_drop (load);
+      /* So is the next one. */
+      g_clear_pointer (&self->next, load_drop);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+static void
+canvas_resized (BanyanPreviewWindow *self)
+{
+  if (self->load == NULL)
+    return;
+  g_clear_handle_id (&self->fit_id, g_source_remove);
+  self->fit_id = g_timeout_add (FIT_MSEC, window_fit_picture, self);
+}
+
+/* The file */
+
+static void
+window_say (BanyanPreviewWindow *self, guint line, const char *text)
+{
+  gtk_label_set_label (GTK_LABEL (self->words[line]), text != NULL ? text : "");
+  gtk_widget_set_visible (self->words[line], text != NULL);
+}
+
+static void
+opener_came (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GAppInfo) program = g_file_query_default_handler_finish (G_FILE (source), result, &error);
+  BanyanPreviewWindow *self = data;
+  g_autofree char *label = NULL;
+
+  /* The window may be gone then. */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  label = program != NULL ? g_strdup_printf ("Open with %s", g_app_info_get_display_name (program)) : NULL;
+  for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
+    {
+      gtk_button_set_label (GTK_BUTTON (self->openers[i]), label != NULL ? label : "Open");
+      gtk_widget_set_visible (self->openers[i], program != NULL);
+    }
+}
+
+/* The disk has answered. */
+static void
+window_told (const BanyanAbout *about, gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  gboolean known = about->error == NULL && !about->is_broken;
+  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
+  g_autofree char *much = NULL, *when = NULL, *name = g_file_get_basename (self->file);
+
+  self->is_folder = known && about->is_folder;
+  if (known && about->is_folder)
+    much = about->more_inside ? g_strdup_printf ("more than %u items", about->n_inside)
+                              : g_strdup_printf ("%u item%s", about->n_inside, about->n_inside == 1 ? "" : "s");
+  else if (known)
+    much = g_format_size ((guint64) about->details.size);
+  if (known)
+    when = banyan_words_for_time (about->details.modified, now);
+  window_say (self, 1, about->error != NULL ? about->error->message : about->is_broken ? "Broken link" : about->details.type);
+  window_say (self, 2, much);
+  window_say (self, 3, when);
+  if (about->details.icon != NULL)
+    gtk_image_set_from_gicon (GTK_IMAGE (self->icon), about->details.icon);
+  else
+    gtk_image_set_from_icon_name (GTK_IMAGE (self->icon), "text-x-generic");
+  if (known && about->is_folder)
+    for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
+      {
+        gtk_button_set_label (GTK_BUTTON (self->openers[i]), "Open");
+        gtk_widget_set_visible (self->openers[i], TRUE);
+      }
+  else if (known)
+    g_file_query_default_handler_async (self->file, G_PRIORITY_DEFAULT, self->cancellable, opener_came, self);
+  else
+    for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
+      gtk_widget_set_visible (self->openers[i], FALSE);
+
+  if (known && !about->is_folder && about->details.size > 0 && name != NULL
+      && g_str_has_prefix (banyan_type_of_name (name, BANYAN_KIND_FILE), "image/"))
+    {
+      window_load (self);
+      return;
+    }
+  self->awaits = FALSE;
+  g_clear_pointer (&self->load, load_drop);
+  window_show_card (self);
+  window_read_next (self);
+}
+
+GFile *
+banyan_preview_window_get_file (BanyanPreviewWindow *self)
+{
+  g_return_val_if_fail (BANYAN_IS_PREVIEW_WINDOW (self), NULL);
+
+  return self->file;
+}
+
+void
+banyan_preview_window_show (BanyanPreviewWindow *self, GFile *file)
+{
+  g_autoptr (GPtrArray) files = g_ptr_array_new_with_free_func (g_object_unref);
+
+  g_return_if_fail (BANYAN_IS_PREVIEW_WINDOW (self) && G_IS_FILE (file));
+
+  if (self->file != NULL && g_file_equal (self->file, file))
+    return;
+  g_set_object (&self->file, file);
+  self->seen = FALSE;
+  g_cancellable_cancel (self->cancellable);
+  g_object_unref (self->cancellable);
+  self->cancellable = g_cancellable_new ();
+  g_clear_handle_id (&self->fit_id, g_source_remove);
+  /* The one after it is another one now. */
+  g_clear_object (&self->prepare);
+  g_ptr_array_add (files, g_object_ref (file));
+  banyan_asker_ask (self->asker, files, FALSE);
+  if (self->wait_id == 0)
+    window_wait (self);
+}
+
+/* It is over the window of whoever asked, of which HANDLE tells the compositor. */
+void
+banyan_preview_window_set_parent_handle (BanyanPreviewWindow *self, const char *handle)
+{
+  GdkSurface *surface;
+
+  g_return_if_fail (BANYAN_IS_PREVIEW_WINDOW (self) && handle != NULL);
+
+  gtk_widget_realize (GTK_WIDGET (self));
+  surface = gtk_native_get_surface (GTK_NATIVE (self));
+  if (GDK_IS_WAYLAND_TOPLEVEL (surface) && g_str_has_prefix (handle, "wayland:"))
+    gdk_wayland_toplevel_set_transient_for_exported (GDK_TOPLEVEL (surface), handle + strlen ("wayland:"));
+}
+
+/* What the user does */
+
+static void
+file_opened (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GApplication) application = data;
+  g_autoptr (GError) error = NULL;
+
+  if (!gtk_file_launcher_launch_finish (GTK_FILE_LAUNCHER (source), result, &error))
+    g_debug ("not opened: %s", error->message);
+  g_application_release (application);
+}
+
+static void
+window_open (BanyanPreviewWindow *self)
+{
+  g_autoptr (GtkFileLauncher) launcher = NULL;
+  GApplication *application = G_APPLICATION (gtk_window_get_application (GTK_WINDOW (self)));
+
+  if (self->file == NULL || !gtk_widget_get_visible (self->openers[0]))
+    return;
+  if (self->is_folder)
+    {
+      g_signal_emit (self, signals[ENTER], 0);
+      gtk_window_close (GTK_WINDOW (self));
+      return;
+    }
+  launcher = gtk_file_launcher_new (self->file);
+  g_debug ("opens '%s'", gtk_window_get_title (GTK_WINDOW (self)));
+  /* Without the window as its parent: it is closed before the program is there. */
+  g_application_hold (application);
+  gtk_file_launcher_launch (launcher, NULL, NULL, file_opened, g_object_ref (application));
+  gtk_window_close (GTK_WINDOW (self));
+}
+
+static void
+window_flip_whole (BanyanPreviewWindow *self)
+{
+  if (gtk_window_is_fullscreen (GTK_WINDOW (self)))
+    gtk_window_unfullscreen (GTK_WINDOW (self));
+  else
+    gtk_window_fullscreen (GTK_WINDOW (self));
+}
+
+static gboolean
+window_flip_whole_by_key (GtkWidget *widget, GVariant *args, gpointer data)
+{
+  window_flip_whole (BANYAN_PREVIEW_WINDOW (widget));
+  return GDK_EVENT_STOP;
+}
+
+/* The whole screen is of what is shown; the bar comes when the pointer moves. */
+static void
+window_whole_changed (BanyanPreviewWindow *self)
+{
+  gboolean whole = gtk_window_is_fullscreen (GTK_WINDOW (self));
+
+  gtk_widget_set_visible (self->bar, !whole);
+  gtk_revealer_set_reveal_child (GTK_REVEALER (self->over), FALSE);
+  if (whole)
+    gtk_widget_add_css_class (GTK_WIDGET (self), "whole");
+  else
+    gtk_widget_remove_css_class (GTK_WIDGET (self), "whole");
+  g_debug ("%s", whole ? "on the whole screen" : "in a window");
+  /* It may be another file by now. */
+  if (whole)
+    self->whole = TRUE;
+  else
+    window_fit (self);
+}
+
+static gboolean
+pointer_rests (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+
+  self->still_id = 0;
+  gtk_revealer_set_reveal_child (GTK_REVEALER (self->over), FALSE);
+  if (gtk_window_is_fullscreen (GTK_WINDOW (self)))
+    gtk_widget_set_cursor_from_name (self->stack, "none");
+  return G_SOURCE_REMOVE;
+}
+
+static void
+pointer_moved (BanyanPreviewWindow *self, double x, double y, GtkEventControllerMotion *controller)
+{
+  /* GTK says so as well when something changes below it. */
+  if (x == self->pointer_x && y == self->pointer_y)
+    return;
+  self->pointer_x = x;
+  self->pointer_y = y;
+  gtk_widget_set_cursor (self->stack, NULL);
+  if (!gtk_window_is_fullscreen (GTK_WINDOW (self)))
+    return;
+  gtk_revealer_set_reveal_child (GTK_REVEALER (self->over), TRUE);
+  g_clear_handle_id (&self->still_id, g_source_remove);
+  self->still_id = g_timeout_add (2000, pointer_rests, self);
+}
+
+static void
+stack_pressed (BanyanPreviewWindow *self, int n_press)
+{
+  if (n_press == 2 && g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (self->stack)), "picture") == 0)
+    window_flip_whole (self);
+}
+
+static gboolean
+window_key_pressed (BanyanPreviewWindow *self, guint keyval, guint keycode, GdkModifierType state)
+{
+  if ((state & gtk_accelerator_get_default_mod_mask ()) != 0)
+    return GDK_EVENT_PROPAGATE;
+  switch (keyval)
+    {
+    case GDK_KEY_space:
+    case GDK_KEY_KP_Space:
+      gtk_window_close (GTK_WINDOW (self));
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Escape:
+      if (gtk_window_is_fullscreen (GTK_WINDOW (self)))
+        gtk_window_unfullscreen (GTK_WINDOW (self));
+      else
+        gtk_window_close (GTK_WINDOW (self));
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Up:
+    case GDK_KEY_KP_Up:
+      g_signal_emit (self, signals[STEP], 0, GTK_DIR_UP);
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Down:
+    case GDK_KEY_KP_Down:
+      g_signal_emit (self, signals[STEP], 0, GTK_DIR_DOWN);
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Left:
+    case GDK_KEY_KP_Left:
+      g_signal_emit (self, signals[STEP], 0, GTK_DIR_LEFT);
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Right:
+    case GDK_KEY_KP_Right:
+      g_signal_emit (self, signals[STEP], 0, GTK_DIR_RIGHT);
+      return GDK_EVENT_STOP;
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter:
+      window_open (self);
+      return GDK_EVENT_STOP;
+    default:
+      return GDK_EVENT_PROPAGATE;
+    }
+}
+
+/* The window */
+
+static void
+banyan_preview_window_realize (GtkWidget *widget)
+{
+  GTK_WIDGET_CLASS (banyan_preview_window_parent_class)->realize (widget);
+  /* After GTK's own. */
+  g_signal_connect (gtk_native_get_surface (GTK_NATIVE (widget)), "compute-size", G_CALLBACK (window_compute_size), widget);
+}
+
+static void
+banyan_preview_window_unrealize (GtkWidget *widget)
+{
+  g_signal_handlers_disconnect_by_func (gtk_native_get_surface (GTK_NATIVE (widget)), window_compute_size, widget);
+  GTK_WIDGET_CLASS (banyan_preview_window_parent_class)->unrealize (widget);
+}
+
+static void
+banyan_preview_window_map (GtkWidget *widget)
+{
+  GTK_WIDGET_CLASS (banyan_preview_window_parent_class)->map (widget);
+  g_debug ("preview mapped");
+}
+
+static void
+banyan_preview_window_dispose (GObject *object)
+{
+  BanyanPreviewWindow *self = BANYAN_PREVIEW_WINDOW (object);
+
+  g_clear_handle_id (&self->wait_id, g_source_remove);
+  g_clear_handle_id (&self->fit_id, g_source_remove);
+  g_clear_handle_id (&self->still_id, g_source_remove);
+  g_clear_handle_id (&self->again_id, g_source_remove);
+  g_clear_pointer (&self->asker, banyan_asker_free);
+  g_clear_pointer (&self->load, load_drop);
+  g_clear_pointer (&self->next, load_drop);
+  if (self->cancellable != NULL)
+    g_cancellable_cancel (self->cancellable);
+  g_clear_object (&self->cancellable);
+  g_clear_object (&self->prepare);
+  g_clear_object (&self->file);
+  G_OBJECT_CLASS (banyan_preview_window_parent_class)->dispose (object);
+}
+
+static void
+banyan_preview_window_class_init (BanyanPreviewWindowClass *klass)
+{
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = banyan_preview_window_dispose;
+  widget_class->realize = banyan_preview_window_realize;
+  widget_class->unrealize = banyan_preview_window_unrealize;
+  widget_class->map = banyan_preview_window_map;
+  gtk_widget_class_add_binding (widget_class, GDK_KEY_F11, 0, window_flip_whole_by_key, NULL);
+  /* By where it is on the keyboard, whatever letters that has now. */
+  gtk_widget_class_add_binding (widget_class, GDK_KEY_f, 0, window_flip_whole_by_key, NULL);
+
+  signals[STEP] = g_signal_new ("step", BANYAN_TYPE_PREVIEW_WINDOW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, GTK_TYPE_DIRECTION_TYPE);
+  signals[ENTER] = g_signal_new ("enter", BANYAN_TYPE_PREVIEW_WINDOW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+}
+
+/* The bar at the top, or with I the one over the whole screen. */
+static GtkWidget *
+bar_new (BanyanPreviewWindow *self, guint i)
+{
+  GtkWidget *bar = g_object_new (GTK_TYPE_BOX, "css-name", "bar", NULL);
+  GtkWidget *handle = gtk_window_handle_new (), *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *items = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), *name = gtk_label_new (NULL);
+  GtkWidget *opener = gtk_button_new (), *whole = gtk_button_new_from_icon_name (i == 0 ? "view-fullscreen-symbolic" : "view-restore-symbolic");
+  const char *layout = NULL;
+  g_autofree char *buttons = NULL;
+  const char *colon, *close;
+  GtkWidget *controls;
+
+  /* Of the buttons of a window it has the one that closes it, on the side where that is in any other window. */
+  g_object_get (gtk_settings_get_default (), "gtk-decoration-layout", &buttons, NULL);
+  colon = buttons != NULL ? strchr (buttons, ':') : NULL;
+  close = buttons != NULL ? strstr (buttons, "close") : NULL;
+  layout = close != NULL && colon != NULL && close < colon ? "close:" : ":close";
+  controls = gtk_window_controls_new (layout[0] == ':' ? GTK_PACK_END : GTK_PACK_START);
+  gtk_window_controls_set_decoration_layout (GTK_WINDOW_CONTROLS (controls), layout);
+  gtk_widget_set_valign (controls, GTK_ALIGN_CENTER);
+
+  gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_MIDDLE);
+  gtk_label_set_xalign (GTK_LABEL (name), 0);
+  gtk_label_set_single_line_mode (GTK_LABEL (name), TRUE);
+  gtk_widget_set_hexpand (name, TRUE);
+  gtk_widget_add_css_class (name, "name");
+  self->names[i] = name;
+  self->openers[i] = opener;
+  gtk_widget_add_css_class (opener, "opener");
+  gtk_widget_set_visible (opener, FALSE);
+  gtk_widget_set_focus_on_click (opener, FALSE);
+  gtk_widget_set_focusable (opener, FALSE);
+  g_signal_connect_swapped (opener, "clicked", G_CALLBACK (window_open), self);
+  gtk_widget_set_tooltip_text (whole, i == 0 ? "Full Screen (F)" : "Window (F)");
+  gtk_widget_set_focusable (whole, FALSE);
+  g_signal_connect_swapped (whole, "clicked", G_CALLBACK (window_flip_whole), self);
+  gtk_widget_add_css_class (items, "items");
+  gtk_widget_set_hexpand (items, TRUE);
+  gtk_widget_set_valign (items, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (items), name);
+  gtk_box_append (GTK_BOX (items), opener);
+  gtk_box_append (GTK_BOX (items), whole);
+  if (layout[0] != ':')
+    gtk_box_append (GTK_BOX (box), controls);
+  gtk_box_append (GTK_BOX (box), items);
+  if (layout[0] == ':')
+    gtk_box_append (GTK_BOX (box), controls);
+  gtk_window_handle_set_child (GTK_WINDOW_HANDLE (handle), box);
+  gtk_widget_set_hexpand (handle, TRUE);
+  gtk_box_append (GTK_BOX (bar), handle);
+  return bar;
+}
+
+static GtkWidget *
+card_new (BanyanPreviewWindow *self)
+{
+  GtkWidget *card = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+
+  self->icon = gtk_image_new ();
+  gtk_image_set_pixel_size (GTK_IMAGE (self->icon), ICON);
+  gtk_box_append (GTK_BOX (card), self->icon);
+  for (guint i = 0; i < G_N_ELEMENTS (self->words); i++)
+    {
+      GtkWidget *label = self->words[i] = gtk_label_new (NULL);
+
+      gtk_label_set_xalign (GTK_LABEL (label), 0);
+      gtk_label_set_wrap (GTK_LABEL (label), TRUE);
+      gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
+      gtk_label_set_max_width_chars (GTK_LABEL (label), 36);
+      gtk_label_set_lines (GTK_LABEL (label), 4);
+      gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+      gtk_widget_add_css_class (label, i == 0 ? "name" : "of");
+      gtk_box_append (GTK_BOX (words), label);
+    }
+  gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (card), words);
+  gtk_widget_add_css_class (card, "told");
+  gtk_widget_set_halign (card, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (card, GTK_ALIGN_CENTER);
+  return card;
+}
+
+static void
+banyan_preview_window_init (BanyanPreviewWindow *self)
+{
+  GtkWidget *none = gtk_header_bar_new (), *overlay = gtk_overlay_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkEventController *controller;
+
+  self->cancellable = g_cancellable_new ();
+  self->asker = banyan_asker_new (window_told, self);
+  /* It has a frame of its own, as the window of Banyan. */
+  gtk_widget_set_visible (none, FALSE);
+  gtk_window_set_titlebar (GTK_WINDOW (self), none);
+  gtk_widget_add_css_class (GTK_WIDGET (self), "banyan");
+  gtk_widget_add_css_class (GTK_WIDGET (self), "preview");
+  gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
+
+  self->bar = bar_new (self, 0);
+  self->over = gtk_revealer_new ();
+  gtk_revealer_set_transition_type (GTK_REVEALER (self->over), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
+  gtk_revealer_set_child (GTK_REVEALER (self->over), bar_new (self, 1));
+  gtk_widget_set_valign (self->over, GTK_ALIGN_START);
+  self->stack = gtk_stack_new ();
+  gtk_stack_set_hhomogeneous (GTK_STACK (self->stack), FALSE);
+  gtk_stack_set_vhomogeneous (GTK_STACK (self->stack), FALSE);
+  gtk_widget_set_vexpand (self->stack, TRUE);
+  self->canvas = banyan_canvas_new ();
+  g_signal_connect_object (self->canvas, "resized", G_CALLBACK (canvas_resized), self, G_CONNECT_SWAPPED);
+  gtk_stack_add_named (GTK_STACK (self->stack), card_new (self), "card");
+  gtk_stack_add_named (GTK_STACK (self->stack), self->canvas, "picture");
+  gtk_box_append (GTK_BOX (box), self->bar);
+  gtk_box_append (GTK_BOX (box), self->stack);
+  gtk_overlay_set_child (GTK_OVERLAY (overlay), box);
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), self->over);
+  gtk_window_set_child (GTK_WINDOW (self), overlay);
+
+  controller = gtk_event_controller_key_new ();
+  /* Before a button that has the focus. */
+  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+  g_signal_connect_swapped (controller, "key-pressed", G_CALLBACK (window_key_pressed), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), controller);
+  controller = gtk_event_controller_motion_new ();
+  gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+  g_signal_connect_swapped (controller, "motion", G_CALLBACK (pointer_moved), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), controller);
+  controller = GTK_EVENT_CONTROLLER (gtk_gesture_click_new ());
+  g_signal_connect_swapped (controller, "pressed", G_CALLBACK (stack_pressed), self);
+  gtk_widget_add_controller (self->stack, controller);
+  g_signal_connect (self, "notify::default-width", G_CALLBACK (window_resized), NULL);
+  g_signal_connect (self, "notify::default-height", G_CALLBACK (window_resized), NULL);
+  g_signal_connect (self, "notify::fullscreened", G_CALLBACK (window_whole_changed), NULL);
+}
+
+BanyanPreviewWindow *
+banyan_preview_window_new (GtkApplication *application)
+{
+  return g_object_new (BANYAN_TYPE_PREVIEW_WINDOW, "application", application, NULL);
+}

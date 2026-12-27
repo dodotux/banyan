@@ -11,7 +11,7 @@
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
 # items, what can stand in the toolbar, menu, one for a point of the window, stage, the picture in the preview pane, and
-# frame, the parts of the window and the panels on their way.
+# frame, the parts of the window and the panels on their way. shown is the preview window without Banyan.
 test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan-widths.c',
     include_directories: '../src/manager', dependencies: gio),
   protocol: 'tap', args: ['--tap'])
@@ -94,6 +94,12 @@ test('gallery', sh, args: [files('gallery.sh'), banyan, new_png, pointer], timeo
 
 test('preview', sh, args: [files('preview.sh'), banyan, new_png], timeout: 120,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
+if glycin.found()
+  ask_preview = executable('ask-preview', 'ask-preview.c', dependencies: gio)
+  test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png], timeout: 120,
+    env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
+endif
 
 test('menu', sh, args: [files('style.sh'), executable('test-menu', 'test-menu.c', dependencies: ui)], timeout: 60,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])

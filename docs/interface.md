@@ -50,13 +50,18 @@ option; elsewhere "Show in folder" keeps opening the file manager the system alr
 The client side follows the preview interface GNOME's file manager calls, so a caller written for one
 fits the other with little change.
 
-- `ShowFile(s uri, s window_handle, b close_if_already_visible, s activation_token)`: show the file.
-  `window_handle` is the caller's window, `wayland:<handle>` exported through xdg-foreign, so the
-  preview opens over it; an empty string when there is none.
+- `ShowFile(s uri, s window_handle, b close_if_already_visible, s activation_token)`: show the file, in the one window there
+  is. `window_handle` is the caller's window, `wayland:<handle>` exported through xdg-foreign, so the
+  preview opens over it; an empty string when there is none. `close_if_already_visible`: when this very file is shown, the window is
+  closed instead.
+- `Prepare(s uri)`: the file that is likely to be shown next, a picture; an empty string when there is none. A caller that never
+  says so gets the same, a little later.
 - `Close()`.
 - Property `Visible` (`b`).
 - Signal `SelectionEvent(u direction)`: an arrow key pressed in the preview window asks the caller to move
-  its selection; the caller answers with a new `ShowFile`.
+  its selection, up (2), down (3), left (4) or right (5); the caller answers with a new `ShowFile`.
+- Signal `NavigateTo(s uri)`: the user goes into the folder that was shown; the window is closed.
+- Both signals go to the caller alone that asked last, and when that leaves the bus the window is closed.
 
 Callers: Banyan now; later the desktop and the file chooser.
 
@@ -87,7 +92,7 @@ the arrows and the paging are always drawn by our own code, in one look.
 |---|---|---|
 | `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
 | `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
-| `banyan-preview` | the frame, paging, the arrows; shows pictures, text, sound and video itself; documents through plugins | the preview window closes; Banyan goes on |
+| `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them in a sandbox; documents through plugins | the preview window closes; Banyan goes on |
 | a plugin (`dodo-preview-pdf`, …) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
 
 ## Settings and state
@@ -251,6 +256,21 @@ line for every key from the first day.
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
 - Any theme will do. The colours a theme does not name are made from those every GTK theme has.
+
+## The preview window
+
+- **One file, over the window that asked**: a picture, or else its icon with its name, type, size and the time of its last change; of a folder how
+  many files are in it. The settings for thumbnails do not matter here: who opens this window wants to see the file.
+- **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, until the user gives it one: then
+  it keeps that until it is closed. A picture has a point of the desktop for each of its own at most.
+- **Another file takes the place of the one before at once**, without a transition, when it is ready; when that takes longer than 0.3 s its icon is
+  there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
+  `Prepare` names is read ahead.
+- **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
+- **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files; Enter opens the file with the default
+  application, and a folder in the window that asked, and closes the preview; F and F11 give it the whole screen, as a double click on a
+  picture does. There the bar is seen while the pointer moves.
+- A package may leave it out (`-Dpreview=disabled`): then Space does nothing.
 
 ## Thumbnails
 
