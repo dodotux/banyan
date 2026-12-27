@@ -8,7 +8,7 @@
 # written. Its place in a wide window, in one of the usual size, and over the files in a narrow one, where Escape sends
 # it away and the setting stays as it was.
 #
-# Not seen here: how it looks, and its key.
+# Not seen here: how it looks, and its second key.
 #
 # Usage: tests/preview.sh BANYAN NEW_PNG   BANYAN: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
@@ -53,7 +53,7 @@ set -u
 # shellcheck source=tests/steps.sh
 . "$here/steps.sh"
 h=$w/home
-# What the button and Ctrl+Shift+P do. wtype has no Shift that makes another letter, and GTK does not know the key by it.
+# What the button, F7 and Ctrl+Shift+P do. wtype has no Shift that makes another letter, and GTK does not know the key by it.
 the_button() {
 	gdbus call --session --dest org.dodotux.Banyan --object-path /org/dodotux/Banyan/window/1 \
 		--method org.gtk.Actions.Activate preview '[]' '{}' >/dev/null || fail "the action is there"
@@ -124,6 +124,10 @@ expect "with room again it is beside the files" "panels stand: 190 260 0"
 from_here; the_button
 expect "its button hides it" "preview gone"
 [ "$(gsettings get org.dodotux.banyan preview-pane)" = false ] || fail "in the setting too"
+from_here; key F7
+expect "and its key shows and hides it too" "preview of 'photo.jpg'"
+from_here; key F7
+expect "either way" "preview gone"
 sleep 0.4; from_here; key Down; key Up; sleep 0.6
 refuse "and nothing is asked any more" "preview "
 from_here; gsettings set org.dodotux.banyan preview-pane true

@@ -16,7 +16,7 @@ static const BanyanItem items[] = {
   { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files" },
   { "views", BANYAN_ITEM_VIEWS, "win.view", NULL, NULL, NULL, NULL },
   { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options" },
-  { "preview", BANYAN_ITEM_TOGGLE, "win.preview", "<Control><Shift>p", "sidebar-show-right-symbolic", "Preview", "Preview" },
+  { "preview", BANYAN_ITEM_TOGGLE, "win.preview", "F7", "sidebar-show-right-symbolic", "Preview", "Preview" },
   { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL },
   { "flexible-space", BANYAN_ITEM_FLEXIBLE_SPACE, NULL, NULL, NULL, NULL, NULL },
 };
@@ -28,12 +28,13 @@ static const BanyanItem views[] = {
   { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
 };
 
-/* What has a key and no button. */
+/* What has keys and no button, or another one beside that its button tells of. */
 static const struct
 {
   const char *action;
   const char *accels[4];
 } keys[] = {
+  { "win.preview", { "<Control><Shift>p", NULL } },
   { "win.zoom-in", { "<Control>plus", "<Control>equal", "<Control>KP_Add", NULL } },
   { "win.zoom-out", { "<Control>minus", "<Control>KP_Subtract", NULL } },
   { "win.zoom-reset", { "<Control>0", "<Control>KP_0", NULL } },
@@ -77,7 +78,16 @@ banyan_items_add_accels (GtkApplication *application)
     if (items[i].accel != NULL)
       gtk_application_set_accels_for_action (application, items[i].action, (const char *[]) { items[i].accel, NULL });
   for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
-    gtk_application_set_accels_for_action (application, keys[i].action, (const char *const *) keys[i].accels);
+    {
+      g_auto (GStrv) there = gtk_application_get_accels_for_action (application, keys[i].action);
+      g_autoptr (GStrvBuilder) all = g_strv_builder_new ();
+      g_auto (GStrv) accels = NULL;
+
+      g_strv_builder_addv (all, (const char **) there);
+      g_strv_builder_addv (all, (const char **) keys[i].accels);
+      accels = g_strv_builder_end (all);
+      gtk_application_set_accels_for_action (application, keys[i].action, (const char *const *) accels);
+    }
   for (guint i = 0; i < G_N_ELEMENTS (views); i++)
     {
       g_autofree char *action = g_strdup_printf ("%s::%s", views[i].action, views[i].name);

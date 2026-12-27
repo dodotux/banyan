@@ -47,6 +47,20 @@ test_items (void)
 }
 
 /* No key does two things. */
+/* The pane has two: its button tells of the first, and the other one works as well. */
+static void
+test_two_keys (void)
+{
+  g_autoptr (GtkApplication) application = gtk_application_new ("org.dodotux.banyan.test", G_APPLICATION_NON_UNIQUE);
+  g_autofree char *tooltip = banyan_items_dup_tooltip (banyan_items_find ("preview"));
+  g_auto (GStrv) accels = NULL;
+
+  banyan_items_add_accels (application);
+  accels = gtk_application_get_accels_for_action (application, "win.preview");
+  g_assert_cmpstrv (accels, ((const char *const[]) { "F7", "<Shift><Control>p", NULL }));
+  g_assert_cmpstr (tooltip, ==, "Preview (F7)");
+}
+
 static void
 test_keys (void)
 {
@@ -113,6 +127,7 @@ main (int argc, char **argv)
   gtk_init ();
   g_test_add_func ("/items/items", test_items);
   g_test_add_func ("/items/keys", test_keys);
+  g_test_add_func ("/items/two-keys", test_two_keys);
   g_test_add_func ("/items/default", test_default);
   g_test_add_func ("/items/icons", test_icons);
   return g_test_run ();

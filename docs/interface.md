@@ -293,7 +293,7 @@ Only this table is promised in the first step.
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | F9 | show or hide the sidebar |
-| Ctrl+Shift+P | show or hide the preview pane; Escape hides one that lies over the files |
+| F7, Ctrl+Shift+P | show or hide the preview pane; Escape hides one that lies over the files |
 | Ctrl+D | the selected folder, or the open one, becomes a favorite |
 | Shift+F10, Menu | what can be done with the row that has the focus |
 | Ctrl+L | the path as text: to copy, or to type another |
