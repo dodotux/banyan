@@ -234,43 +234,55 @@ is_worth_waiting (BanyanFile *file)
   return g_str_has_prefix (type, "image/") || g_str_has_prefix (type, "video/") || g_str_has_prefix (type, "text/");
 }
 
+/* What the only file that is selected is called, FILE; or how many are, N; or with none the folder. In one line. TRUE: that is another
+ * name than before. */
+static gboolean
+preview_say_name (BanyanPreviewPane *self, BanyanFile *file, guint64 n)
+{
+  g_autofree char *name = file != NULL ? banyan_file_dup_display_name (file)
+                          : n > 1      ? g_strdup_printf ("%" G_GUINT64_FORMAT " items", n)
+                                       : banyan_dir_title (banyan_folder_get_dir (preview_get_folder (self)));
+  g_autofree char *words = banyan_words_in_one (name);
+
+  if (strcmp (gtk_label_get_label (GTK_LABEL (self->name)), words) == 0)
+    return FALSE;
+  gtk_label_set_label (GTK_LABEL (self->name), words);
+  return TRUE;
+}
+
+/* The only file that is selected; NULL: none or several are, N of them. */
+static BanyanFile *
+preview_get_file (BanyanPreviewPane *self, guint64 *n)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+
+  *n = gtk_bitset_get_size (selected);
+  return *n == 1 ? g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected)) : NULL;
+}
+
 /* The name of what is selected now, and what is known of it; the rest is asked for. */
 static void
 preview_selection_changed (BanyanPreviewPane *self)
 {
-  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
-  guint64 n = gtk_bitset_get_size (selected);
-  g_autoptr (BanyanFile) file = NULL;
+  guint64 n;
+  g_autoptr (BanyanFile) file = preview_get_file (self, &n);
   g_autoptr (GIcon) icon = NULL;
-  g_autofree char *name = NULL, *words = NULL;
   gint64 now = g_get_monotonic_time ();
   gboolean passing = now - self->changed < 3 * STAY_MSEC * 1000;
   g_autoptr (GFile) location = NULL;
   const BanyanDetails *details = NULL;
 
   banyan_asker_stop (self->asker);
-  if (n == 1)
-    file = g_list_model_get_item (G_LIST_MODEL (self->selection), gtk_bitset_get_minimum (selected));
   if (file != NULL)
     {
-      name = banyan_file_dup_display_name (file);
       icon = banyan_file_dup_icon (file);
       location = g_file_get_child (banyan_folder_get_dir (preview_get_folder (self)), banyan_file_get_name (file));
       details = banyan_file_get_details (file);
     }
-  else if (n > 1)
-    {
-      name = g_strdup_printf ("%" G_GUINT64_FORMAT " items", n);
-      icon = g_content_type_get_icon ("text/plain");
-    }
   else
-    {
-      name = banyan_dir_title (banyan_folder_get_dir (preview_get_folder (self)));
-      icon = g_content_type_get_icon ("inode/directory");
-    }
-  words = banyan_words_in_one (name);
-  gtk_label_set_label (GTK_LABEL (self->name), words);
-  g_debug ("preview of '%s'", words);
+    icon = g_content_type_get_icon (n > 1 ? "text/plain" : "inode/directory");
+  preview_say_name (self, file, n);
+  g_debug ("preview of '%s'", gtk_label_get_label (GTK_LABEL (self->name)));
   banyan_stage_begin (BANYAN_STAGE (self->stage), location, icon,
                       details != NULL ? banyan_thumb_peek (location, banyan_details_get_stamp (details)) : NULL, file != NULL && is_worth_waiting (file),
                       passing);
@@ -280,10 +292,18 @@ preview_selection_changed (BanyanPreviewPane *self)
   self->changed = now;
 }
 
-/* The same is selected, and may be something else by now. */
+/* The same is selected, and may be something else by now, or be called something else. */
 static void
 preview_look_again (BanyanPreviewPane *self)
 {
+  if (self->follows)
+    {
+      guint64 n;
+      g_autoptr (BanyanFile) file = preview_get_file (self, &n);
+
+      if (preview_say_name (self, file, n))
+        g_debug ("preview of '%s'", gtk_label_get_label (GTK_LABEL (self->name)));
+    }
   if (self->follows && self->ask_id == 0)
     preview_ask_after (self, STAY_MSEC);
 }

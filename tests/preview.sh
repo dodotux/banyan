@@ -103,6 +103,12 @@ echo "PASS an arrow that is held down asks about the last file" >>"$w/results"
 
 from_here; type "plain"; sleep 0.5; from_here; head -c 7000 /dev/zero >"$h/isles/plain"
 expect "a file that is written is followed" "preview Size '7.0"
+from_here; mv "$h/isles/plain" "$h/isles/plan"
+expect "one that gets another name is called by it" "preview of 'plan'"
+from_here; mv "$h/isles/plan" "$h/isles/$(printf 'pl\nSize      12 KB')"
+expect "in one line, whatever is in it" "preview of 'pl␤Size      12 KB'"
+from_here; mv "$h/isles/$(printf 'pl\nSize      12 KB')" "$h/isles/plain"
+expect "and by the first one again" "preview of 'plain'"
 from_here; ctrl 2
 expect "another view" "list 'isles'" "preview of 'plain'"
 ctrl 3; sleep 0.5
