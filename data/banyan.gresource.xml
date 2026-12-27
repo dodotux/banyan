@@ -5,5 +5,6 @@
 <gresources>
   <gresource prefix="/org/dodotux/Banyan/icons/scalable/actions">
     <file alias="view-column-symbolic.svg">icons/view-column-symbolic.svg</file>
+    <file alias="view-coverflow-symbolic.svg">icons/view-coverflow-symbolic.svg</file>
   </gresource>
 </gresources>

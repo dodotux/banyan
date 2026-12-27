@@ -432,8 +432,9 @@ banyan_pane_zoom (BanyanPane *self, int by)
   g_return_if_fail (BANYAN_IS_PANE (self));
 
   settings = banyan_view_settings_new (banyan_view_kind_name (self->kind));
-  key = self->kind == BANYAN_VIEW_KIND_ICONS ? "icon-size" : "row-height";
+  key = self->kind == BANYAN_VIEW_KIND_ICONS || self->kind == BANYAN_VIEW_KIND_GALLERY ? "icon-size" : "row-height";
   look = self->kind == BANYAN_VIEW_KIND_ICONS  ? BANYAN_LOOK_ICONS
+         : self->kind == BANYAN_VIEW_KIND_GALLERY ? BANYAN_LOOK_STRIP
          : self->kind == BANYAN_VIEW_KIND_LIST ? BANYAN_LOOK_LIST
                                                : BANYAN_LOOK_COLUMN;
   if (by == 0)
@@ -728,6 +729,15 @@ pane_view_new (BanyanPane *self)
   g_signal_connect_swapped (view, "activate", G_CALLBACK (pane_activate), self);
   g_signal_connect_swapped (view, "menu", G_CALLBACK (pane_open_menu), self);
   return view;
+}
+
+/* The view shows a large picture of what is selected. */
+gboolean
+banyan_pane_shows_picture (BanyanPane *self)
+{
+  g_return_val_if_fail (BANYAN_IS_PANE (self), FALSE);
+
+  return self->kind == BANYAN_VIEW_KIND_GALLERY;
 }
 
 /* The same folder in another view, with the same file selected. Who has done nothing there finds the view before, or

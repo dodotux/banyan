@@ -31,6 +31,7 @@ struct _BanyanSubject
 
   GtkSelectionModel *selection; /* that it is to follow; NULL: none yet */
   gboolean seen;
+  gboolean alone;   /* only the words: the picture is elsewhere */
   gboolean follows; /* and does, being in sight */
   BanyanAsker *asker;
   guint ask_id;
@@ -58,6 +59,8 @@ subject_told (const BanyanAbout *about, gpointer data)
 
   if (self->funcs->told != NULL)
     self->funcs->told (about, self->data);
+  if (self->alone)
+    return;
   if (about->n_files > 1)
     banyan_stage_set_pictures (self->stage, BANYAN_STAGE_STACK, about->pictures, about->stamps);
   else if (about->text != NULL)
@@ -151,7 +154,8 @@ subject_changed (BanyanSubject *self)
     icon = g_content_type_get_icon (n > 1 ? "text/plain" : "inode/directory");
   if (self->funcs->began != NULL)
     self->funcs->began (file, n, self->data);
-  banyan_stage_begin (self->stage, location, icon,
+  if (!self->alone)
+    banyan_stage_begin (self->stage, location, icon,
                       details != NULL ? banyan_thumb_peek (location, banyan_details_get_stamp (details)) : NULL, file != NULL && is_worth_waiting (file),
                       passing);
   /* One click is answered at once; a file that is one of many the user goes through waits until this is the last. */
@@ -222,6 +226,20 @@ banyan_subject_set_seen (BanyanSubject *self, gboolean seen)
       subject_stop (self);
       banyan_stage_clear (self->stage);
     }
+}
+
+/* The picture is shown elsewhere, or here once more. */
+void
+banyan_subject_set_words_alone (BanyanSubject *self, gboolean alone)
+{
+  if (alone == self->alone)
+    return;
+  self->alone = alone;
+  gtk_widget_set_visible (GTK_WIDGET (self->stage), !alone);
+  if (alone)
+    banyan_stage_clear (self->stage);
+  else if (self->follows)
+    subject_changed (self);
 }
 
 void

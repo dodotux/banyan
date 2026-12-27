@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The files of one folder on the screen, or a line that says why there are none: in a column, under the name of
- * the folder and how many files it shows, in the list, under the names of its fields, or in a grid of icons. The folder is read when the listing first comes on the screen: of the
+ * the folder and how many files it shows, in the list, under the names of its fields, in a grid of icons, or in a strip below a large picture. The folder is read when the listing first comes on the screen: of the
  * folders above the one that was asked for only those in sight cost anything. The others are watched, for they
  * may get another name.
  *
@@ -17,14 +17,19 @@
 #include "banyan-thumbs.h"
 #include "banyan-view.h"
 
+#include <math.h>
 #include <string.h>
 
 /* Letters typed closer together than this are of one name. */
 #define TYPED_USEC (1000 * 1000)
 /* Around the grid of icons: banyan-style.c. */
 #define GRID_PAD 6
+/* Between two files in the strip: there too. */
+#define STRIP_GAP 4
 /* "Reading…" is said only when the reading takes longer than this. */
 #define READING_MSEC 300
+/* The strip takes so long to bring the file that was selected to its middle. */
+#define MIDDLE_USEC (200 * 1000)
 
 struct _BanyanListing
 {
@@ -68,6 +73,13 @@ struct _BanyanListing
   guint keep_id; /* what is selected is to be in sight again, in files of another size */
   guint keep;    /* its place */
   int keep_frames;
+
+  guint middle_id; /* the file at this place is on its way to the middle of the strip */
+  guint middle;
+  gboolean middle_at_once;
+  int middle_frames;
+  gint64 middle_start;
+  double middle_from;
 };
 
 enum
@@ -104,8 +116,9 @@ listing_has_focus (BanyanListing *self)
   return gtk_widget_get_focus_child (GTK_WIDGET (self)) != NULL || gtk_widget_is_focus (GTK_WIDGET (self));
 }
 
-static gboolean
-listing_shows_note (BanyanListing *self)
+/* A line of text is in the place of the files. */
+gboolean
+banyan_listing_shows_note (BanyanListing *self)
 {
   return self->note != NULL && gtk_stack_get_visible_child (GTK_STACK (self->stack)) == self->note;
 }
@@ -152,7 +165,7 @@ listing_say (BanyanListing *self, const char *icon, const char *text, gboolean a
       gtk_box_append (GTK_BOX (self->note), self->note_button);
       gtk_stack_add_child (GTK_STACK (self->stack), self->note);
     }
-  if (!listing_shows_note (self) || strcmp (gtk_label_get_label (GTK_LABEL (self->note_text)), text) != 0)
+  if (!banyan_listing_shows_note (self) || strcmp (gtk_label_get_label (GTK_LABEL (self->note_text)), text) != 0)
     g_debug ("says '%s'", text);
   gtk_image_set_from_icon_name (GTK_IMAGE (self->note_icon), icon);
   gtk_widget_set_visible (self->note_icon, icon != NULL);
@@ -166,7 +179,7 @@ static void
 listing_update_page (BanyanListing *self)
 {
   const GError *error = banyan_folder_get_error (self->folder);
-  gboolean had_focus = listing_has_focus (self), had_note = listing_shows_note (self);
+  gboolean had_focus = listing_has_focus (self), had_note = banyan_listing_shows_note (self);
   guint n = listing_n_files (self);
   g_autofree char *count = error == NULL && self->loaded && self->disk_gone == NULL ? g_strdup_printf ("%u", n) : NULL;
 
@@ -194,7 +207,7 @@ listing_update_page (BanyanListing *self)
                 FALSE);
   else
     gtk_stack_set_visible_child (GTK_STACK (self->stack), gtk_widget_get_parent (self->view));
-  if (had_focus && had_note != listing_shows_note (self))
+  if (had_focus && had_note != banyan_listing_shows_note (self))
     banyan_listing_take_focus (self, FALSE);
 }
 
@@ -214,7 +227,9 @@ listing_reading_long (gpointer data)
 static GtkAdjustment *
 listing_scroll (BanyanListing *self)
 {
-  return gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (gtk_widget_get_parent (self->view)));
+  GtkScrolledWindow *scrolled = GTK_SCROLLED_WINDOW (gtk_widget_get_parent (self->view));
+
+  return self->look->kind == BANYAN_LOOK_STRIP ? gtk_scrolled_window_get_hadjustment (scrolled) : gtk_scrolled_window_get_vadjustment (scrolled);
 }
 
 /* The user goes on from where the list is. */
@@ -417,12 +432,88 @@ listing_activated (BanyanListing *self, guint position)
     g_signal_emit (self, signals[ACTIVATE], 0, file);
 }
 
-static gboolean
-listing_scrolled (BanyanListing *self, double dx, double dy)
+/* The user moves the strip: it goes nowhere by itself any more. */
+static void
+listing_leave_middle (BanyanListing *self)
 {
+  if (self->middle_id != 0)
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->middle_id);
+  self->middle_id = 0;
+}
+
+static gboolean
+listing_scrolled (BanyanListing *self, double dx, double dy, GtkEventControllerScroll *controller)
+{
+  GdkModifierType state = gtk_event_controller_get_current_event_state (GTK_EVENT_CONTROLLER (controller));
+  GtkAdjustment *scroll;
+
   self->touched = TRUE;
   listing_forget_offset (self);
-  return GDK_EVENT_PROPAGATE;
+  listing_leave_middle (self);
+  if (self->look->kind != BANYAN_LOOK_STRIP || dy == 0 || (state & GDK_SHIFT_MASK) != 0 || banyan_listing_shows_note (self))
+    return GDK_EVENT_PROPAGATE;
+  /* GTK moves a list that lies along the window with Shift alone. A click of the wheel goes as far as GTK's own would. */
+  scroll = listing_scroll (self);
+  if (gtk_event_controller_scroll_get_unit (controller) == GDK_SCROLL_UNIT_WHEEL)
+    dy *= pow (gtk_adjustment_get_page_size (scroll), 2.0 / 3);
+  gtk_adjustment_set_value (scroll, gtk_adjustment_get_value (scroll) + dy);
+  return GDK_EVENT_STOP;
+}
+
+/* To the middle of the strip */
+
+static gboolean
+listing_go_to_middle (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+  GtkAdjustment *scroll = listing_scroll (self);
+  gint64 now = gdk_frame_clock_get_frame_time (clock);
+  int wide = banyan_look_tile (self->look);
+  double t, to;
+
+  /* GTK brings it into sight at the end of a frame, and knows only then how long the strip is. */
+  if (++self->middle_frames < 2)
+    {
+      gtk_widget_queue_allocate (widget);
+      return G_SOURCE_CONTINUE;
+    }
+  if (self->middle_frames == 2)
+    {
+      self->middle_start = now;
+      self->middle_from = gtk_adjustment_get_value (scroll);
+    }
+  /* What is around the files is not counted by GTK. */
+  to = (double) self->middle * (wide + STRIP_GAP) + wide / 2.0 - gtk_adjustment_get_page_size (scroll) / 2;
+  to = CLAMP (to, 0, MAX (0, gtk_adjustment_get_upper (scroll) - gtk_adjustment_get_page_size (scroll)));
+  t = self->middle_at_once ? 1 : MIN (1, (double) (now - self->middle_start) / MIDDLE_USEC);
+  gtk_adjustment_set_value (scroll, self->middle_from + (to - self->middle_from) * (1 - pow (1 - t, 3)));
+  if (t < 1)
+    return G_SOURCE_CONTINUE;
+  self->middle_id = 0;
+  g_debug ("strip at %d", (int) gtk_adjustment_get_value (scroll));
+  return G_SOURCE_REMOVE;
+}
+
+/* The one file that is selected comes to the middle of the strip, as far as there are files on both sides of it: little by
+ * little, or AT_ONCE. */
+void
+banyan_listing_bring_to_middle (BanyanListing *self, gboolean at_once)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  gboolean animate = TRUE;
+
+  g_return_if_fail (self->look->kind == BANYAN_LOOK_STRIP);
+
+  /* Where it was left is where it is to be. */
+  if (gtk_bitset_get_size (selected) != 1 || (self->offset_given && self->offset >= 0))
+    return;
+  g_object_get (gtk_widget_get_settings (GTK_WIDGET (self)), "gtk-enable-animations", &animate, NULL);
+  self->middle = gtk_bitset_get_minimum (selected);
+  self->middle_at_once = at_once || !animate;
+  /* On its way already it only gets another end. */
+  self->middle_frames = self->middle_id != 0 ? MIN (self->middle_frames, 1) : 0;
+  if (self->middle_id == 0)
+    self->middle_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), listing_go_to_middle, NULL, NULL);
 }
 
 /* The rows */
@@ -478,7 +569,9 @@ listing_take_sizes (BanyanListing *self)
 {
   self->look->row_height = MIN (g_settings_get_int (self->view_settings, "row-height"),
                                 self->look->kind == BANYAN_LOOK_LIST ? BANYAN_LIST_ROW_HEIGHT_MAX : BANYAN_ROW_HEIGHT_MAX);
-  self->look->icon_size = g_settings_get_int (self->view_settings, "icon-size");
+  self->look->icon_size = MIN (g_settings_get_int (self->view_settings, "icon-size"),
+                               self->look->kind == BANYAN_LOOK_STRIP ? BANYAN_STRIP_ICON_MAX : BANYAN_ICON_MAX);
+  self->look->names = self->look->kind != BANYAN_LOOK_STRIP || g_settings_get_boolean (self->view_settings, "file-names");
   self->look->spacing = g_settings_get_int (self->view_settings, "grid-spacing");
 }
 
@@ -497,7 +590,8 @@ listing_find_seen (BanyanListing *self, guint *position)
         continue;
       *position = banyan_cell_get_position (BANYAN_CELL (cell));
       if (gtk_selection_model_is_selected (self->selection, *position) && gtk_widget_compute_bounds (cell, scrolled, &place)
-          && place.origin.y + place.size.height > 0 && place.origin.y < (float) gtk_widget_get_height (scrolled))
+          && place.origin.y + place.size.height > 0 && place.origin.y < (float) gtk_widget_get_height (scrolled)
+          && place.origin.x + place.size.width > 0 && place.origin.x < (float) gtk_widget_get_width (scrolled))
         return TRUE;
     }
   return FALSE;
@@ -521,12 +615,18 @@ listing_keep_in_sight (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
 }
 
 static void
-listing_sizes_changed (BanyanListing *self)
+listing_keep_selected (BanyanListing *self)
 {
   /* One size after another may come faster than the list is laid out. */
   if (self->keep_id == 0 && gtk_widget_get_mapped (GTK_WIDGET (self)) && listing_find_seen (self, &self->keep))
     self->keep_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), listing_keep_in_sight, NULL, NULL);
   self->keep_frames = 0;
+}
+
+static void
+listing_sizes_changed (BanyanListing *self)
+{
+  listing_keep_selected (self);
   listing_take_sizes (self);
   if (self->room > 0)
     banyan_listing_set_room (self, self->room);
@@ -711,9 +811,18 @@ listing_add_files (BanyanListing *self)
       gtk_list_view_set_model (GTK_LIST_VIEW (self->view), self->selection);
     }
   g_signal_connect_swapped (self->view, "activate", G_CALLBACK (listing_activated), self);
-  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  if (self->look->kind == BANYAN_LOOK_STRIP)
+    {
+      gtk_orientable_set_orientation (GTK_ORIENTABLE (self->view), GTK_ORIENTATION_HORIZONTAL);
+      gtk_widget_add_css_class (GTK_WIDGET (self), "strip");
+      gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    }
+  else
+    gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->view);
   self->stack = gtk_stack_new ();
+  /* What is said in the place of the files does not make the strip higher. */
+  gtk_stack_set_vhomogeneous (GTK_STACK (self->stack), self->look->kind != BANYAN_LOOK_STRIP);
   gtk_stack_add_child (GTK_STACK (self->stack), scrolled);
   gtk_widget_set_vexpand (self->stack, TRUE);
 }
@@ -725,7 +834,7 @@ banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSetti
                     BanyanState *state)
 {
   static const char *const keys[] = { "show-hidden", "sort-by", "sort-reversed", "folders-first" };
-  static const char *const sizes[] = { "changed::row-height", "changed::icon-size", "changed::grid-spacing" };
+  static const char *const sizes[] = { "changed::row-height", "changed::icon-size", "changed::grid-spacing", "changed::file-names" };
   BanyanListing *self = g_object_new (BANYAN_TYPE_LISTING, NULL);
 
   self->dir = g_object_ref (dir);
@@ -845,6 +954,9 @@ banyan_listing_set_room (BanyanListing *self, int width)
   guint seen;
   int wide;
 
+  /* A narrower strip must not hide the file that is selected. */
+  if (self->look->kind == BANYAN_LOOK_STRIP && self->room > 0 && width != self->room)
+    listing_keep_selected (self);
   self->room = width;
   if (self->look->kind != BANYAN_LOOK_ICONS)
     return;
@@ -965,6 +1077,19 @@ banyan_listing_select_one (BanyanListing *self, gboolean first)
   return TRUE;
 }
 
+/* From the file that is selected, or the last of them, so many files on; less than 0: back from the first. */
+void
+banyan_listing_step (BanyanListing *self, int by)
+{
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  gint64 to;
+
+  if (banyan_listing_select_one (self, FALSE) || gtk_bitset_is_empty (selected))
+    return;
+  to = (gint64) (by > 0 ? gtk_bitset_get_maximum (selected) : gtk_bitset_get_minimum (selected)) + by;
+  listing_scroll_to (self, (guint) CLAMP (to, 0, (gint64) listing_n_files (self) - 1), GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT);
+}
+
 /* Selects the first file whose name begins with PREFIX; when that is a single letter and the name of the
  * selected file begins with it, the next one. FALSE: there is none. */
 static gboolean
@@ -1030,7 +1155,7 @@ void
 banyan_listing_take_focus (BanyanListing *self, gboolean select_first)
 {
   g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
-  gboolean files = listing_n_files (self) > 0 && !listing_shows_note (self);
+  gboolean files = listing_n_files (self) > 0 && !banyan_listing_shows_note (self);
 
   gtk_widget_set_focusable (GTK_WIDGET (self), !files);
   if (select_first && gtk_bitset_is_empty (selected) && self->select == NULL && !banyan_listing_is_ready (self))

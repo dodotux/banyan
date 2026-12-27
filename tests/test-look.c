@@ -103,6 +103,28 @@ test_tiles (void)
   banyan_look_unref (look);
 }
 
+/* In the strip below a large picture: thumbnails at any size, and no larger than there is a use for. */
+static void
+test_strip (void)
+{
+  BanyanLook *look = banyan_look_new (BANYAN_LOOK_STRIP);
+  int width, height;
+
+  g_assert_true (look->names);
+  g_assert_cmpint (banyan_look_icon (look), ==, 64);
+  g_assert_cmpint (banyan_look_tile (look), ==, 108);
+  g_assert_true (banyan_look_thumb (look, &width, &height));
+  g_assert_cmpint (width, ==, 92);
+  g_assert_cmpint (height, ==, 64);
+  look->icon_size = 48;
+  g_assert_true (banyan_look_thumb (look, &width, &height));
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_STRIP, 48, -1), ==, 48);
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_STRIP, 64, 1), ==, 96);
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_STRIP, 128, 1), ==, BANYAN_STRIP_ICON_MAX);
+  g_assert_cmpint (banyan_look_zoom (BANYAN_LOOK_STRIP, 256, -1), ==, 96);
+  banyan_look_unref (look);
+}
+
 static void
 check_zoom (BanyanLookKind kind, int now, int smaller, int larger)
 {
@@ -218,6 +240,7 @@ main (int argc, char **argv)
   g_test_add_func ("/look/icon", test_icon);
   g_test_add_func ("/look/thumb", test_thumb);
   g_test_add_func ("/look/tiles", test_tiles);
+  g_test_add_func ("/look/strip", test_strip);
   g_test_add_func ("/look/zoom", test_zoom);
   g_test_add_func ("/look/time", test_time);
   g_test_add_func ("/look/file", test_file);

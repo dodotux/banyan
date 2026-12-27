@@ -10,6 +10,7 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BanyanPreviewPane, banyan_preview_pane, BANYAN, PREVIEW_PANE, GtkWidget)
 
 GtkWidget *banyan_preview_pane_new (GSettings *settings);
+void banyan_preview_pane_set_words_alone (BanyanPreviewPane *self, gboolean alone);
 void banyan_preview_pane_follow (BanyanPreviewPane *self, GtkSelectionModel *selection);
 
 G_END_DECLS

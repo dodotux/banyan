@@ -196,6 +196,15 @@ banyan_preview_pane_follow (BanyanPreviewPane *self, GtkSelectionModel *selectio
   banyan_subject_follow (self->subject, selection);
 }
 
+/* The view beside it shows the picture. */
+void
+banyan_preview_pane_set_words_alone (BanyanPreviewPane *self, gboolean alone)
+{
+  g_return_if_fail (BANYAN_IS_PREVIEW_PANE (self));
+
+  banyan_subject_set_words_alone (self->subject, alone);
+}
+
 static void
 banyan_preview_pane_map (GtkWidget *widget)
 {
@@ -253,7 +262,7 @@ banyan_preview_pane_init (BanyanPreviewPane *self)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0), *grid = gtk_grid_new ();
 
-  self->stage = banyan_stage_new ();
+  self->stage = banyan_stage_new (FALSE);
   self->name = label_new ("");
   gtk_label_set_lines (GTK_LABEL (self->name), 3);
   gtk_label_set_ellipsize (GTK_LABEL (self->name), PANGO_ELLIPSIZE_MIDDLE);

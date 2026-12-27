@@ -119,6 +119,11 @@ static const char rules[] =
   "listing listview > row:focus-visible { outline: none; }"
   "listing.active listview > row:focus-visible:not(:selected)"
   " { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  "files.gallery { background: @window_bg_color; color: @window_fg_color; }"
+  "files.gallery > listing.strip { background: @view_bg_color; color: @view_fg_color; border-top: 1px solid @chamarel_line; }"
+  "listing.strip listview { padding: 5px 8px; border-spacing: 4px; }"
+  "listing.strip listview > row { padding: 0; border-radius: 7px; font-size: 9pt; }"
+  "listing.strip.active listview > row:selected { box-shadow: none; border-radius: 7px; }"
   "listing gridview { background: none; padding: 6px; }"
   "listing gridview > child { padding: 0; border-radius: 7px; transition: none; font-size: 9pt; }"
   "listing gridview > child:hover { background: @chamarel_hover; }"
@@ -136,14 +141,21 @@ add (GdkDisplay *display, const char *css, guint priority)
   gtk_style_context_add_provider_for_display (display, GTK_STYLE_PROVIDER (provider), priority);
 }
 
-/* The colour that marks what is chosen, for a widget that draws it itself; its own when the theme lost it. */
+/* A colour by its name, for a widget that draws with it itself; its own when the theme lost it. */
+void
+banyan_style_get_color (GtkWidget *widget, const char *name, GdkRGBA *color)
+{
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  if (!gtk_style_context_lookup_color (gtk_widget_get_style_context (widget), name, color))
+    gtk_widget_get_color (widget, color);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+/* That which marks what is chosen. */
 void
 banyan_style_get_mark (GtkWidget *widget, GdkRGBA *color)
 {
-  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-  if (!gtk_style_context_lookup_color (gtk_widget_get_style_context (widget), "chamarel_sel_mark", color))
-    gtk_widget_get_color (widget, color);
-  G_GNUC_END_IGNORE_DEPRECATIONS
+  banyan_style_get_color (widget, "chamarel_sel_mark", color);
 }
 
 /* Once for a display. */

@@ -10,8 +10,12 @@
 
 static const int usual[BANYAN_N_FIELDS] = { [BANYAN_FIELD_MODIFIED] = 150, [BANYAN_FIELD_SIZE] = 88, [BANYAN_FIELD_TYPE] = 150 };
 
+/* What a thumbnail may be wider than a large icon, for most pictures are. */
+#define THUMB_WIDER 28
 /* Beside a large icon, for the words below it: most names of folders fit below the smallest. */
 #define TILE_SIDES 32
+/* In the strip nothing shares the room that is left: a thumbnail and a little beside it. */
+#define STRIP_SIDES (THUMB_WIDER + 16)
 
 /* As it is until the user drags its edge. */
 int
@@ -28,6 +32,7 @@ banyan_look_new (BanyanLookKind kind)
   self->kind = kind;
   self->row_height = BANYAN_ROW_HEIGHT_MIN;
   self->icon_size = 64;
+  self->names = TRUE;
   memcpy (self->own, usual, sizeof usual);
   return self;
 }
@@ -44,18 +49,23 @@ banyan_look_unref (BanyanLook *self)
   g_rc_box_release (self);
 }
 
-/* What a thumbnail may be wider than the icon in the grid of icons, for most pictures are. */
-#define THUMB_WIDER 28
 /* In a smaller place nobody would know a picture again. */
 #define THUMB_MIN 32
 /* At this size nobody misses the sign of a link. */
 #define EMBLEM_MAX 48
 
+/* The icon is large, and the name below it. */
+gboolean
+banyan_look_is_tile (const BanyanLook *self)
+{
+  return self->kind == BANYAN_LOOK_ICONS || self->kind == BANYAN_LOOK_STRIP;
+}
+
 /* The size of the icon. In a row whole steps, as a small icon is sharp only in the sizes it was drawn for. */
 int
 banyan_look_icon (const BanyanLook *self)
 {
-  if (self->kind == BANYAN_LOOK_ICONS)
+  if (banyan_look_is_tile (self))
     return self->icon_size;
   return self->row_height < 27 ? 16 : self->row_height < 31 ? 20 : self->row_height < 36 ? 24 : self->row_height < 54 ? 32 : 48;
 }
@@ -68,7 +78,7 @@ banyan_look_thumb (const BanyanLook *self, int *width, int *height)
   int icon = banyan_look_icon (self);
 
   *height = icon;
-  *width = self->kind == BANYAN_LOOK_ICONS ? icon + THUMB_WIDER : icon;
+  *width = banyan_look_is_tile (self) ? icon + THUMB_WIDER : icon;
   return self->kind != BANYAN_LOOK_COLUMN && icon >= THUMB_MIN;
 }
 
@@ -88,8 +98,12 @@ banyan_look_zoom (BanyanLookKind kind, int now, int by)
 {
   static const int icons[] = { BANYAN_ICON_MIN, 64, 96, 128, 160, 192, BANYAN_ICON_MAX };
   static const int rows[] = { BANYAN_ROW_HEIGHT_MIN, 28, BANYAN_ROW_HEIGHT_MAX, 40, BANYAN_LIST_ROW_HEIGHT_MAX };
-  const int *steps = kind == BANYAN_LOOK_ICONS ? icons : rows;
-  int n = kind == BANYAN_LOOK_ICONS ? G_N_ELEMENTS (icons) : kind == BANYAN_LOOK_LIST ? G_N_ELEMENTS (rows) : 3, at = 0;
+  const int *steps = kind == BANYAN_LOOK_ICONS || kind == BANYAN_LOOK_STRIP ? icons : rows;
+  int n = kind == BANYAN_LOOK_ICONS   ? G_N_ELEMENTS (icons)
+          : kind == BANYAN_LOOK_STRIP ? 4
+          : kind == BANYAN_LOOK_LIST  ? G_N_ELEMENTS (rows)
+                                      : 3,
+      at = 0;
 
   now = MIN (now, steps[n - 1]);
   if (by == 0)
@@ -105,7 +119,7 @@ banyan_look_zoom (BanyanLookKind kind, int now, int by)
 int
 banyan_look_tile (const BanyanLook *self)
 {
-  return self->icon_size + TILE_SIDES;
+  return self->icon_size + (self->kind == BANYAN_LOOK_STRIP ? STRIP_SIDES : TILE_SIDES);
 }
 
 /* How many of them stand side by side where there is so much ROOM. */

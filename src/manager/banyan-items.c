@@ -26,6 +26,7 @@ static const BanyanItem views[] = {
   { "icons", BANYAN_ITEM_TOGGLE, "win.view", "<Control>1", "view-grid-symbolic", "Icons", "Icons" },
   { "list", BANYAN_ITEM_TOGGLE, "win.view", "<Control>2", "view-list-symbolic", "List", "List" },
   { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
+  { "gallery", BANYAN_ITEM_TOGGLE, "win.view", "<Control>4", "view-coverflow-symbolic", "Gallery", "Gallery" },
 };
 
 /* What has keys and no button, or another one beside that its button tells of. */

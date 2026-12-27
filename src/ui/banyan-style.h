@@ -7,6 +7,7 @@
 G_BEGIN_DECLS
 
 void banyan_style_add (GdkDisplay *display);
+void banyan_style_get_color (GtkWidget *widget, const char *name, GdkRGBA *color);
 void banyan_style_get_mark (GtkWidget *widget, GdkRGBA *color);
 
 G_END_DECLS

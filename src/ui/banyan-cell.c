@@ -24,6 +24,8 @@
 #define TILE_GAP 4
 #define TILE_SIDE 3
 #define TILE_LINES 2
+/* Above and below in the strip. */
+#define STRIP_PAD 6
 /* Icons beyond this size are for looking at pictures. */
 #define THUMB_LARGE 128
 /* Hidden files stand back. */
@@ -153,13 +155,17 @@ draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
 {
   GtkWidget *widget = GTK_WIDGET (self);
   int width = gtk_widget_get_width (widget), size = banyan_look_icon (self->look), x = (width - size) / 2;
-  g_autoptr (PangoLayout) layout = tile_name (self, width);
+  int pad = self->look->kind == BANYAN_LOOK_STRIP ? STRIP_PAD : TILE_PAD;
+  g_autoptr (PangoLayout) layout = NULL;
   GdkRGBA color;
 
-  draw_picture (self, snapshot, size, x, TILE_PAD, banyan_look_emblem (self->look), 0);
+  draw_picture (self, snapshot, size, x, pad, banyan_look_emblem (self->look), 0);
+  if (!self->look->names)
+    return;
+  layout = tile_name (self, width);
   gtk_widget_get_color (widget, &color);
   gtk_snapshot_save (snapshot);
-  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (TILE_SIDE, (float) (TILE_PAD + size + TILE_GAP)));
+  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (TILE_SIDE, (float) (pad + size + TILE_GAP)));
   gtk_snapshot_append_layout (snapshot, layout, &color);
   gtk_snapshot_restore (snapshot);
 }
@@ -178,6 +184,23 @@ tile_height (BanyanCell *self)
       pango_layout_get_pixel_size (layout, NULL, &words);
     }
   return TILE_PAD + banyan_look_icon (self->look) + TILE_GAP + words + TILE_PAD;
+}
+
+/* The strip is as high whatever the names in it are: what is above it must not move while the user goes through the files. */
+static int
+strip_height (BanyanCell *self)
+{
+  int words = 0;
+
+  if (self->look->names)
+    {
+      PangoContext *context = gtk_widget_get_pango_context (GTK_WIDGET (self));
+      PangoFontMetrics *metrics = pango_context_get_metrics (context, NULL, NULL);
+
+      words = TILE_GAP + TILE_LINES * PANGO_PIXELS_CEIL (pango_font_metrics_get_height (metrics));
+      pango_font_metrics_unref (metrics);
+    }
+  return STRIP_PAD + banyan_look_icon (self->look) + words + STRIP_PAD;
 }
 
 /* What is left between two large icons lies outside of both. */
@@ -242,7 +265,7 @@ banyan_cell_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   hidden = banyan_file_is_hidden (self->file);
   if (hidden)
     gtk_snapshot_push_opacity (snapshot, HIDDEN_OPACITY);
-  if (self->look->kind == BANYAN_LOOK_ICONS)
+  if (banyan_look_is_tile (self->look))
     draw_tile (self, snapshot);
   else
     draw_row (self, snapshot);
@@ -256,7 +279,9 @@ banyan_cell_measure (GtkWidget *widget, GtkOrientation orientation, int for_size
 {
   BanyanCell *self = BANYAN_CELL (widget);
 
-  if (self->look->kind == BANYAN_LOOK_ICONS)
+  if (self->look->kind == BANYAN_LOOK_STRIP)
+    *minimum = *natural = orientation == GTK_ORIENTATION_VERTICAL ? strip_height (self) : banyan_look_tile (self->look);
+  else if (self->look->kind == BANYAN_LOOK_ICONS)
     *minimum = *natural = orientation == GTK_ORIENTATION_VERTICAL ? tile_height (self) : banyan_look_tile (self->look);
   else if (orientation == GTK_ORIENTATION_VERTICAL)
     *minimum = *natural = self->look->row_height;
@@ -307,7 +332,8 @@ cell_follow_thumb (BanyanCell *self)
 
       if ((kind == BANYAN_KIND_FILE || kind == BANYAN_KIND_LINK_FILE)
           && !g_str_has_prefix (banyan_type_of_name (banyan_file_get_name (self->file), kind), "text/"))
-        pixels = thumb_pixels (GTK_WIDGET (self), width, height);
+        /* In the strip they are more than it needs: that is what the large picture above it begins with. */
+        pixels = self->look->kind == BANYAN_LOOK_STRIP ? 256 : thumb_pixels (GTK_WIDGET (self), width, height);
     }
   if (pixels == 0)
     {

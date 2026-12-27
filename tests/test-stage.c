@@ -185,7 +185,7 @@ main (int argc, char **argv)
   gtk_init ();
   window = gtk_window_new ();
   gtk_window_set_default_size (GTK_WINDOW (window), 260, 200);
-  stage = banyan_stage_new ();
+  stage = banyan_stage_new (FALSE);
   gtk_window_set_child (GTK_WINDOW (window), stage);
   gtk_window_present (GTK_WINDOW (window));
   run (500);

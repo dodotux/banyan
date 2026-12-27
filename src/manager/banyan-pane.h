@@ -14,6 +14,7 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BanyanPane, banyan_pane, BANYAN, PANE, GtkWidget)
 
 GtkWidget *banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanState *state, BanyanViewKind kind);
+gboolean banyan_pane_shows_picture (BanyanPane *self);
 void banyan_pane_set_view (BanyanPane *self, BanyanViewKind kind);
 void banyan_pane_show_location (BanyanPane *self, GFile *location);
 void banyan_pane_show_place (BanyanPane *self, GFile *place);

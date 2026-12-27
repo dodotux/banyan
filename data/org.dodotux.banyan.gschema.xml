@@ -23,6 +23,7 @@
     <value nick="icons" value="0"/>
     <value nick="list" value="1"/>
     <value nick="columns" value="2"/>
+    <value nick="gallery" value="3"/>
   </enum>
   <schema id="org.dodotux.banyan" path="/org/dodotux/banyan/">
     <key name="show-hidden" type="b">
@@ -113,13 +114,18 @@
       <range min="48" max="256"/>
       <default>64</default>
       <summary>The size of the icons</summary>
-      <description>In logical pixels; of the icons view.</description>
+      <description>In logical pixels; of the icons view, and of the strip of the gallery, which goes no further than 128.</description>
     </key>
     <key name="grid-spacing" type="i">
       <range min="0" max="48"/>
       <default>4</default>
       <summary>What is left between two icons</summary>
       <description>In logical pixels, beside and below; of the icons view.</description>
+    </key>
+    <key name="file-names" type="b">
+      <default>true</default>
+      <summary>Names in the strip</summary>
+      <description>Whether the files in the strip of the gallery have their names below them.</description>
     </key>
     <key name="striped-rows" type="b">
       <default>false</default>

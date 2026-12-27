@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 The Dodotux authors */
 /*
  * The view options: what a folder is sorted by, what can be chosen of the view that is shown (the height of a row,
- * stripes, headings; the size of the icons and what is left between them), the sidebar and hidden files.
+ * stripes, headings; the size of the icons, what is left between them, names in the strip), the sidebar and hidden files.
  * They hold nothing themselves: each shows a key of the settings and writes it, and the window follows the
  * settings as it does when `gsettings` changes them.
  */
@@ -113,6 +113,11 @@ banyan_options_new (GSettings *settings, BanyanViewKind view)
     {
       add_line (box, "_Icon size", scale_new (view_settings, "icon-size", BANYAN_ICON_MIN, BANYAN_ICON_MAX, 8));
       add_line (box, "Grid s_pacing", scale_new (view_settings, "grid-spacing", 0, BANYAN_SPACING_MAX, 4));
+    }
+  else if (view == BANYAN_VIEW_KIND_GALLERY)
+    {
+      add_line (box, "_Icon size", scale_new (view_settings, "icon-size", BANYAN_ICON_MIN, BANYAN_STRIP_ICON_MAX, 8));
+      add_line (box, "File _names", switch_new (view_settings, "file-names"));
     }
   else
     {

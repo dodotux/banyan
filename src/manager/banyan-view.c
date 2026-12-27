@@ -171,6 +171,7 @@ static const char *const kind_names[BANYAN_N_VIEW_KINDS] = {
   [BANYAN_VIEW_KIND_ICONS] = "icons",
   [BANYAN_VIEW_KIND_LIST] = "list",
   [BANYAN_VIEW_KIND_COLUMNS] = "columns",
+  [BANYAN_VIEW_KIND_GALLERY] = "gallery",
 };
 
 /* As the settings and the action of the window call it. */

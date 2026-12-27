@@ -184,6 +184,7 @@ window_show_panels (BanyanWindow *self)
       GtkSelectionModel *selection = banyan_pane_get_selection (BANYAN_PANE (self->pane));
 
       self->preview = banyan_preview_pane_new (self->settings);
+      banyan_preview_pane_set_words_alone (BANYAN_PREVIEW_PANE (self->preview), banyan_pane_shows_picture (BANYAN_PANE (self->pane)));
       if (selection != NULL)
         banyan_preview_pane_follow (BANYAN_PREVIEW_PANE (self->preview), selection);
       banyan_frame_set_preview (BANYAN_FRAME (self->frame), self->preview);
@@ -363,6 +364,8 @@ window_change_view (BanyanWindow *self, GVariant *name, GSimpleAction *action)
   g_simple_action_set_state (action, name);
   banyan_toolbar_set_view (BANYAN_TOOLBAR (self->toolbar), view);
   banyan_pane_set_view (BANYAN_PANE (self->pane), view);
+  if (self->preview != NULL)
+    banyan_preview_pane_set_words_alone (BANYAN_PREVIEW_PANE (self->preview), banyan_pane_shows_picture (BANYAN_PANE (self->pane)));
   g_settings_set_string (self->settings, "view", banyan_view_kind_name (view));
 }
 

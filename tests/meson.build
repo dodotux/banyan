@@ -76,7 +76,7 @@ test('keep', sh, args: [files('keep.sh'), banyan, fake_disks, pointer], timeout:
 test('edge', sh, args: [files('edge.sh'), banyan, pointer], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
-foreach view : ['list', 'icons']
+foreach view : ['list', 'icons', 'gallery']
   test('views-' + view, sh, args: [files('views.sh'), banyan, pointer, view], timeout: 200,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 endforeach
@@ -87,6 +87,9 @@ test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer, slow_disk
 test('thumbs', executable('test-thumbs', 'test-thumbs.c', dependencies: ui), protocol: 'tap', args: ['--tap', '-k'], timeout: 60)
 new_png = executable('new-png', 'new-png.c', dependencies: gtk)
 test('pictures', sh, args: [files('pictures.sh'), banyan, new_png], timeout: 120,
+  env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
+test('gallery', sh, args: [files('gallery.sh'), banyan, new_png, pointer], timeout: 150,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
 test('preview', sh, args: [files('preview.sh'), banyan, new_png], timeout: 120,
@@ -112,6 +115,7 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 in_use = shared_module('in-use', 'in-use.c', override_options: ['b_sanitize=none'])
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
 budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c', '../src/manager/banyan-single.c',
+  '../src/manager/banyan-stage.c', '../src/manager/banyan-subject.c',
   '../src/manager/banyan-state.c',
   '../src/manager/banyan-drag.c', '../src/manager/banyan-grip.c',
   '../src/manager/banyan-columns.c', '../src/manager/banyan-place.c', '../src/manager/banyan-view.c', '../src/manager/banyan-widths.c',

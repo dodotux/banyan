@@ -12,15 +12,15 @@
 # window, and the next window begins with it. Of the list, the names of its fields: a click sorts, an edge is
 # dragged. Of the icons, their size and what is left between them, and the arrows.
 #
-# Usage: tests/views.sh BANYAN POINTER VIEW   BANYAN: the program to test; VIEW: list or icons
+# Usage: tests/views.sh BANYAN POINTER VIEW   BANYAN: the program to test; VIEW: list, icons or gallery
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 3 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "views.sh: usage: tests/views.sh BANYAN POINTER list|icons" >&2; exit 2; }
+[ "$#" = 3 ] && [ -x "$1" ] && [ -x "$2" ] || { echo "views.sh: usage: tests/views.sh BANYAN POINTER list|icons|gallery" >&2; exit 2; }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 pointer=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 view=$3
-case $view in list | icons) ;; *) echo "views.sh: no view '$view'" >&2; exit 2 ;; esac
+case $view in list | icons | gallery) ;; *) echo "views.sh: no view '$view'" >&2; exit 2 ;; esac
 export pointer view
 me=views.sh
 here=$(cd "$(dirname "$0")" && pwd)
@@ -115,6 +115,9 @@ of_size() {
 	wheel_with ctrl 1; size_is "and one down" "$2"
 	wheel 1; wheel_with shift 1; size_is "without Ctrl it only scrolls" "$2"
 	zoom "and as they were" KP_0 "$1"
+}
+# And where the files are then.
+of_place() {
 	from_here; go "~/many"; expect "a long list" "folder 'many' ready: 100000 files"
 	from_here; type "file 5000"; expect "and a file far down in it" "selected 'file 5000'"
 	sleep 0.4; left_at; was=$far
@@ -147,9 +150,9 @@ of_view() {
 	expect "$view: a click selects" "selected 'b'"
 	sleep 0.6
 	refuse "$view: and opens nothing" "path 'Home/isles/b'"
-	from_here; click_with ctrl 400 500; click_with shift 400 500
+	from_here; click_with ctrl "$none_x" 500; click_with shift "$none_x" 500
 	refuse "$view: a click below the files changes nothing with Ctrl or Shift" "selected"
-	from_here; one_click 400 500
+	from_here; one_click "$none_x" 500
 	expect "$view: without them it selects nothing" "selected nothing" "status ''"
 	refuse "$view: and leads nowhere" "path '"
 	from_here; key Down
@@ -226,7 +229,7 @@ of_view() {
 	far=$(tail -n "+$((mark + 1))" "$w/out" | sed -n 's/.*left, scrolled to //p' | head -n 1)
 	[ "$far" -gt 100000 ] || fail "$view: and does not scroll it: $far"
 	# 11112 rows of icons of 64, each with a name of one line: 80 pixels and that line.
-	[ "$view" = list ] || [ $(((far + 520) / 11112)) -le 100 ] || fail "a row of short names is as high as one of long ones: $(((far + 520) / 11112))"
+	[ "$view" != icons ] || [ $(((far + 520) / 11112)) -le 100 ] || fail "a row of short names is as high as one of long ones: $(((far + 520) / 11112))"
 	go "~/many"
 	expect "$view: back there" "folder 'many' ready: 100000 files"
 	from_here; key End
@@ -243,13 +246,14 @@ of_view() {
 # Below the bar (33): the names of the fields (28) and rows of 24, or nine icons in a row.
 # Between two icons 4 pixels are left; between the rows of a list nothing is, and the click selects.
 case $view in
-list) gap_x=400 gap_y=300 gap_says="selected 'file "; of_view 2 60 101 ;;
-icons) gap_x=112 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
+gallery) none_x=700 gap_x=400 gap_y=520 gap_says="selected 'file "; of_view 4 174 505 ;;
+list) none_x=400 gap_x=400 gap_y=300 gap_says="selected 'file "; of_view 2 60 101 ;;
+icons) none_x=400 gap_x=112 gap_y=300 gap_says="selected nothing"; of_view 1 180 90 ;;
 esac
 
 of_list() {
 key_of_size=row-height
-of_size 24 28 32
+of_size 24 28 32; of_place
 from_here; ctrl 3; sleep 0.3; from_here; ctrl 2; expect "the list once more" "fields 550 150 88 150"
 grep -qF "fields 550 150 88 150" "$w/out" || fail "widths that make no sense are not taken"
 
@@ -319,8 +323,20 @@ sleep 0.4; one_click 20 17; sleep 0.5; key Tab Tab Tab Tab Right
 expect_file "the view options have a slider for them" "$h/.config/glib-2.0/settings/keyfile" "icon-size=72"
 key Escape; sleep 0.3
 }
+of_gallery() {
+key_of_size=icon-size
+of_size 64 96 128
+zoom "as large as the strip goes" plus 96; ctrl plus; sleep 0.2; ctrl plus; size_is "and no larger" 128
+ctrl 0
+from_here; gsettings set org.dodotux.banyan toolbar-items "['view-options']"
+sleep 0.4; one_click 20 17; sleep 0.5; key Tab Tab Tab Tab Right
+expect_file "the view options have a slider for the strip" "$h/.config/glib-2.0/settings/keyfile" "icon-size=72"
+key Tab Return
+expect_file "and a switch for the names" "$h/.config/glib-2.0/settings/keyfile" "file-names=false"
+key Escape; sleep 0.3
+}
 "of_$view"
-[ "$view" = list ] || { key_of_size=icon-size; of_size 64 96 128; }
+[ "$view" != icons ] || { key_of_size=icon-size; of_size 64 96 128; of_place; }
 
 timeout 10 "$bin" "$h/isles/a" >/dev/null 2>&1
 expect "the next window begins with the view chosen last" "$view 'a'"

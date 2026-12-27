@@ -25,6 +25,7 @@ typedef struct _BanyanSubject BanyanSubject;
 BanyanSubject *banyan_subject_new (const char *name, GSettings *settings, BanyanStage *stage, const BanyanSubjectFuncs *funcs, gpointer data);
 void banyan_subject_follow (BanyanSubject *self, GtkSelectionModel *selection);
 void banyan_subject_set_seen (BanyanSubject *self, gboolean seen);
+void banyan_subject_set_words_alone (BanyanSubject *self, gboolean alone);
 GFile *banyan_subject_get_dir (BanyanSubject *self);
 void banyan_subject_look_again (BanyanSubject *self);
 void banyan_subject_free (BanyanSubject *self);

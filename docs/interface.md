@@ -106,7 +106,7 @@ line for every key from the first day.
   | `folders-first` | `b`, `true` | folders before files |
   | `preview-pane` | `b`, `false` | the preview pane is shown beside the files, in windows with room for it |
   | `thumbnails` | enum `never`, `local`, `always`; `local` | which files are shown with a thumbnail: none, those on the disks of this computer, all |
-  | `view` | enum `icons`, `list`, `columns`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
+  | `view` | enum `icons`, `list`, `columns`, `gallery`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
   | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options', 'preview']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
   | `sidebar` | `b`, `true` | the sidebar is shown |
@@ -143,17 +143,18 @@ line for every key from the first day.
   by size or time it looks again when the user comes back to the window, and at once for a folder that is open in the
   column after it and for a link to a file beside it.
 - Each view has its own settings in a relocatable schema `org.dodotux.banyan.view` at
-  `/org/dodotux/banyan/views/<view>/`, for `icons`, `list` and `columns`:
+  `/org/dodotux/banyan/views/<view>/`, for `icons`, `list`, `columns` and `gallery`:
 
   | Key | Type | Meaning |
   |---|---|---|
   | `row-height` | `i`, 24–56; `24` | the height of a row in logical pixels; the icon grows with it in steps, 16, 20 from a height of 27, 24 from 31, 32 from 36, 48 from 54. The columns go no further than 32 |
   | `striped-rows` | `b`, `false` | every other row in another tone |
-  | `icon-size` | `i`, 48–256; `64` | the size of an icon in logical pixels |
+  | `icon-size` | `i`, 48–256; `64` | the size of an icon in logical pixels; in the strip of the gallery no more than 128 |
+  | `file-names` | `b`, `true` | the files in the strip of the gallery have their names below them |
   | `grid-spacing` | `i`, 0–48; `4` | what is left between two icons, beside and below |
   | `column-headings` | `b`, `true` | a column begins with the name of its folder and the number of files listed. The list always has the names of its fields |
 
-  The rows and what goes with them are of the columns and the list, the size and the spacing of the icons view.
+  The rows and what goes with them are of the columns and the list, the size and the spacing of the icons view, the size and the names of the gallery.
 
   From the command line: `gsettings set org.dodotux.banyan.view:/org/dodotux/banyan/views/columns/ row-height 28`.
 - **State** is not settings: the size of a window, the widths of the sidebar, of the preview pane and of the fields of the
@@ -202,13 +203,14 @@ line for every key from the first day.
   its folder opens, a line under the columns says that the file is hidden, and a button there shows hidden
   files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
 - **The view options**, a button of the toolbar: what folders are sorted by, what can be chosen of the view that is
-  shown (the height of a row, stripes, headings of columns; the size and the spacing of icons), the sidebar, hidden files. They show and write the
+  shown (the height of a row, stripes, headings of columns; the size and the spacing of icons; names in the strip), the sidebar, hidden files. They show and write the
   settings above and nothing else.
 - **The views.** The *columns* show the way to a folder with the folder; the *list* the open folder alone, each file
-  with the time of its last change, its size and what kind of file it is; the *icons* show it as a grid. Another view shows the same folder, with the
+  with the time of its last change, its size and what kind of file it is; the *icons* show it as a grid; the *gallery* shows
+  one file large and the others in a strip below it. Another view shows the same folder, with the
   same file selected (the columns open it beside, when it is a folder): that is no step for "back". Until the user
   does something in it, any other view shows the same place too, and the one before is as it was. Each window has its own view.
-- **In the list and among icons** a click selects, a double click goes into a folder or opens a file.
+- **In the list, among icons and in the gallery** a click selects, a double click goes into a folder or opens a file.
 - **A click where no file is** selects nothing, in any view; with Ctrl or Shift it changes nothing. Below the files of a
   column it closes the columns after that one, a step for "back"; after the last column it closes none.
 - **The icons** stand as many in a row as there is room for, each with up to two lines of its name; a longer one is
@@ -221,13 +223,22 @@ line for every key from the first day.
   narrow window the type goes first, then the time. A time of today or yesterday is given as such, one of this year
   with the hour, any other with the year; a link shows what it leads to; a folder has no size. The type is what the
   file turns out to be, the order goes by what its name suggests.
+- **The gallery** shows what is selected as large as there is room for: of a file its picture, or the first lines of a text, or
+  else the icon of its type; of a folder the first four pictures in it; of several files three of their pictures. When a folder is opened
+  its first file is selected. The picture that is in memory is there at once, and another one, made for just this place
+  (see "Thumbnails"), after it: at once for a JPEG file; of another kind, in a place of more than 1024 pixels, first one of so many. An
+  arrow that is held down asks only about the file it stops at. A picture that is smaller than its place is shown as large as it is. A
+  double click on it is one on the file, and the wheel over it leads to the next file or the one before.
+- **The strip** has all files of the folder in one row, each with its thumbnail or icon and up to two lines of its name, unless
+  the settings want none. The file that is selected with a key comes to its middle in 200 ms, or at once with GTK's animations off; after a
+  click the strip stays where it is. The wheel moves it. A folder that has nothing to show says so in the place of both.
 - **The preview pane** tells of what is selected in the active column, in the list or among the icons: of a file its
   picture, or the first lines when it is a text in UTF-8 (4 KiB of it are read), its name, type, size and the time of its last change; of a link what it leads to, and where; of a folder how
   many files are in it, those that are listed, up to 10 000, with the first four pictures of them, and never how large
   it is; of several files how many they are and their size together, with three of their pictures. With nothing selected
   it tells of the open folder. An arrow that is held down asks only about the file it stops at. What was shown
   before goes as the next thing comes, in 150 ms, or at once with GTK's animations off; a thumbnail that is in sight beside
-  the pane is there at once.
+  the pane is there at once. Beside the gallery it has no picture: that is there already.
 - **Where it stands**: right of the files, 260 pixels wide until its edge is dragged: from 200 to 600; a double click on
   the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. While the edge of a
   panel is dragged the files stand still, and are laid out when it is let go. Made wider
@@ -255,8 +266,9 @@ They are those all programs of the user share, the thumbnail specification of fr
 - **What is refused before it is decoded**: anything but a whole PNG with sides of 1024 pixels at most. The picture
   alone is given on, without colour profiles and texts.
 - **A picture for one place on the screen** can be made as well, for a place larger than any thumbnail: by the same programs
-  in the same sandbox, in just the size of that place, up to 2560 pixels, and refused beyond that. It is shown and not kept, neither
-  in the cache nor anywhere else; when nobody waits for it any more its program is stopped.
+  in the same sandbox, in just the size of that place, up to 2560 pixels, and refused beyond that. The gallery shows them. They are not kept, neither
+  in the cache nor in memory once they are out of sight; when nobody waits for one any more its program is stopped. They count among the 32 MiB, and one that has
+  no room there is made with 1024 pixels at most.
 - **They are made by the programs the system has for that**, named by `<datadir>/thumbnailers/*.thumbnailer` (`Exec`,
   `TryExec`, `MimeType`; looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, where a file hides those of the same
   name after it; of two that take a type the one whose name comes first). A type nobody takes has the
@@ -286,11 +298,11 @@ Only this table is promised in the first step.
 | Key | Action |
 |---|---|
 | Space | preview |
-| Up, Down | the file before, the next one; among icons the arrows lead to the one there |
+| Up, Down | the file before, the next one; among icons the arrows lead to the one there; in the gallery Left and Right do the same |
 | Right | columns and list: into the selected folder |
-| Left, Backspace | columns: to the column before; from the first column, to the folder it is in. List: to the folder above, where the one left is selected; among icons only Backspace |
-| Ctrl+1, Ctrl+2, Ctrl+3 | the icons, the list, the columns |
-| Ctrl with +, = or - | the icons or the rows of the view that is shown larger or smaller, by a step: icons of 48, 64, 96, 128, 160, 192 and 256 pixels, rows of 24, 28 and 32, in the list 40 and 56 too. The wheel with Ctrl does the same. It writes the settings of that view |
+| Left, Backspace | columns: to the column before; from the first column, to the folder it is in. List: to the folder above, where the one left is selected; among icons and in the gallery only Backspace |
+| Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4 | the icons, the list, the columns, the gallery |
+| Ctrl with +, = or - | the icons or the rows of the view that is shown larger or smaller, by a step: icons of 48, 64, 96, 128, 160, 192 and 256 pixels, in the gallery up to 128, rows of 24, 28 and 32, in the list 40 and 56 too. The wheel with Ctrl does the same. It writes the settings of that view |
 | Ctrl+0 | the size of them as at first |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application |
@@ -343,8 +355,7 @@ link, which would go on with the old list) it stays as it is and the window says
 ## What the first step does not do
 
 Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash; creating
-folders and files; undo; search; a properties window; renaming many files at once; the gallery
-view; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
+folders and files; undo; search; a properties window; renaming many files at once; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
 and the sidebar are built from the keys above and change through `gsettings`, the sidebar with the mouse too); tabs and two panes;
 extensions; the desktop; a file chooser portal backend; unmounting and ejecting (mounting by a click works);
 network places beyond what GIO gives, with no promise and no tests; other names for favorites.

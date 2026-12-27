@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * The views that show one folder at a time, the open one: the list and the icons. A click selects, or where no file is
+ * The views that show one folder at a time, the open one: the list, the icons and the gallery, which has a large picture of
+ * what is selected above its files, that lie in a strip. A click selects, or where no file is
  * selects nothing, a double click or
  * Enter goes into a folder or opens a file, Backspace goes to the folder above. Where the way to the folder begins
  * is kept, for the path and for the view that comes after this one.
@@ -15,7 +16,14 @@
 #include "banyan-above.h"
 #include "banyan-grip.h"
 #include "banyan-listing.h"
+#include "banyan-stage.h"
+#include "banyan-subject.h"
 #include "banyan-widths.h"
+
+/* Around the large picture. */
+#define STAGE_MARGIN 14
+/* On a touchpad: so far the fingers go for one file. */
+#define WHEEL_PIXELS 40
 
 struct _BanyanSingle
 {
@@ -30,6 +38,9 @@ struct _BanyanSingle
   GtkWidget *gone;        /* the one before, still a child; NULL: none is */
   guint gone_id;
   BanyanAbove *above;
+  GtkWidget *stage;       /* of the gallery, and who puts something on it; NULL: it is another view */
+  BanyanSubject *subject;
+  double wheel;           /* how far it was turned over the stage beyond the last step */
 
   gboolean by_key;
   gboolean opening; /* what gets selected meanwhile is not told */
@@ -99,11 +110,23 @@ single_leave (BanyanSingle *self)
   single_go (self, up, name, BANYAN_CHANGE_GO);
 }
 
+/* The stage shows what is selected from the time on when the files are there: until then what was on it stays. */
+static void
+single_show_subject (BanyanSingle *self)
+{
+  if (self->stage != NULL && banyan_listing_is_ready (self->listing))
+    banyan_subject_follow (self->subject, banyan_listing_get_selection (self->listing));
+}
+
 /* What the listing says */
 
 static void
 listing_selected (BanyanSingle *self, gboolean by_user, BanyanListing *listing)
 {
+  /* After a click the strip stays: the second one would hit another file. */
+  if (self->stage != NULL && (self->by_key || !by_user))
+    banyan_listing_bring_to_middle (listing, !by_user);
+  single_show_subject (self);
   if (self->opening)
     return;
   if (by_user)
@@ -116,6 +139,7 @@ listing_updated (BanyanSingle *self, BanyanListing *listing)
 {
   g_autoptr (BanyanFile) link = NULL;
 
+  single_show_subject (self);
   /* It is known by now what the user has opened. */
   if (self->link != NULL && banyan_file_get_kind (self->link) != BANYAN_KIND_LINK)
     {
@@ -199,7 +223,9 @@ drop_gone (gpointer data)
 static void
 single_replace (BanyanSingle *self, GFile *dir)
 {
-  BanyanLookKind look = self->kind == BANYAN_VIEW_KIND_ICONS ? BANYAN_LOOK_ICONS : BANYAN_LOOK_LIST;
+  BanyanLookKind look = self->kind == BANYAN_VIEW_KIND_ICONS     ? BANYAN_LOOK_ICONS
+                        : self->kind == BANYAN_VIEW_KIND_GALLERY ? BANYAN_LOOK_STRIP
+                                                                 : BANYAN_LOOK_LIST;
   GtkWidget *before = self->listing != NULL ? GTK_WIDGET (self->listing) : NULL;
   GtkWidget *listing = banyan_listing_new (dir, look, self->settings, self->view_settings, self->state);
 
@@ -210,6 +236,9 @@ single_replace (BanyanSingle *self, GFile *dir)
   g_signal_connect_swapped (listing, "activate", G_CALLBACK (listing_activate), self);
   gtk_widget_set_parent (listing, GTK_WIDGET (self));
   self->listing = BANYAN_LISTING (listing);
+  /* It would keep the folder that is left. */
+  if (self->subject != NULL)
+    banyan_subject_follow (self->subject, NULL);
   if (before == NULL)
     return;
   g_signal_handlers_disconnect_by_data (before, self);
@@ -238,7 +267,9 @@ single_open (BanyanSingle *self, const BanyanPlace *place, BanyanChange how, gbo
   banyan_listing_select (self->listing, place->selected);
   if (place->n_offsets > 0 && place->seen_in == self->kind)
     banyan_listing_set_offset (self->listing, place->offsets[0]);
-  banyan_listing_take_focus (self->listing, select_first);
+  /* The gallery always has something to show. */
+  banyan_listing_take_focus (self->listing, select_first || (self->stage != NULL && place->selected == NULL));
+  single_show_subject (self);
   self->opening = FALSE;
   single_changed (self, how);
 }
@@ -261,6 +292,35 @@ selected_folder (BanyanSingle *self)
   return file != NULL && banyan_file_is_folder (file) ? g_steal_pointer (&file) : NULL;
 }
 
+/* In the strip the arrows lead to the file before and to the next one, those that point up and down too. */
+static gboolean
+single_step (BanyanSingle *self, guint keyval)
+{
+  gboolean from_right = gtk_widget_get_direction (GTK_WIDGET (self)) == GTK_TEXT_DIR_RTL;
+
+  switch (keyval)
+    {
+    case GDK_KEY_Up:
+    case GDK_KEY_KP_Up:
+      banyan_listing_step (self->listing, -1);
+      return TRUE;
+    case GDK_KEY_Down:
+    case GDK_KEY_KP_Down:
+      banyan_listing_step (self->listing, 1);
+      return TRUE;
+    case GDK_KEY_Left:
+    case GDK_KEY_KP_Left:
+      banyan_listing_step (self->listing, from_right ? 1 : -1);
+      return TRUE;
+    case GDK_KEY_Right:
+    case GDK_KEY_KP_Right:
+      banyan_listing_step (self->listing, from_right ? -1 : 1);
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
 static gboolean
 single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifierType state, GtkEventController *controller)
 {
@@ -280,6 +340,8 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
     return banyan_grip_menu_key (GTK_WIDGET (self));
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
+  if (self->stage != NULL && single_step (self, keyval))
+    return GDK_EVENT_STOP;
   switch (keyval)
     {
     case GDK_KEY_Left:
@@ -322,6 +384,47 @@ single_pressed (BanyanSingle *self, int n_press, double x, double y, GtkEventCon
   banyan_listing_end_name (self->listing);
   if (banyan_grip_is_empty_at (GTK_WIDGET (self), controller, x, y, &listing) && listing == self->listing)
     banyan_listing_unselect (listing);
+}
+
+/* A double click on the large picture is one on the file. */
+static void
+stage_pressed (BanyanSingle *self, int n_press)
+{
+  g_autoptr (BanyanFile) file = n_press == 2 && self->listing != NULL ? banyan_listing_get_selected (self->listing) : NULL;
+
+  if (file != NULL)
+    listing_activate (self, file, self->listing);
+}
+
+/* The wheel over it leads from file to file. */
+static gboolean
+stage_wheel (BanyanSingle *self, double dx, double dy, GtkEventControllerScroll *controller)
+{
+  int steps;
+
+  if (gtk_event_controller_scroll_get_unit (controller) != GDK_SCROLL_UNIT_WHEEL)
+    dy /= WHEEL_PIXELS;
+  /* Who turns back does not have to undo what was no step yet. */
+  self->wheel = self->wheel * dy < 0 ? dy : self->wheel + dy;
+  steps = (int) self->wheel;
+  self->wheel -= steps;
+  self->by_key = TRUE;
+  if (steps != 0 && self->listing != NULL)
+    banyan_listing_step (self->listing, steps);
+  return GDK_EVENT_STOP;
+}
+
+static void
+stage_seen (BanyanSingle *self)
+{
+  banyan_subject_set_seen (self->subject, TRUE);
+}
+
+static void
+stage_unseen (BanyanSingle *self)
+{
+  banyan_subject_set_seen (self->subject, FALSE);
+  g_debug ("gallery without a picture");
 }
 
 /* The view */
@@ -471,6 +574,7 @@ static void
 banyan_single_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
   BanyanSingle *self = BANYAN_SINGLE (widget);
+  int top = 0;
 
   if (self->room_done < 1)
     width = MAX (self->room_to, BANYAN_COLUMN_MIN);
@@ -479,7 +583,21 @@ banyan_single_size_allocate (GtkWidget *widget, int width, int height, int basel
   if (self->listing == NULL)
     return;
   banyan_listing_set_room (self->listing, width);
-  gtk_widget_size_allocate (GTK_WIDGET (self->listing), &(GtkAllocation) { self->hold_x, 0, width, height }, -1);
+  if (self->stage != NULL)
+    {
+      /* What is said in the place of the files has all the room. */
+      gboolean seen = !banyan_listing_shows_note (self->listing);
+      int strip = height;
+
+      if (seen)
+        gtk_widget_measure (GTK_WIDGET (self->listing), GTK_ORIENTATION_VERTICAL, -1, NULL, &strip, NULL, NULL);
+      top = MAX (0, height - strip);
+      gtk_widget_set_child_visible (self->stage, seen);
+      if (seen)
+        gtk_widget_size_allocate (self->stage, &(GtkAllocation) { self->hold_x + STAGE_MARGIN, STAGE_MARGIN, MAX (0, width - 2 * STAGE_MARGIN),
+                                                                  MAX (0, top - 2 * STAGE_MARGIN) }, -1);
+    }
+  gtk_widget_size_allocate (GTK_WIDGET (self->listing), &(GtkAllocation) { self->hold_x, top, width, height - top }, -1);
 }
 
 static void
@@ -497,6 +615,12 @@ banyan_single_dispose (GObject *object)
   BanyanSingle *self = BANYAN_SINGLE (object);
 
   self->opening = TRUE;
+  if (self->stage != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (self->stage, self);
+      g_clear_pointer (&self->subject, banyan_subject_free);
+      g_clear_pointer (&self->stage, gtk_widget_unparent);
+    }
   g_clear_handle_id (&self->gone_id, g_source_remove);
   g_clear_pointer (&self->gone, gtk_widget_unparent);
   if (self->listing != NULL)
@@ -568,5 +692,22 @@ banyan_single_new (BanyanViewKind kind, GSettings *settings, BanyanState *state)
   g_signal_connect_object (self->view_settings, "changed::striped-rows", G_CALLBACK (single_stripes_changed), self,
                            G_CONNECT_SWAPPED);
   single_stripes_changed (self);
+  if (kind == BANYAN_VIEW_KIND_GALLERY)
+    {
+      static const BanyanSubjectFuncs funcs = { NULL, NULL, NULL };
+      GtkGesture *click = gtk_gesture_click_new ();
+      GtkEventController *wheel = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+
+      gtk_widget_add_css_class (GTK_WIDGET (self), "gallery");
+      self->stage = banyan_stage_new (TRUE);
+      self->subject = banyan_subject_new ("gallery", settings, BANYAN_STAGE (self->stage), &funcs, self);
+      g_signal_connect_swapped (self->stage, "map", G_CALLBACK (stage_seen), self);
+      g_signal_connect_swapped (self->stage, "unmap", G_CALLBACK (stage_unseen), self);
+      g_signal_connect_swapped (click, "pressed", G_CALLBACK (stage_pressed), self);
+      gtk_widget_add_controller (self->stage, GTK_EVENT_CONTROLLER (click));
+      g_signal_connect_swapped (wheel, "scroll", G_CALLBACK (stage_wheel), self);
+      gtk_widget_add_controller (self->stage, wheel);
+      gtk_widget_set_parent (self->stage, GTK_WIDGET (self));
+    }
   return GTK_WIDGET (self);
 }
