@@ -198,7 +198,8 @@ of_view() {
 	expect "$view: into a folder" "path 'Home/isles/a'"
 	from_here; mv "$h/isles" "$h/isles2"
 	expect "$view: the folder above it gets another name" "path 'Home/isles2/a'"
-	from_here; mv "$h/isles2/a" "$h/isles2/z"
+	# The folder above is watched by its new name a moment after that is known: longer on a busy machine.
+	sleep 0.3; from_here; mv "$h/isles2/a" "$h/isles2/z"
 	expect "$view: and it does itself" "path 'Home/isles2/z'"
 	sleep 0.3; from_here; key End
 	expect "$view: it goes on" "selected 'f2'"
