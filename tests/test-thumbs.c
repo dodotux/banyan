@@ -4,10 +4,17 @@
  * How many thumbnails are kept (docs/interface.md, "Thumbnails"): one for all who show it, those out of sight up to a
  * limit, all of them together up to another, even when all are asked for at once, none once the folder is left; and none is
  * larger than the place it is for. The files are of a cache of this test's own,
- * where their thumbnails are already: nobody makes any. What is counted is the textures that live.
+ * where their thumbnails are already: nobody makes any. What is counted is the textures that live. A disk of the net is made
+ * as in test-thumb-queue.c.
  */
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <glib/gstdio.h>
+#include <stdarg.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
 
 #include "banyan-thumbs.h"
 
@@ -20,6 +27,37 @@ static BanyanStamp stamps[N_FILES];
 static GWeakRef seen[N_FILES];
 static BanyanStamp large_stamp, square_stamp, small_stamp, deep_stamp;
 static int n_came;
+static const char *mounts; /* what is read instead of the kernel's list */
+
+int
+stat (const char *restrict path, struct stat *restrict result)
+{
+  int status = fstatat (AT_FDCWD, path, result, 0);
+
+  if (status == 0 && strstr (path, "/remote") != NULL)
+    result->st_dev = makedev (0, 999);
+  return status;
+}
+
+int
+open (const char *path, int flags, ...)
+{
+  int mode = 0;
+
+  if ((flags & (O_CREAT | O_TMPFILE)) != 0)
+    {
+      va_list list;
+
+      va_start (list, flags);
+      mode = va_arg (list, int);
+      va_end (list);
+    }
+  if (mounts != NULL && strcmp (path, "/proc/self/mountinfo") == 0)
+    path = mounts;
+  return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
+}
+
+static BanyanStamp picture_new (const char *name, int width, int height, gboolean deep);
 
 static GFile *
 file_get (guint i)
@@ -219,7 +257,9 @@ test_stand_in (void)
       g_assert_true (banyan_thumb_stand_in (thumbs[i], before));
       g_assert_nonnull (banyan_thumb_get_shown (thumbs[i]));
     }
-  wait_msec (1500);
+  /* 104 of them find room, and those that have none are not told of. */
+  until_come (N_FILES + 104);
+  wait_msec (300);
   for (guint i = 0; i < N_FILES; i++)
     {
       g_assert_nonnull (banyan_thumb_get_shown (thumbs[i]));
@@ -231,7 +271,10 @@ test_stand_in (void)
   /* One of the windows is closed. */
   for (guint i = 0; i < N_FILES / 2; i++)
     banyan_thumb_let_go (thumbs[i]);
-  wait_msec (1500);
+  for (guint i = N_FILES / 2; i < N_FILES; i++)
+    n += banyan_thumb_get_texture (thumbs[i]) != NULL;
+  until_come (N_FILES + 104 + N_FILES / 2 - (int) n);
+  n = 0;
   for (guint i = N_FILES / 2; i < N_FILES; i++)
     n += banyan_thumb_get_texture (thumbs[i]) != NULL;
   g_assert_cmpuint (n, ==, N_FILES / 2);
@@ -452,6 +495,34 @@ test_first (void)
   banyan_thumbs_forget ();
 }
 
+/* A file on the disk of another computer is in sight when the settings begin to want its thumbnail: it comes without anybody
+ * asking for it once more. */
+static void
+test_where (void)
+{
+  g_autofree char *list = g_build_filename (dir, "mounts", NULL), *disk = g_build_filename (dir, "remote", NULL);
+  g_autoptr (GFile) far_file = g_file_new_build_filename (disk, "far.jpg", NULL);
+  BanyanStamp far_stamp;
+  BanyanThumb *thumb;
+
+  g_assert_cmpint (g_mkdir (disk, 0700), ==, 0);
+  far_stamp = picture_new ("remote/far.jpg", 100, 75, FALSE);
+  mounts = list;
+  g_assert_true (g_file_set_contents (list, "23 22 0:999 / /far rw - nfs4 host:/far rw\n", -1, NULL));
+  banyan_thumbs_set_where (BANYAN_THUMBS_LOCAL);
+  n_came = 0;
+  thumb = banyan_thumb_hold (far_file, far_stamp, SIDE, FALSE, came, NULL);
+  wait_msec (400);
+  g_assert_cmpint (n_came, ==, 0);
+  g_assert_null (banyan_thumb_get_shown (thumb));
+  banyan_thumbs_set_where (BANYAN_THUMBS_ALWAYS);
+  until_come (1);
+  g_assert_nonnull (banyan_thumb_get_shown (thumb));
+  banyan_thumb_let_go (thumb);
+  banyan_thumbs_forget ();
+  mounts = NULL;
+}
+
 static void
 test_never (void)
 {
@@ -549,6 +620,7 @@ main (int argc, char **argv)
   g_test_add_func ("/thumbs/place", test_place);
   g_test_add_func ("/thumbs/passing", test_passing);
   g_test_add_func ("/thumbs/first", test_first);
+  g_test_add_func ("/thumbs/where", test_where);
   g_test_add_func ("/thumbs/never", test_never);
   status = g_test_run ();
   banyan_thumbs_finish ();

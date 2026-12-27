@@ -523,13 +523,30 @@ banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *co
   gtk_snapshot_append_border (snapshot, &edge, (const float[]) { 1, 1, 1, 1 }, (const GdkRGBA[]) { faint, faint, faint, faint });
 }
 
-/* Of which files they are shown. Whoever holds one lets go of it and holds it anew. */
+/* Of which files they are shown. Where none are to be whoever holds one lets go of it; those that had none may have one now. */
 void
 banyan_thumbs_set_where (BanyanThumbsWhere its)
 {
+  GHashTableIter iter;
+  gpointer value;
+
+  if (its == where)
+    return;
   where = its;
   if (queue != NULL)
     banyan_thumb_queue_set_where (queue, where);
+  if (where == BANYAN_THUMBS_NEVER || pictures == NULL)
+    return;
+  g_hash_table_iter_init (&iter, pictures);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      Picture *picture = value;
+
+      if (picture->texture != NULL || picture->ask != NULL || picture->waits != NULL || picture->refused > 0)
+        continue;
+      picture_wait (picture);
+      rest_anew ();
+    }
 }
 
 /* The folder is left: those nobody holds go. */
