@@ -34,7 +34,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
-		libjpeg62-turbo-dev libpng-dev libglycin-2-dev glycin-loaders gstreamer1.0-plugins-good \
+		libjpeg62-turbo-dev libpng-dev libglycin-2-dev glycin-loaders libgstreamer1.0-dev gstreamer1.0-plugins-good \
 		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Db_sanitize=address,undefined >/dev/null
@@ -58,7 +58,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 		views-*) with="/tmp/build/tests/pointer ${t#views-}" ;;
 		rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
 		program=/usr/bin/banyan
-		case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;; esac
+		case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer /tmp/build/tests/odd-files /tmp/build/tests/libslow-disk.so" ;; esac
 		(sh "/src/tests/${t%%-*}.sh" "$program" $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
 	done
 	wait

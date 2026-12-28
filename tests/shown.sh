@@ -5,19 +5,21 @@
 # The preview window alone, against docs/interface.md (org.dodotux.Preview1, "The preview window"): asked for over the session bus
 # by a program that does as Banyan does (tests/ask-preview.c), in a session of its own (tests/session.sh), by its debug lines. It is as large as what it shows
 # until the user says otherwise; the next picture is ready before it is wanted; of many files that pass by the last one is shown; what cannot
-# be read has its icon; arrows and Enter are told to who asked; it goes with that one, and its process some time later.
+# be read has its icon, and what is made to do harm does none; arrows and Enter are told to who asked; it goes with that one, and its process some time later.
 #
-# Usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER   PREVIEW: the program to test
+# Usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER ODD_FILES SLOW_DISK   PREVIEW: the program to test
 # Exit: 0 passed, 1 failed, 2 could not test, 77 skipped (a tool is missing, outside CI; in CI that fails).
 set -eu
 export LC_ALL=C
-[ "$#" = 4 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] && [ -x "$4" ] || { echo "shown.sh: usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER" >&2; exit 2; }
+[ "$#" = 6 ] && [ -x "$1" ] && [ -x "$2" ] && [ -x "$3" ] && [ -x "$4" ] && [ -x "$5" ] && [ -e "$6" ] || { echo "shown.sh: usage: tests/shown.sh PREVIEW ASK_PREVIEW NEW_PNG POINTER ODD_FILES SLOW_DISK" >&2; exit 2; }
 full() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 bin=$(full "$1")
 ask=$(full "$2")
 new_png=$(full "$3")
 pointer=$(full "$4")
-export ask pointer new_png
+odd_files=$(full "$5")
+slow=$(full "$6")
+export ask pointer new_png odd_files slow
 me=shown.sh
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
@@ -47,7 +49,13 @@ printf 'a\000b\n' >"$h/f/zero.txt"
 # Eight seconds of nothing in a WAV file: 8000 samples a second of 8 bits.
 { printf 'RIFF\044\372\000\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\372\000\000'
 	head -c 64000 /dev/zero | tr '\000' '\200'; } >"$h/f/still.wav"
-echo "no sound at all" >"$h/f/spoilt.wav"
+printf 'no sound \001\000 at all' >"$h/f/spoilt.wav"
+# Names of sounds and films in the list of types, and texts all the same.
+printf 'module isles\n' >"$h/f/go.mod"
+printf 'export const pier = 3;\n' >"$h/f/pier.mts"
+{ printf '{"boats":['; seq -s, 1 200000; } | tr -d '\n' >"$h/f/one-line.json"
+printf 'Boat leaves 07:40\n' >"$h/f/note.slowstat"
+mkdir -p "$h/f/late.slowstat"
 mkdir -p "$h/.config/labwc" "$h/.local/share/applications"
 # The default application for text: writes down what it was asked to open.
 # shellcheck disable=SC2016 # $1 is the opener's own
@@ -74,8 +82,11 @@ set -u
 . "$here/steps.sh"
 f=$w/home/f
 wlr-randr --output HEADLESS-2 --off --output HEADLESS-1 --pos 0,0
-echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >"$w/display"
-mkfifo "$w/in"
+# A disk that takes its time with some names; a sanitizer wants to be the first library, here it need not be.
+{ echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY"; echo "export LD_PRELOAD='$slow' ASAN_OPTIONS=verify_asan_link_order=0"; } >"$w/display"
+mkfifo "$w/in" "$w/odd-in"
+"$odd_files" "$f" <"$w/odd-in" >>"$w/out" 2>&1 &
+exec 4>"$w/odd-in"
 "$ask" <"$w/in" >>"$w/out" 2>&1 &
 pid=$!
 exec 3>"$w/in"
@@ -115,6 +126,12 @@ from_here; key Right
 expect "that to the side does" "step 5"
 show endless.txt
 expect "a very long one: the first of it" "text of 'endless.txt'" "lines, and there are more"
+show one-line.json
+expect "one in a single line: the first of that" "text of 'one-line.json'" "1 lines, and there are more, some of them cut"
+show go.mod
+expect "one by the name of a sound" "text of 'go.mod'"
+show pier.mts
+expect "and by that of a film" "text of 'pier.mts'"
 show latin.txt
 expect "one in letters nobody told us of: its icon" "card of 'latin.txt'"
 show zero.txt
@@ -130,6 +147,16 @@ expect "a folder after it: it is not heard any more" "plays no more" "card of 'i
 show still.wav; expect "it is played once more" "plays a sound"
 show spoilt.wav
 expect "one that is none: it is not heard any more" "plays no more" "cannot be played" "card of 'spoilt.wav'"
+show many.png
+expect "a small file with more pixels than any camera has: its icon" "no picture: The picture has too many pixels" "card of 'many.png'"
+show list.mp4
+expect "a list of addresses under the name of a film is a text" "text of 'list.mp4'"
+show parts.mp4
+expect "one in other letters is not played" "cannot be played" "card of 'parts.mp4'"
+show away.mov
+expect "nor a film that is somewhere else" "This is somewhere else" "card of 'away.mov'"
+sleep 1; mark=0; refuse "and nobody was asked for them" "asked for"
+exec 4>&-
 show wide.png; expect "a picture after it" "picture of 'wide.png'"
 from_here; key Right
 expect "an arrow is told to who asked" "step 5"
@@ -142,6 +169,10 @@ expect "the next one is read before it is wanted" "reads 'p2.png'" "has the next
 show p2.png
 expect "and is there at once" "picture of 'p2.png'"
 sleep 0.3; refuse "not read again" "reads 'p2.png'"
+from_here; echo "prepare file://$f/p3.png" >&3
+expect "one more is ready" "has the next one ready"
+"$new_png" "$f/p3.png" 500 300; show p3.png
+expect "it has been written anew since then: so is the picture" "picture of 'p3.png'" "window of 500 by 336"
 from_here
 for i in 1 2 3 4 5 6 7 8 9; do echo "show file://$f/p$i.png" >&3; done
 expect "of many that pass by the last one is shown" "picture of 'p9.png'"
@@ -205,6 +236,11 @@ sleep 0.4; from_here; super 7
 expect "on one half of the screen it has all of that" "has all of its place" "reads 'large.png' for 640 by 684"
 sleep 0.4; from_here; super 8
 expect "and then its own size again" "has a size of its own" "reads 'large.png' for 1088 by 597"
+show dense.png; expect "one that takes a while to read" "picture of 'dense.png'"
+sleep 0.4; from_here; super 7; expect "it is read for the half of a screen" "reads 'dense.png' for 640 by 684"
+super 8; expect "that is taken away before it is there" "has a size of its own"
+refuse "the window keeps the size of the picture" "window of 620 by 376"
+show large.png; expect "the large one again" "picture of 'large.png'"
 wlr-randr --output HEADLESS-2 --on --custom-mode 2560x1600 --pos 1280,0; sleep 0.4
 from_here; super 9; sleep 0.4
 show tall.png; show large.png
@@ -215,6 +251,16 @@ show isles
 expect "a folder" "card of 'isles'"
 sleep 0.3; from_here; key Return
 expect "Enter leads into it" "enter file://$f/isles" "visible no"
+sleep 0.3
+show isles; expect "it is shown again" "card of 'isles'"
+sleep 0.3; show note.slowstat; key Return
+expect "Enter before the disk has told what the next one is waits for that" "opens 'note.slowstat' with 'opener.desktop'" "visible no"
+refuse "it is no folder" "enter "
+sleep 0.3
+show words.txt; expect "a text again" "text of 'words.txt'"
+sleep 0.3; show late.slowstat; key Return
+expect "and a folder is none for a program" "enter file://$f/late.slowstat" "visible no"
+refuse "nor is it given to one" "opens "
 sleep 0.3
 show wide.png; expect "it is shown once more" "preview mapped"
 from_here; exec 3>&-
@@ -229,11 +275,23 @@ echo "PASS it goes with who asked" >>"$w/results"
 sleep 11
 [ -z "$(is_there)" ] || fail "and ends when nobody asks any more"
 echo "PASS its process stays for a while, and ends when nobody asks any more" >>"$w/results"
+# Drawn with GL, as on a machine without Vulkan, where there is any.
+echo "export GSK_RENDERER=gl" >>"$w/display"
+mkfifo "$w/in-gl"
+"$ask" <"$w/in-gl" >>"$w/out" 2>&1 &
+pid=$!
+exec 3>"$w/in-gl"
+show still.wav; expect "drawn with GL: a sound" "plays a sound" "preview mapped"
+sleep 0.3; show wide.png; expect "a picture after it" "plays no more" "picture of 'wide.png'"
+sleep 0.3; its=$(is_there); from_here; echo close >&3; expect "it is closed" "visible no"
+sleep 0.5; show tall.png; expect "and shown again" "preview mapped"
+[ "$(is_there)" = "$its" ] || fail "by the process that was there"
+echo "PASS by the process that was there" >>"$w/results"
 : >"$w/done"
 labwc --exit
 SESSION
 
-run_session 85 "$work/session.sh" || true
+run_session 110 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
 [ "$failures" = 0 ] || { echo "--- the end of the output"; tail -n "${TAIL:-14}" "$work/out"; }

@@ -96,9 +96,10 @@ test('gallery', sh, args: [files('gallery.sh'), banyan, new_png, pointer], timeo
 test('preview', sh, args: [files('preview.sh'), banyan, new_png], timeout: 120,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
-if glycin.found()
+if glycin.found() and gstreamer.found()
+  odd_files = executable('odd-files', 'odd-files.c', dependencies: gio)
   ask_preview = executable('ask-preview', 'ask-preview.c', dependencies: gio)
-  test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png, pointer], timeout: 120,
+  test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png, pointer, odd_files, slow_disk], timeout: 150,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
   test('space', sh, args: [files('space.sh'), banyan, preview, new_png, pointer], timeout: 120,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])

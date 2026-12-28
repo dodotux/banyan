@@ -93,17 +93,21 @@ banyan = executable('banyan',
 
 # Without it Space does nothing.
 glycin = dependency('glycin-2', version: '>= 2.0', required: get_option('preview'))
-if glycin.found()
+# What GTK plays films with, and is linked to itself.
+gstreamer = dependency('gstreamer-1.0', required: get_option('preview'))
+if glycin.found() and gstreamer.found()
   preview = executable('banyan-preview',
     preview_resources,
     'src/preview/banyan-canvas.c',
     'src/preview/banyan-float.c',
     'src/preview/banyan-image.c',
+    'src/preview/banyan-player.c',
     'src/preview/banyan-preview-application.c',
     'src/preview/banyan-preview-main.c',
     'src/preview/banyan-preview-window.c',
     'src/preview/banyan-text.c',
-    dependencies: [ui, glycin],
+    dependencies: [ui, glycin, gstreamer],
+    link_args: '-Wl,--export-dynamic-symbol=eglTerminate', # banyan-player.c
     install: true, install_dir: get_option('libexecdir'))
   configure_file(input: 'data/org.dodotux.Preview.service.in', output: 'org.dodotux.Preview.service',
     configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-preview'},

@@ -7,3 +7,6 @@
 # FcFini, which GTK never calls: seen on the first window (forky, fontconfig 2.17). GTK begins that in a thread of its own, before
 # it looks for a display: where there is none the program ends while the thread is still at it.
 leak:libfontconfig.so
+# Mesa keeps what it knows of an EGL display until that is ended. The display is that of GTK, which never does, and GStreamer, which
+# would, is kept from it (src/preview/banyan-player.c): 18 kB, once in a process, however many films it shows (forky, Mesa 26.3).
+leak:libEGL_mesa.so

@@ -3,4 +3,4 @@
 option('jpeg-thumbnailer', type: 'feature', value: 'auto',
   description: 'banyan-thumbnailer, the thumbnails of JPEG files in a fraction of the memory (libjpeg, libpng)')
 option('preview', type: 'feature', value: 'auto',
-  description: 'banyan-preview, the window that Space opens (libglycin)')
+  description: 'banyan-preview, the window that Space opens (libglycin and GStreamer)')

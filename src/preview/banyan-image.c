@@ -19,6 +19,9 @@
 
 /* A picture is made smaller by so many threads at most. */
 #define MOST_THREADS 8
+/* All of a picture is in memory once, 4 bytes for each pixel, and a file of a few kilobytes can say that it has any number of them. The
+ * largest sensors of cameras and phones have as many. */
+#define MOST_PIXELS G_GINT64_CONSTANT (200000000)
 
 typedef struct
 {
@@ -175,6 +178,12 @@ image_came (GObject *source, GAsyncResult *result, gpointer data)
     }
   loading->width = (int) gly_image_get_width (loading->image);
   loading->height = (int) gly_image_get_height (loading->image);
+  /* A drawing is made as large as its place. */
+  if ((gint64) loading->width * loading->height > MOST_PIXELS && g_strcmp0 (gly_image_get_mime_type (loading->image), "image/svg+xml") != 0)
+    {
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "The picture has too many pixels");
+      return;
+    }
   gly_frame_request_set_scale (request, (guint32) loading->most_width, (guint32) loading->most_height);
   gly_image_get_specific_frame_async (loading->image, request, g_task_get_cancellable (task), frame_came, g_object_ref (task));
 }
