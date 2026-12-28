@@ -23,6 +23,11 @@ x86_64	gallery-picture	3968
 x86_64	after-gallery	420
 x86_64	preview	556
 x86_64	after-preview	668
+x86_64	space-card	9288
+x86_64	space-text	10464
+x86_64	space-picture	11372
+x86_64	space-closed	7776
+x86_64	after-space	460
 aarch64	window	1740
 aarch64	sidebar	440
 aarch64	rows	1212
@@ -43,3 +48,8 @@ aarch64	gallery-picture	3720
 aarch64	after-gallery	112
 aarch64	preview	556
 aarch64	after-preview	668
+aarch64	space-card	9216
+aarch64	space-text	10396
+aarch64	space-picture	11332
+aarch64	space-closed	7732
+aarch64	after-space	460
