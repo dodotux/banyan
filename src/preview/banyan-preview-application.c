@@ -103,12 +103,19 @@ caller_gone (GDBusConnection *connection, const char *name, gpointer data)
   application_close (data);
 }
 
+/* The preview is over a window, and HANDLE is of another one. The compositor puts it over a window, and on the screen of that, when it comes:
+ * for another one it has to come anew. */
+static gboolean
+application_is_elsewhere (BanyanPreviewApplication *self, const char *handle)
+{
+  return self->window != NULL && *handle != '\0' && g_strcmp0 (handle, self->handle) != 0;
+}
+
 /* CALLER: its name on the bus; HANDLE: of its window; TOKEN: with which the compositor lets this one have the keys. */
 static void
 application_show (BanyanPreviewApplication *self, GFile *file, const char *caller, const char *handle, const char *token)
 {
-  /* The compositor puts a window over another one when it comes, and on the screen of that: for another one it comes anew. */
-  if (self->window != NULL && *handle != '\0' && g_strcmp0 (handle, self->handle) != 0)
+  if (application_is_elsewhere (self, handle))
     {
       g_debug ("another window asks");
       gtk_window_destroy (GTK_WINDOW (self->window));
@@ -151,7 +158,8 @@ method_called (GDBusConnection *connection, const char *sender, const char *path
 
       g_variant_get (parameters, "(&s&sb&s)", &uri, &handle, &close, &token);
       file = g_file_new_for_uri (uri);
-      if (close && self->window != NULL && g_file_equal (file, banyan_preview_window_get_file (self->window)))
+      if (close && self->window != NULL && g_file_equal (file, banyan_preview_window_get_file (self->window))
+          && !application_is_elsewhere (self, handle))
         application_close (self);
       else
         application_show (self, file, sender, handle, token);

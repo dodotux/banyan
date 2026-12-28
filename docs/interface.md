@@ -271,7 +271,7 @@ line for every key from the first day.
   there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
   `Prepare` names is read ahead.
 - **It stands over the window that asked**, and no nearer to the edges of the screen than 32 pixels, unless it is taken there. When another window
-  asks it is closed, and opened anew over that one, on its screen.
+  asks, for the same file or another one, it is closed, and opened anew over that one, on its screen.
 - **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
   The one shown last is kept while the process stays, ten seconds after the window is closed: opened again, it is there at once, unless the file
   has changed. One of more than 200 million pixels, which would take 800 MB to read, has its icon.

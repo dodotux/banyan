@@ -135,6 +135,13 @@ sleep 0.4; wlrctl window focus title:many; sleep 0.2; from_here; key space
 expect "Space in the first one: it comes anew, over that" "another window asks" "picture of 'm40.png'" "preview mapped"
 sleep 0.4; wlrctl window focus title:p; sleep 0.2; from_here; key space
 expect "and back" "another window asks" "picture of 'z.png'" "preview mapped"
+sleep 0.4; from_here; "$bin" "$h/p/z.png"; expect "a third window, at the same file" "selected 'z.png'"
+sleep 0.5; from_here; key space
+expect "Space there does not close it: it comes over that" "another window asks" "picture of 'z.png'" "preview mapped"
+sleep 0.4; from_here; key space; sleep 0.6; refuse "once more, and it is closed" "preview mapped"
+wlrctl window find title:z.png >/dev/null 2>&1 && fail "it is still there"
+wtype -s 50 -M alt -k F4 -m alt -s 30; sleep 0.4
+wlrctl window focus title:p; sleep 0.2; from_here; key space; expect "the one before has it again" "picture of 'z.png'" "preview mapped"
 sleep 0.4; wlrctl window focus title:p; sleep 0.2; from_here; wtype -s 50 -M alt -k F4 -m alt -s 30; sleep 0.6
 wlrctl window find title:z.png >/dev/null 2>&1 && fail "it is closed: the preview goes with it"
 kill -0 "$pid" 2>/dev/null || fail "and the first window stays"
