@@ -270,7 +270,8 @@ line for every key from the first day.
 - **Another file takes the place of the one before at once**, without a transition, when it is ready; when that takes longer than 0.3 s its icon is
   there first. Of files that pass by while an arrow is held down as many are shown as can be read, and always the last one. The picture that
   `Prepare` names is read ahead.
-- **It stands over the window that asked**, and no nearer to the edges of the screen than 32 pixels, unless it is taken there.
+- **It stands over the window that asked**, and no nearer to the edges of the screen than 32 pixels, unless it is taken there. When another window
+  asks it is closed, and opened anew over that one, on its screen.
 - **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
   The one shown last is kept while the process stays, ten seconds after the window is closed: opened again, it is there at once.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and the window says so.

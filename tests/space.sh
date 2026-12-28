@@ -131,6 +131,10 @@ key space; sleep 0.4
 from_here; "$bin" "$h/p/z.png"
 expect "a second window" "selected 'z.png'"
 sleep 0.5; from_here; key space; expect "has the preview" "picture of 'z.png'" "preview mapped"
+sleep 0.4; wlrctl window focus title:many; sleep 0.2; from_here; key space
+expect "Space in the first one: it comes anew, over that" "another window asks" "picture of 'm40.png'" "preview mapped"
+sleep 0.4; wlrctl window focus title:p; sleep 0.2; from_here; key space
+expect "and back" "another window asks" "picture of 'z.png'" "preview mapped"
 sleep 0.4; wlrctl window focus title:p; sleep 0.2; from_here; wtype -s 50 -M alt -k F4 -m alt -s 30; sleep 0.6
 wlrctl window find title:z.png >/dev/null 2>&1 && fail "it is closed: the preview goes with it"
 kill -0 "$pid" 2>/dev/null || fail "and the first window stays"

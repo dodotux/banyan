@@ -28,6 +28,7 @@ struct _BanyanPreviewApplication
   char *path;
   char *caller;   /* its name on the bus; NULL: the file came from the command line */
   guint watch_id; /* whether the caller is still there */
+  char *handle;   /* of the window the preview was put over */
   BanyanPreviewWindow *window; /* NULL: nothing is shown */
 };
 
@@ -106,6 +107,12 @@ caller_gone (GDBusConnection *connection, const char *name, gpointer data)
 static void
 application_show (BanyanPreviewApplication *self, GFile *file, const char *caller, const char *handle, const char *token)
 {
+  /* The compositor puts a window over another one when it comes, and on the screen of that: for another one it comes anew. */
+  if (self->window != NULL && *handle != '\0' && g_strcmp0 (handle, self->handle) != 0)
+    {
+      g_debug ("another window asks");
+      gtk_window_destroy (GTK_WINDOW (self->window));
+    }
   if (g_strcmp0 (caller, self->caller) != 0)
     {
       application_forget_caller (self);
@@ -121,6 +128,8 @@ application_show (BanyanPreviewApplication *self, GFile *file, const char *calle
       g_signal_connect_object (self->window, "destroy", G_CALLBACK (window_gone), self, G_CONNECT_SWAPPED);
       if (*handle != '\0')
         banyan_preview_window_set_parent_handle (self->window, handle);
+      g_free (self->handle);
+      self->handle = g_strdup (handle);
       application_say_visible (self);
     }
   if (*token != '\0')
@@ -224,6 +233,7 @@ banyan_preview_application_dispose (GObject *object)
   application_forget_caller (self);
   g_clear_object (&self->connection);
   g_clear_pointer (&self->path, g_free);
+  g_clear_pointer (&self->handle, g_free);
   g_clear_pointer (&self->node, g_dbus_node_info_unref);
   G_OBJECT_CLASS (banyan_preview_application_parent_class)->dispose (object);
 }
