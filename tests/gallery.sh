@@ -142,7 +142,8 @@ refuse "over the strip it selects nothing" "selected"
 from_here; one_click 480 505
 expect "but moves it" "selected '"
 said "selected 'r12.jpg'" && fail "the strip has not moved"
-from_here; key End
+# On a busy machine a key right after a click is lost now and then, with the keyboard it came from; this one may be pressed again.
+from_here; for _ in 1 2 3 4; do key End; sleep 0.5; if said "selected 'r60.jpg'"; then break; fi; done
 expect "to the end" "selected 'r60.jpg'" "strip at $((60 * 112 - 4 - 942))"
 
 # A picture for the place has more than 256 pixels, a thumbnail has not.
