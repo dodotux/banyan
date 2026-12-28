@@ -64,6 +64,8 @@ expect "and back" "selected 'my photo.png'" "picture of 'my photo.png'" "reads '
 # The window is larger than what is seen of it. That is 400 wide in the middle of the screen, over a window of 960 by 600; the row is left of it.
 sleep 0.3; from_here; "$pointer" 1280 720 to 300 160 wait 60 to 260 162 wait 60 down up wait 60
 expect "a click beside it is one on Banyan, and is followed" "selected 'b.png'" "picture of 'b.png'"
+sleep 0.4; from_here; key space; gone "Space there closes it"
+from_here; key space; expect "and once more opens it" "picture of 'b.png'" "preview mapped"
 sleep 0.4; wlrctl window focus title:b.png; sleep 0.2; from_here; key Down
 expect "with the keys there again" "selected 'my photo.png'" "picture of 'my photo.png'"
 from_here; key space; gone "Space closes it"
@@ -88,7 +90,11 @@ sleep 1; from_here; key Home space
 expect "a folder" "selected 'a reef'" "card of 'a reef'"
 sleep 0.4; from_here; key Return
 expect "Enter there goes into it here" "list 'a reef'" "selected 'deep'"
-sleep 0.4; key BackSpace; sleep 0.4
+sleep 0.4; from_here; key Return; expect "a folder with nothing in it" "list 'deep'"
+sleep 0.3; key space; sleep 0.3; key BackSpace; expect "Space there, and back" "selected 'deep'"
+from_here; key space; expect "Space is Space again" "card of 'deep'" "preview mapped"
+sleep 0.4; from_here; key space; gone "and closes it"
+key BackSpace; sleep 0.4
 
 from_here; key z space
 expect "a file" "picture of 'z.png'"
@@ -139,7 +145,7 @@ echo "PASS its window is closed, and the preview with it" >>"$w/results"
 labwc --exit
 SESSION
 
-run_session 58 "$work/session.sh" || true
+run_session 70 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
 [ "$failures" = 0 ] || { echo "--- the end of the output"; tail -n "${TAIL:-14}" "$work/out"; }

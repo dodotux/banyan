@@ -608,7 +608,7 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
                                                                       g_variant_new_string (banyan_view_kind_name (view)));
   g_autoptr (GSimpleAction) location = window_add_action (self, "location", NULL, G_CALLBACK (window_edit_path));
   GtkGesture *click = gtk_gesture_click_new ();
-  GtkEventController *keys = gtk_event_controller_key_new ();
+  GtkEventController *keys = gtk_event_controller_key_new (), *let_go = gtk_event_controller_key_new ();
   int width, height;
   gboolean maximized;
 
@@ -628,8 +628,11 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (self->show_preview));
   gtk_event_controller_set_propagation_phase (keys, GTK_PHASE_BUBBLE);
   g_signal_connect_swapped (keys, "key-pressed", G_CALLBACK (window_key_pressed), self);
-  g_signal_connect_swapped (keys, "key-released", G_CALLBACK (window_key_released), self);
   gtk_widget_add_controller (GTK_WIDGET (self), keys);
+  /* Before the files: a key they took when it was pressed is told to nobody after them when it is let go. */
+  gtk_event_controller_set_propagation_phase (let_go, GTK_PHASE_CAPTURE);
+  g_signal_connect_swapped (let_go, "key-released", G_CALLBACK (window_key_released), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), let_go);
   g_signal_connect_object (places, "failed", G_CALLBACK (window_favorites_failed), self, G_CONNECT_SWAPPED);
   gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), 0);
   gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (click), GTK_PHASE_CAPTURE);
