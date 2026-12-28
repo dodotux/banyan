@@ -680,11 +680,12 @@ text_came (GObject *source, GAsyncResult *result, gpointer data)
   gboolean more, cut;
   g_autofree char *text = banyan_text_load_finish (result, &length, &more, &cut, &error);
   GtkTextBuffer *buffer;
-  GtkWidget *before = self->text;
+  GtkWidget *before;
 
   /* The window may be gone then. */
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     return;
+  before = self->text;
   if (text == NULL && self->may_play)
     {
       window_play (self);

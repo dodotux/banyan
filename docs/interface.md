@@ -274,7 +274,7 @@ line for every key from the first day.
   asks, for the same file or another one, it is closed, and opened anew over that one, on its screen.
 - **Pictures** are what `libglycin` can read; of a moving one the first is shown. In memory they are as large as their place on the screen.
   The one shown last is kept while the process stays, ten seconds after the window is closed: opened again, it is there at once, unless the file
-  has changed. One of more than 200 million pixels, which would take 800 MB to read, has its icon.
+  has changed. One of more than 200 million pixels, which would take 800 MB or more to read, has its icon; a drawing has none of its own.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and of each line
   the first 16 KiB: the window says so. A file with the name of a sound or a film that is a text (`go.mod`, a list of songs) is shown as one.
 - **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What

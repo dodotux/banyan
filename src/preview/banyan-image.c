@@ -140,6 +140,15 @@ fit_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellab
     g_task_return_pointer (task, gdk_memory_texture_new (to_width, to_height, GDK_MEMORY_DEFAULT, bytes, to_stride), g_object_unref);
 }
 
+/* It has no pixels of its own, and is made as large as its place. There are packed ones too. */
+static gboolean
+is_drawing (GlyImage *image)
+{
+  const char *type = gly_image_get_mime_type (image);
+
+  return type != NULL && g_str_has_prefix (type, "image/svg+xml");
+}
+
 static void
 frame_came (GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -153,8 +162,8 @@ frame_came (GObject *source, GAsyncResult *result, gpointer data)
       g_task_return_error (task, error);
       return;
     }
-  /* A drawing has no pixels of its own, and comes as large as its place: how large it says it is counts. */
-  if (g_strcmp0 (gly_image_get_mime_type (loading->image), "image/svg+xml") != 0 || loading->width < 1 || loading->height < 1)
+  /* Of a drawing, how large it says it is counts. */
+  if (!is_drawing (loading->image) || loading->width < 1 || loading->height < 1)
     {
       loading->width = (int) gly_frame_get_width (loading->frame);
       loading->height = (int) gly_frame_get_height (loading->frame);
@@ -178,8 +187,7 @@ image_came (GObject *source, GAsyncResult *result, gpointer data)
     }
   loading->width = (int) gly_image_get_width (loading->image);
   loading->height = (int) gly_image_get_height (loading->image);
-  /* A drawing is made as large as its place. */
-  if ((gint64) loading->width * loading->height > MOST_PIXELS && g_strcmp0 (gly_image_get_mime_type (loading->image), "image/svg+xml") != 0)
+  if ((gint64) loading->width * loading->height > MOST_PIXELS && !is_drawing (loading->image))
     {
       g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "The picture has too many pixels");
       return;

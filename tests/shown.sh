@@ -39,6 +39,7 @@ for picture in wide:400:250 tall:300:420 large:3000:1500 dot:16:16; do
 	"$new_png" "$h/f/${picture%%:*}.png" "${size%:*}" "${size#*:}" || { echo "shown.sh: cannot make a picture" >&2; exit 2; }
 done
 echo "no picture at all" >"$h/f/spoilt.png"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="14000"><rect width="100%%" height="100%%" fill="teal"/></svg>' | gzip >"$h/f/poster.svgz"
 echo x >"$h/f/isles/one"
 printf '\001\002\377\000' >"$h/f/thing.unknown"
 printf 'Boat leaves 07:40\nPier 3\n' >"$h/f/words.txt"
@@ -149,6 +150,8 @@ show spoilt.wav
 expect "one that is none: it is not heard any more" "plays no more" "cannot be played" "card of 'spoilt.wav'"
 show many.png
 expect "a small file with more pixels than any camera has: its icon" "no picture: The picture has too many pixels" "card of 'many.png'"
+show poster.svgz
+expect "a drawing that says it is larger is none of those, packed or not" "of 20000 by 14000" "picture of 'poster.svgz'"
 show list.mp4
 expect "a list of addresses under the name of a film is a text" "text of 'list.mp4'"
 show parts.mp4
