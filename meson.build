@@ -11,7 +11,7 @@
 project('banyan', 'c',
   version: '0.1.0',
   license: 'GPL-2.0-or-later',
-  meson_version: '>= 1.0',
+  meson_version: '>= 1.1',
   default_options: ['c_std=gnu11', 'warning_level=2', 'prefix=/usr'])
 
 # 2.76: the GLib of the oldest GTK named below; what later versions deprecate is still used.
@@ -22,8 +22,8 @@ add_project_arguments('-DG_LOG_DOMAIN="banyan"', '-Wno-unused-parameter',
 
 gio = [dependency('gio-2.0', version: '>= 2.76'), dependency('gio-unix-2.0', version: '>= 2.76')]
 libm = meson.get_compiler('c').find_library('m', required: false)
-# 4.14: the oldest GTK 4 the code is written for (Debian 13 has 4.18, forky 4.24)
-gtk = [dependency('gtk4', version: '>= 4.14'), dependency('gtk4-wayland')]
+# 4.16: the oldest GTK 4 it has been built with (4.14 lacks a name it uses); Debian 13 has 4.18, forky 4.24
+gtk = [dependency('gtk4', version: '>= 4.16'), dependency('gtk4-wayland')]
 
 subdir('data')
 

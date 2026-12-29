@@ -13,6 +13,7 @@ repository holds no `debian/`.
 | `src/ui/` | widgets on that model; with `src/core/` shared with the desktop, which will live here too |
 | `src/manager/` | the program `banyan` |
 | `src/preview/` | the program `banyan-preview`, the window that shows one file |
+| `src/thumbnailer/` | the program `banyan-thumbnailer`, which makes the thumbnails of JPEG files |
 | `data/` | the desktop entries and the icon, the settings schema, the D-Bus interface of the preview |
 | `tests/` | the tests: `meson test` runs them on the build tree, `tools/ci-build.sh` again on the installed program |
 | `meson.build` | the build |
@@ -62,8 +63,9 @@ it, the window under a headless labwc, and the memory it takes against the numbe
    `banyan-<version>.tar.gz`, once the archive is seen to hold that commit; the notes give the file's address
    and sha256. A distribution builds from that file.
 
-Stopped after the tag is published, the script is run again and goes on from the tag. A tag stays for ever: when
-its runs fail, the next version is released. Nothing reaches `main` any other way, so CI does not run again when
+Stopped after the tag is published, the script is run again and goes on from the tag. A tag stays for ever. When
+one of its runs fails and the commit is not at fault, that run is started again on GitHub, then the script; when it
+is, the next version is released. Nothing reaches `main` any other way, so CI does not run again when
 `main` moves.
 
 ## Rules

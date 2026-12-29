@@ -104,7 +104,7 @@ the arrows and the paging are always drawn by our own code, in one look.
 |---|---|---|
 | `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
 | `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
-| `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them in a sandbox; documents through plugins | the preview window closes; Banyan goes on |
+| `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them, in a sandbox where `bwrap` works; documents through plugins | the preview window closes; Banyan goes on |
 | a plugin (`dodo-preview-pdf`, …; *not in 0.1.0*) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
 
 ## Settings and state
@@ -365,7 +365,8 @@ Only this table is promised in the first step.
 | Ctrl+L | the path as text: to copy, or to type another |
 
 - **Enter never runs a file**, whatever its permissions: it is opened with
-  the default application for its type, and when there is none Banyan says so.
+  the default application for its type. When there is none the desktop portal asks for one, and when that
+  comes to nothing Banyan says so.
 - **The columns.** A folder that is selected opens in the column after its own, without a key or a second
   click; with a file or several files selected the columns end there. Going into a folder selects its first
   file, going back closes nothing. A folder is opened with the way to it from the home folder on, or from

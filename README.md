@@ -16,15 +16,19 @@ rest of the system.
 ```sh
 meson setup build
 meson compile -C build
-meson test -C build        # the window tests need labwc, wtype and dbus-daemon
+meson test -C build        # needs more programs, see below
 sudo meson install -C build
 ```
 
-It needs GTK 4.14 or newer, meson and a C compiler. With libglycin 2 and GStreamer it has the window that
+It needs GTK 4.16 or newer, meson 1.1 or newer and a C compiler. With libglycin 2 and GStreamer it has the window that
 Space opens, with libjpeg and libpng thumbnails of JPEG files of its own; meson leaves out what is missing unless
 it is asked for (`-Dpreview=enabled -Djpeg-thumbnailer=enabled`). Thumbnails are made only where `bwrap`
-(bubblewrap) is installed. `tools/ci-build.sh` builds and tests it as CI does,
-in a clean Debian forky container.
+(bubblewrap) is installed, and without it that window shows icons in place of pictures. Sound and films need the
+base and good plugins of GStreamer.
+
+The tests open windows in a compositor of their own, out of sight. They need labwc, wtype, wlrctl, wlr-randr and
+dbus-daemon, and what the window that Space opens needs. In a clone of the repository `tools/ci-build.sh` builds and
+tests it as CI does, in a clean Debian forky container; that script names every package.
 
 ## Licence
 

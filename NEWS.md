@@ -5,7 +5,7 @@
 The first release: a file manager to look around with. It opens folders and shows what is in them, and changes
 none of your files yet.
 
-- Four views of a folder: columns, a list, icons and a gallery, with Ctrl+1 to Ctrl+4. Ctrl with the wheel, or
+- Four views of a folder: icons, a list, columns and a gallery, with Ctrl+1 to Ctrl+4. Ctrl with the wheel, or
   with + and -, makes icons and rows larger or smaller.
 - Press Space to see a file without opening it: pictures, texts, sound and films. The arrows go on to the next file.
 - A preview pane beside the files (F7) shows the picture and what there is to know about what you selected.
