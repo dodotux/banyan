@@ -63,3 +63,18 @@ git commit -q --no-verify --allow-empty -m "chore: the tests pass again"
 git rm -q tools/test-check-banyan.sh
 printf '# once more\n' >>tools/check-banyan.sh && git add tools/check-banyan.sh
 commit "the check staged and its tests removed: refused" fail "chore: the check without tests" "did NOT run"
+
+# The release script: a stand-in for it and for its tests, which fail when it says so.
+put tools/release.sh '#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+echo works'
+# shellcheck disable=SC2016 # the stand-in is text; $0 must stay literal
+put tools/test-release.sh '#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+grep -q works "$(dirname "$0")/release.sh"'
+commit "release.sh and its tests staged, they pass: goes through" pass "chore: release"
+put tools/release.sh '#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+echo broken'
+commit "release.sh staged, its tests fail: refused" fail "chore: break release" "tools/test-release.sh"
+git reset -q --hard

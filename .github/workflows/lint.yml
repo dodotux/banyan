@@ -5,7 +5,8 @@
 # the same in every Dodotux repository: shellcheck, the text rules, a secret scan of the history, the
 # pin of the core judged by its source, the tests of the hooks and of the core's tools) runs as part of
 # this workflow; Banyan's own steps follow: tools/check-banyan.sh on every file git knows (the SPDX line
-# of the program's files, well-formed XML, the settings schemas) and the tests of that check.
+# of the program's files, well-formed XML, the settings schemas), the tests of that check and those of the
+# release script. A release tag runs it too.
 name: lint
 
 on:
@@ -42,3 +43,5 @@ jobs:
         run: git ls-files | tools/check-banyan.sh .
       - name: Tests of those checks
         run: tools/test-check-banyan.sh
+      - name: Tests of the release script
+        run: tools/test-release.sh
