@@ -285,6 +285,8 @@ sleep 11
 echo "PASS its process stays for a while, and ends when nobody asks any more" >>"$w/results"
 # Drawn with GL, as on a machine without Vulkan, where there is any.
 echo "export GSK_RENDERER=gl" >>"$w/display"
+# With no graphics card the processor compiles the shaders of the first frame, and the window waits for 4 to 7 s.
+patience=250
 mkfifo "$w/in-gl"
 "$ask" <"$w/in-gl" >>"$w/out" 2>&1 &
 pid=$!

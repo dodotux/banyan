@@ -11,7 +11,7 @@
 #   super KEY   type TEXT         a key of labwc's, given in the test's rc.xml; TEXT letter by letter
 #   point X Y   click             the pointer goes there, from the corner of the screen; its left button
 #   from_here                     what was said before is not looked at any more
-#   expect LABEL TEXT...          within 5 s banyan says each TEXT
+#   expect LABEL TEXT...          within 5 s, or $patience tenths of one, banyan says each TEXT
 #   expect_file LABEL FILE TEXT   within 5 s FILE holds the line TEXT
 #   refuse LABEL TEXT             banyan has not said TEXT
 #   fail LABEL                    ends the session
@@ -46,7 +46,7 @@ fail() {
 	labwc --exit
 	exit 0
 }
-# LABEL TEXT...: within 5 s banyan says each TEXT.
+# LABEL TEXT...: within 5 s, or $patience tenths of one, banyan says each TEXT.
 expect() {
 	label=$1
 	shift
@@ -54,7 +54,7 @@ expect() {
 		n=0
 		until said "$text"; do
 			n=$((n + 1))
-			if [ "$n" -gt 50 ] || ! kill -0 "$pid" 2>/dev/null; then
+			if [ "$n" -gt "${patience:-50}" ] || ! kill -0 "$pid" 2>/dev/null; then
 				fail "$label: banyan did not say: $text"
 			fi
 			sleep 0.1
