@@ -9,7 +9,8 @@
 #   space-picture  with a picture of 3600 by 2400, and the next one ready: both as large as their place, and no more
 #   space-closed   what is left when the window is closed
 #   after-space    what Banyan itself keeps after that, beyond what it had before the first Space
-# Also: no CPU tick in 5 s with a picture shown, and no process some time after the window is closed.
+# Also: with a picture shown no CPU tick in 5 s of the thread that draws the window, and no more than one of all threads: libglycin
+# keeps the program that has read the picture for up to half a minute, and a thread of its own looks twice a second, for 0.04 ms. And no process some time after the window is closed.
 # What is refused, and how a growth is accepted: tests/budget.sh.
 #
 # Usage: tests/budget-space.sh BANYAN PREVIEW NEW_PNG [NUMBERS]
@@ -69,7 +70,9 @@ wait_for() {
 	done
 }
 key() { : >"$w/out"; wtype -s 50 -k "$1" -s 30; }
-ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }
+# The first thread's, then those of all.
+ticks() { awk '{ print $14 + $15 }' "/proc/$1/task/$1/stat"; }
+all_ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }
 for run in 1 2 3; do
 	: >"$w/out"
 	G_MESSAGES_DEBUG=banyan "$bin" "$w/home/p/isle" >>"$w/out" 2>&1 & pid=$!
@@ -78,7 +81,9 @@ for run in 1 2 3; do
 	key space; wait_for "card of 'isle'"; sleep 1
 	shows=$("$here/preview-pid.sh"); own space-card "$shows"
 	key Down; wait_for "has the next one ready"; sleep 1; own space-picture "$shows"
-	if [ "$run" = 1 ]; then sleep 1.5; t=$(ticks "$shows"); sleep 5; echo "ticks $(($(ticks "$shows") - t))" >>"$w/numbers"; fi
+	if [ "$run" = 1 ]; then sleep 1.5; t=$(ticks "$shows") a=$(all_ticks "$shows"); sleep 5
+		echo "ticks $(($(ticks "$shows") - t))" >>"$w/numbers"; echo "all-ticks $(($(all_ticks "$shows") - a))" >>"$w/numbers"
+	fi
 	key Down; wait_for "picture of 'next.png'"; sleep 0.5
 	key Down; wait_for "text of 'words.txt'"; sleep 1; own space-text "$shows"
 	key space; wait_for "preview window gone"; sleep 1; own space-closed "$shows"; own after "$pid"
@@ -104,7 +109,9 @@ judge space-picture "$(median space-picture)" 40960
 judge space-closed "$(median space-closed)" 20480
 judge after-space $(($(median after) - $(median before))) 1024
 t=$(median ticks)
-if [ "$t" = 0 ]; then ok "nothing happens, nothing runs: 0 ticks in 5 s"; else bad "$t CPU ticks with nothing happening"; fi
+if [ "$t" = 0 ]; then ok "nothing happens, the window does not run: 0 ticks in 5 s"; else bad "nothing happens, the window does not run: $t ticks in 5 s"; fi
+t=$(median all-ticks)
+if [ "$t" -le 1 ]; then ok "nor does anything else of its process: 1 tick at most"; else bad "nor does anything else of its process: $t ticks"; fi
 if [ -e "$work/stays" ]; then bad "its process ends some time after the window is closed"; else ok "its process ends some time after the window is closed"; fi
 say_record
 echo "== $failures failed"
