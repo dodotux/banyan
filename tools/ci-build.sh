@@ -45,23 +45,25 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson compile -C /tmp/build
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
-	# Side by side: each has a session of its own.
+	# Side by side, each in a session of its own, but no more at once than there are processors: they press keys and
+	# wait for the screen, and with all of them at once on the four of CI now one fails, now another.
 	tests="installed cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown space"
-	for t in $tests; do
-		with=
-		case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
-		sidebar) with=/tmp/build/tests/libfake-disks.so ;;
-		keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
-		edge) with=/tmp/build/tests/pointer ;;
-		gallery) with="/tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
-		pictures | preview) with=/tmp/build/tests/new-png ;;
-		views-*) with="/tmp/build/tests/pointer ${t#views-}" ;;
-		rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
-		program=/usr/bin/banyan
-		case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer /tmp/build/tests/odd-files /tmp/build/tests/libslow-disk.so" ;; esac
-		(sh "/src/tests/${t%%-*}.sh" "$program" $with >"/tmp/$t.log" 2>&1 && echo passed >"/tmp/$t.passed") &
-	done
-	wait
+	cat >/tmp/one-test.sh <<"ONE"
+	t=$1 with=
+	case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
+	sidebar) with=/tmp/build/tests/libfake-disks.so ;;
+	keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
+	edge) with=/tmp/build/tests/pointer ;;
+	gallery) with="/tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
+	pictures | preview) with=/tmp/build/tests/new-png ;;
+	views-*) with="/tmp/build/tests/pointer ${t#views-}" ;;
+	rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
+	program=/usr/bin/banyan
+	case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer /tmp/build/tests/odd-files /tmp/build/tests/libslow-disk.so" ;; esac
+	# A failed test does not stop the others: what is missing below is what failed.
+	if sh "/src/tests/${t%%-*}.sh" "$program" $with >"/tmp/$t.log" 2>&1; then echo passed >"/tmp/$t.passed"; fi
+ONE
+	printf "%s\n" $tests | xargs -P "$(nproc)" -n 1 sh /tmp/one-test.sh
 	for t in $tests; do echo "--- $t"; cat "/tmp/$t.log"; done
 	for t in $tests; do [ -f "/tmp/$t.passed" ]; done
 	echo "--- the budget"
