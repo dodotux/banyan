@@ -1,6 +1,6 @@
 # News
 
-## 0.1.0 (not released)
+## 0.1.0 - 2026-12-29
 
 The first release: a file manager to look around with. It opens folders and shows what is in them, and changes
 none of your files yet.
