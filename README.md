@@ -11,6 +11,14 @@ rename or delete files yet, so keep the file manager you have beside it; Banyan 
 default. [NEWS.md](NEWS.md) says what is there, [docs/interface.md](docs/interface.md) what it promises to the
 rest of the system.
 
+## Install it
+
+On Debian forky, amd64 or arm64, you can install Banyan as the package `dodo-banyan` from the Dodotux
+archive. It gets new versions with `apt upgrade` and installs beside the file manager you have.
+[Here is how](https://github.com/dodotux/dodotux/blob/main/docs/install.md#banyan-beside-your-file-manager).
+
+Anywhere else, build it from source.
+
 ## Building
 
 ```sh
