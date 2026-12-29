@@ -787,7 +787,9 @@ test_changes (Fixture *f, gconstpointer data)
   move (f, "b", "e");
   WAIT_FOR (names_are (f, "x|d|e"));
   g_assert_true (file == get (f, "e"));
-  /* Also through a name in between. */
+  /* Also through a name in between. Not while the model looks whether it has missed anything, a second after
+   * the last change: it may find the new name before it is told of the renames, and takes it for a new file. */
+  settle (1500);
   move (f, "e", "tmp");
   move (f, "tmp", "a");
   WAIT_FOR (names_are (f, "x|a|d"));
