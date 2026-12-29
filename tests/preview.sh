@@ -143,7 +143,8 @@ expect "the setting shows it" "preview of 'photo.jpg'"
 sleep 0.3; wtype -M alt -k F4 -m alt; wait "$pid"
 mkdir -p "$h/.local/state/dodo/banyan"
 printf '[window]\npreview-width=600\n' >"$h/.local/state/dodo/banyan/state"
-start "$bin" "$h/isles/photo.jpg"; sleep 0.3; super 1
+start "$bin" "$h/isles/photo.jpg"
+expect "the next window" "folder 'isles' ready"; sleep 0.3; super 1
 expect "a wider pane" "window is 1139" "room 400:" "preview has a picture"
 sleep 0.4; grep -qx "begin photo 1024" "$BWRAP_LOG" || fail "asks for a larger picture"
 from_here; super 4
@@ -155,7 +156,8 @@ sleep 0.3
 # One picture after another, which are among the icons already.
 super 1; go "~/isles/a"
 from_here; ctrl 1
-expect "among the icons" "icons 'a'" "thumbnail of '$h/isles/a/3.jpg'"
+# The pane has pictures of that folder too, before the icons have its files.
+expect "among the icons" "icons 'a'" "folder 'a' ready" "thumbnail of '$h/isles/a/3.jpg'"
 key End; sleep 0.8; from_here; key Left
 expect "a picture that is in sight" "preview of '2.jpg'" "preview asks"
 line_of() { tail -n "+$((mark + 1))" "$w/out" | grep -nF -- "$1" | head -n 1 | cut -d : -f 1; }
