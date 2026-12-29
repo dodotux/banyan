@@ -6,7 +6,8 @@
 # the names and addresses of its author and committer, and the lines it adds, by the text rules
 # (tools/check-text.sh --commits): no Cyrillic outside the paths checks.conf allows, none of the clone's
 # forbidden words. It catches what the commit hooks cannot see: commits made by rebase or cherry-pick, or
-# past the hooks. No build and no network: seconds. Like pre-commit, it runs itself and the text check
+# past the hooks. No build, and the network only to ask the remote (and a foreign source, below) what it
+# holds: seconds. Like pre-commit, it runs itself and the text check
 # from a snapshot of the index.
 #
 # git passes the remote's name and address as arguments, and on stdin one line per ref to push:
@@ -15,6 +16,9 @@
 # commits none of the remote's refs holds, as the remote answers now (git ls-remote): a remote-tracking
 # ref may be stale, or left from another address. A tag publishes its own text (message, tagger) and
 # what it points at; a tag or ref that points at a tree or a blob is refused, as nothing here checks it.
+# In a repository with foreign history (checks.conf foreign-branch, docs/checks.md) the text check leaves
+# out what the foreign branch holds, so first the foreign source is asked that the branch holds nothing of
+# ours (tools/foreign-history.sh verify), once a push, before the first commits are checked.
 set -eu
 export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
@@ -44,6 +48,23 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM HUP
 cat >"$work/refs"
 asked=
+verified=
+# Asked before the first commits are checked; a push that only deletes refs asks nothing, as before.
+foreign_verify() {
+	[ -z "$verified" ] || return 0
+	verified=1
+	foreign=$(GIT_WORK_TREE=$snap sh "$snap/tools/checks-conf.sh" foreign-branch) && rc=0 || rc=$?
+	if [ "$rc" != 0 ]; then
+		refuse "could not read checks.conf (exit $rc): nothing was certified"
+	elif [ -n "$foreign" ]; then
+		GIT_WORK_TREE=$snap sh "$snap/tools/foreign-history.sh" verify >/dev/null && rc=0 || rc=$?
+		case $rc in
+		0) ;;
+		1) refuse "the foreign branch is not vouched for by its source (above): what it holds is not checked, so nothing was certified" ;;
+		*) refuse "could not ask whether the foreign branch is its source's (exit $rc): nothing was certified" ;;
+		esac
+	fi
+}
 # <label> <file>: the text rules on a tag's text.
 text() {
 	GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --message "$2" && rc=0 || rc=$?
@@ -85,6 +106,7 @@ while IFS=' ' read -r lref lsha rref rsha; do
 			if git cat-file -e "$sha^{commit}" 2>/dev/null; then set -- "$@" "^$sha"; fi
 		done <"$work/remote"
 	fi
+	foreign_verify
 	GIT_WORK_TREE=$snap sh "$snap/tools/check-text.sh" --commits "$@" && rc=0 || rc=$?
 	case $rc in
 	0) ;;

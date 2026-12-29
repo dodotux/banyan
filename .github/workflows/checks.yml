@@ -8,7 +8,8 @@
 # owns the list), the text rules with the forbidden words from the organisation's secret
 # (tools/ci-forbidden-words.sh: the tree, the commits of the event, and a pushed tag's own name and text;
 # the checkout with its whole history fetches tags as they were pushed), a
-# secret scan of the history, the pin of the core (in a copy, the source's own tools/check-core.sh
+# secret scan of the history (in a repository with foreign history, of its own history only, after
+# the foreign branch is checked against its source: tools/foreign-history.sh), the pin of the core (in a copy, the source's own tools/check-core.sh
 # --copy, run from the source's history), and the tests of the core's scripts. Tools are pinned to the versions
 # developers run: shellcheck's codes change between versions.
 name: checks
@@ -43,6 +44,12 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: shellcheck
         run: tools/shellcheck-all.sh
+      - name: The foreign branch is its source's
+        # Without checks.conf foreign-branch it says there is nothing to verify. gh asks GitHub for the ids
+        # of the foreign source's repository and of this one, which must differ.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tools/foreign-history.sh verify --fetch
       - name: Text rules, with the forbidden words from the secret
         env:
           # The words in base64 on one line (docs/checks.md); GitHub gives a fork's pull request none.
@@ -54,7 +61,15 @@ jobs:
           DODOTUX_REF: ${{ github.ref }}
         run: tools/ci-forbidden-words.sh
       - name: Secrets in the history
-        run: gitleaks git --redact --no-banner .
+        run: |
+          set -eu
+          not=$(sh tools/foreign-history.sh not)
+          if [ -z "$not" ]; then
+            gitleaks git --redact --no-banner .
+          else
+            # gitleaks's own options, with the commits of the foreign branch left out.
+            gitleaks git --redact --no-banner --log-opts="--full-history --all --diff-filter=tuxdb $not" .
+          fi
       - name: Tests of the git hooks
         run: tools/test-hooks.sh
       - name: Tests of the needle runner

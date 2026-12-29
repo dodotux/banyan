@@ -6,7 +6,9 @@
 # the organisation's secret DODOTUX_FORBIDDEN_WORDS, the words in base64 on one line, in the environment,
 # never on a command line. Checks the whole tree (tools/check-text.sh) and the commits the event brings
 # (tools/check-text.sh --commits): their messages, authors and committers, and added lines. Prints
-# file:line and commit ids and the number of words loaded, never a word.
+# file:line and commit ids and the number of words loaded, never a word. In a repository with foreign
+# history (checks.conf foreign-branch) tools/check-text.sh leaves out the commits of the foreign branch and
+# the lines its version holds; the job's step before this one checks that branch against its source.
 #
 # A push or a manual run without the secret fails: the words were not checked. A pull request from a fork,
 # which GitHub gives no secrets, checks the rest and says that it skipped the words; a push to dev checks

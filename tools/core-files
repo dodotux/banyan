@@ -13,6 +13,7 @@ tools/check-text.sh
 tools/checks-conf.sh
 tools/ci-forbidden-words.sh
 tools/core-files
+tools/foreign-history.sh
 tools/needles.py
 tools/setup-clone.sh
 tools/shellcheck-all.sh

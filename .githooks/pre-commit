@@ -125,7 +125,7 @@ core_test() {
 core_test "the needle runner's tests" tools/test-needles.sh tools/needles.py tools/test-needles.sh
 core_test "the tests of setting up a clone" tools/test-setup-clone.sh tools/setup-clone.sh tools/test-setup-clone.sh
 core_test "the tests of bringing the core" tools/test-sync-core.sh tools/sync-core.sh tools/check-core.sh tools/checks-conf.sh tools/core-files tools/test-sync-core.sh
-core_test "the tests of the forbidden words in CI" tools/test-ci-forbidden-words.sh tools/ci-forbidden-words.sh tools/check-text.sh tools/checks-conf.sh tools/test-ci-forbidden-words.sh
+core_test "the tests of the forbidden words in CI" tools/test-ci-forbidden-words.sh tools/ci-forbidden-words.sh tools/check-text.sh tools/checks-conf.sh tools/foreign-history.sh tools/test-ci-forbidden-words.sh
 
 # 5. The check core as this commit holds it.
 GIT_WORK_TREE=$snap sh "$snap/tools/check-core.sh" >/dev/null 2>"$logs/core" && rc=0 || rc=$?
