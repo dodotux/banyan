@@ -44,6 +44,10 @@ else bad "the icon is there in one colour too"; fi
 if [ "$(value org.dodotux.Preview.desktop NoDisplay)" = true ] && [ -z "$(value org.dodotux.Banyan.desktop NoDisplay)" ]; then
 	ok "Banyan is in the menu, its preview window is not"
 else bad "Banyan is in the menu, its preview window is not"; fi
+# Not that of folders alone: any type named here may change what a file opens in.
+if grep -q '^MimeType' "$entries/org.dodotux.Banyan.desktop" "$entries/org.dodotux.Preview.desktop"; then
+	bad "the entries name no type of file: $(grep -h '^MimeType' "$entries/org.dodotux.Banyan.desktop" "$entries/org.dodotux.Preview.desktop" | tr '\n' ' ')"
+else ok "the entries name no type of file"; fi
 
 # Another file manager that names folders, and no default set anywhere, as on a desktop that was never asked.
 mkdir -p "$work/share/applications" "$work/home"
