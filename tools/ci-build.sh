@@ -39,7 +39,8 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
-	meson test -C /tmp/asan --print-errorlogs
+	# Half as many at once as there are processors: with the sanitizers a window is slow enough to be late for its test.
+	meson test -C /tmp/asan --num-processes "$((($(nproc) + 1) / 2))" --print-errorlogs
 	echo "--- the plain build, installed"
 	meson setup /tmp/build /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dbuildtype=debugoptimized >/dev/null
 	meson compile -C /tmp/build
