@@ -120,6 +120,8 @@ git -C "$c" push -q origin "$dev:refs/heads/dev" "$side:refs/heads/side"
 # The archives GitHub would make: of the commit released, and of another one.
 git -C "$c" archive --format=tar.gz --prefix=banyan-0.4.0/ "$dev" >"$work/archive-dev.tar.gz"
 git -C "$c" archive --format=tar.gz --prefix=banyan-0.4.0/ "$older" >"$work/archive-older.tar.gz"
+# The first one without its last eight bytes: it still names its commit.
+head -c $(($(wc -c <"$work/archive-dev.tar.gz") - 8)) "$work/archive-dev.tar.gz" >"$work/archive-cut.tar.gz"
 # Commits of dev whose NEWS.md is not ready: the remote's dev is moved to one for a case.
 unready() { news "$1"; u=$(git -C "$c" stash create); git -C "$c" checkout -q -- NEWS.md; echo "$u"; }
 sum256() { if command -v sha256sum >/dev/null; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi | cut -d' ' -f1; }
@@ -222,6 +224,10 @@ fresh; git -C "$c" tag -a v0.4.0 -m "Banyan 0.4.0" "$(printf 'a blob\n' | git -C
 git -C "$c" push -q origin refs/tags/v0.4.0 && git -C "$c" tag -d v0.4.0 >/dev/null
 release 0.4.0
 expect "a tag of that name on the remote, of no commit: refused" 1 "of no commit" kept skip none
+fresh; u=$(unready "## 0.4.0 (not released)"); git -C "$c" push -q -f origin "$u:refs/heads/dev"
+git -C "$c" tag -a v0.4.0 -m "Banyan 0.4.0" "$u" && git -C "$c" push -q origin refs/tags/v0.4.0 && git -C "$c" tag -d v0.4.0 >/dev/null
+release 0.4.0
+expect "a tag of that name on the remote, on a commit whose NEWS.md calls it not released: refused" 1 "has no finished section of 0.4.0" kept skip none
 fresh; git -C "$c" tag v0.4.0 "$older"; release 0.4.0
 expect "another tag of that name in this clone: refused" 1 "this clone has a tag v0.4.0 already" kept none none
 fresh; git -C "$work/remote.git" update-ref refs/heads/main "$side"; release 0.4.0
@@ -247,7 +253,9 @@ expect "GitHub does not answer once while the tag's runs are waited for: asks ag
 fresh; : >"$work/runs/build.yml@v0.4.0.fails"; poll=1 wait=2; release 0.4.0
 expect "GitHub does not answer until the deadline: stops, the tag published, says to run again" 3 "run tools/release.sh 0.4.0 again to go on waiting" kept pushed none
 fresh; runs build.yml v0.4.0 "$failed"; release 0.4.0
-expect "a failed run of the tag: stops, the tag stays, the version spent" 3 "this version is spent" kept pushed none
+expect "a failed run of the tag: stops, the tag stays, says how to run it again" 3 "gh run rerun 7 -R dodotux/banyan, then run tools/release.sh 0.4.0 again" kept pushed none
+runs build.yml v0.4.0 "$green"; release 0.4.0
+expect "that run started again and green: released" 0 "is released" moved pushed made
 fresh; runs lint.yml v0.4.0 "$cancelled"; release 0.4.0
 expect "a cancelled run of the tag: stops as a failed one" 3 "is cancelled: main and the release wait" kept pushed none
 fresh; runs build.yml v0.4.0 "$running"; poll=1 wait=2; release 0.4.0
@@ -290,8 +298,10 @@ fresh; had=$draft; release 0.4.0
 expect "a release of the tag that is not whole: stops, says to remove it and run again" 3 "gh release delete v0.4.0" moved pushed none
 fresh; archive=$work/archive-older.tar.gz; release 0.4.0
 expect "an archive GitHub made of another commit: no release" 3 "not $dev" moved pushed none
+fresh; archive=$work/archive-cut.tar.gz; release 0.4.0
+expect "an archive cut short: no release, says to run again" 3 "came broken or cut short" moved pushed none
 fresh; export STUB_CURL_FAILS=1; release 0.4.0
-expect "the archive cannot be fetched: no release, says to run again" 3 "run tools/release.sh 0.4.0 again to finish" moved pushed none
+expect "the archive cannot be fetched: no release, says to run again" 3 "cannot fetch https://github.com/dodotux/banyan/archive/refs/tags/v0.4.0.tar.gz: main is at $(git -C "$c" rev-parse --short "$dev"), no release is made; run tools/release.sh 0.4.0 again to finish" moved pushed none
 fresh; export STUB_RELEASE_FAILS=1; release 0.4.0
 expect "GitHub refuses the release: says to run again" 3 "GitHub refused the release" moved pushed none
 fresh

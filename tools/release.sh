@@ -17,9 +17,10 @@
 # that name here or on the remote that is not this release's own; a main that dev does not hold; a dev
 # whose runs are not all green.
 # Once the tag is published, the release goes on from it: run again, the script finds the annotated tag
-# on the remote (its commit on dev, meson.build there saying the version) and takes it up where it
-# stopped, waiting for its runs, moving main, making the release. A tag run that fails spends the
-# version (release the next one); everything else that stops it says how to go on.
+# on the remote (its commit on dev, meson.build and NEWS.md there as above) and takes it up where it
+# stopped, waiting for its runs, moving main, making the release. A tag run that fails may be run again on
+# GitHub when the commit is not at fault; when it is, the version is spent (release the next one).
+# Everything else that stops it says how to go on.
 #
 # Usage: tools/release.sh VERSION        e.g. tools/release.sh 0.1.0
 # Environment: BANYAN_REPO    the repository on GitHub (default dodotux/banyan)
@@ -75,6 +76,11 @@ state() {
 }
 # <commit>: the version the project() call of meson.build says there; dependencies have version lines too.
 says() { git show "$1:meson.build" 2>/dev/null | sed -n "/^project(/,/)\$/s/^  version: '\([^']*\)',\$/\1/p"; }
+# <commit>: NEWS.md there has the finished section of the version.
+told() {
+	git show "$1:NEWS.md" 2>/dev/null |
+		grep -Eqx "## $(printf '%s' "$version" | sed 's/\./\\./g')( - [0-9]{4}-[0-9]{2}-[0-9]{2})?"
+}
 
 echo "release: fetching $remote"
 git fetch -q --no-tags "$remote" "+refs/heads/dev:refs/remotes/$remote/dev" || die "cannot fetch dev from $remote"
@@ -95,6 +101,8 @@ if [ -n "$there" ]; then
 		no "$remote has the tag $tag on a commit dev does not hold: a version is released once; release another"
 	[ "$(says "$sha")" = "$version" ] ||
 		no "$remote has the tag $tag on a commit whose meson.build does not say $version: a version is released once; release another"
+	told "$sha" ||
+		no "$remote has the tag $tag on a commit whose NEWS.md has no finished section of $version: a version is released once; release another"
 	[ -z "$mine" ] || [ "$mine" = "$there" ] ||
 		no "this clone's tag $tag is not the one on $remote: remove it (git tag -d $tag), then $again"
 	short=$(git rev-parse --short "$sha")
@@ -105,7 +113,7 @@ else
 	short=$(git rev-parse --short "$sha")
 	said=$(says "$sha") || said=
 	[ "$said" = "$version" ] || no "meson.build at dev ($short) says version '$said', not $version: raise it on dev first"
-	git show "$sha:NEWS.md" 2>/dev/null | grep -Eqx "## $(printf '%s' "$version" | sed 's/\./\\./g')( - [0-9]{4}-[0-9]{2}-[0-9]{2})?" ||
+	told "$sha" ||
 		no "NEWS.md at dev ($short) has no finished section '## $version' or '## $version - <date>': write it on dev first"
 	if [ -n "$mine" ]; then
 		# A tag an earlier run made and did not push is pushed as it is; any other is not this release's.
@@ -148,7 +156,7 @@ while :; do
 		s=$(state "$w" "$tag" "$sha") || s=unanswered
 		case $s in
 		success) ;;
-		completed\|*) c=${s#completed|}; stopped "the $w run ${s##*|} of the tag $tag is ${c%|*}: main and the release wait. $tag stays published and this version is spent: fix it on dev and release the next one" ;;
+		completed\|*) c=${s#completed|}; stopped "the $w run ${s##*|} of the tag $tag is ${c%|*}: main and the release wait, $tag stays published. Not the commit's fault: gh run rerun ${s##*|} -R $repo, then $again. Its fault: this version is spent, fix it on dev and release the next one" ;;
 		unanswered) pending="$pending $w (GitHub did not answer)" ;;
 		*) pending="$pending $w" ;;
 		esac
@@ -181,6 +189,9 @@ fi
 url=https://github.com/$repo/archive/refs/tags/$tag.tar.gz
 curl -fsSL --proto =https --connect-timeout 60 --speed-limit 1024 --speed-time 60 -o "$work/archive" "$url" ||
 	stopped "cannot fetch $url: main is at $short, no release is made; $again to finish"
+# Whole first: what follows reads only its beginning.
+gzip -t <"$work/archive" 2>/dev/null ||
+	stopped "the archive GitHub made of $tag came broken or cut short: main is at $short, no release is made; $again to finish"
 # The archive must hold this commit: a tag moved, or an archive GitHub made of another tree, is no release.
 of=$(gzip -dc <"$work/archive" | git get-tar-commit-id) || of=
 [ "$of" = "$sha" ] ||
