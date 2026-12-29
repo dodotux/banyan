@@ -696,8 +696,8 @@ test_once_dropped (void)
 {
   g_autoptr (GFile) file = file_new ("passed.jpg", "hang passed", 60);
   g_autofree char *text = NULL;
-  gint64 until = g_get_monotonic_time () + 700 * 1000;
   Wait wait, again;
+  gint64 until;
   pid_t pid;
 
   ask_once (&wait, file, 2000);
@@ -705,6 +705,8 @@ test_once_dropped (void)
     g_main_context_iteration (NULL, FALSE);
   text = log_dup ();
   pid = (pid_t) atoi (strstr (text, "own ") + 4);
+  /* From here, for a busy machine may take long to begin it; and sooner than the end of its time, which would kill it too. */
+  until = g_get_monotonic_time () + 700 * 1000;
   banyan_thumb_ask_drop (wait.ask);
   /* The user is back before it is gone. */
   ask_once (&again, file, 2000);
