@@ -145,10 +145,12 @@ teardown (Fixture *f, gconstpointer data)
 {
   g_object_unref (f->places);
   g_object_unref (f->disks);
-  /* The thread that reads may hold it a moment longer. */
+  /* The thread that reads holds it until it is done, which takes as long as the disk does. */
   g_object_add_weak_pointer (G_OBJECT (f->bookmarks), (gpointer *) &f->bookmarks);
   g_object_unref (f->bookmarks);
   settle (50);
+  for (int i = 0; i < 50 && f->bookmarks != NULL; i++)
+    settle (100);
   g_assert_null (f->bookmarks);
   g_assert_finalize_object (f->monitor);
   g_object_unref (f->settings);
