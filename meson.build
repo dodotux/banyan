@@ -112,6 +112,7 @@ if glycin.found() and gstreamer.found()
   configure_file(input: 'data/org.dodotux.Preview.service.in', output: 'org.dodotux.Preview.service',
     configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-preview'},
     install_dir: get_option('datadir') / 'dbus-1/services')
+  install_data('data/org.dodotux.Preview.desktop', install_dir: get_option('datadir') / 'applications')
 endif
 
 # Without it another thumbnailer of the system takes these files.

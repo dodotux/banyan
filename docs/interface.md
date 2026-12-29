@@ -10,6 +10,9 @@ It describes the first step, the viewer: browsing in columns, previews, rename a
 Banyan 1.0 any of it may change; a change that breaks a D-Bus interface of our own takes a new number
 in its name instead.
 
+**Not in 0.1.0**, and marked so below: `org.freedesktop.FileManager1`, preview plugins and with them the
+pages of documents, rename, and move to trash. That release changes none of the files it shows.
+
 ## Package and command
 
 - The package is `dodo-banyan` (`Architecture: any`). It is optional: neither `Depends` nor `Recommends`
@@ -22,18 +25,25 @@ in its name instead.
   and exits.
 - **Nothing stays resident.** No autostart, no systemd unit, no `--daemon`: the process exits when its
   last window closes.
-- Application ID `org.dodotux.Banyan`; desktop entry `org.dodotux.Banyan.desktop`.
+- Application ID `org.dodotux.Banyan`; desktop entry `org.dodotux.Banyan.desktop`, icon
+  `org.dodotux.Banyan`. The entry names no MIME type, not even that of folders (`inode/directory`): where no
+  default is set the first program that names one becomes it, and folders are to go on opening in the file manager
+  the system already has.
+- `org.dodotux.Preview.desktop` is for panels and docks, which find the name and the icon of the preview window by
+  it; it is in no menu.
 
 ## Names on the session bus
 
 | Name | Owner | What |
 |---|---|---|
-| `org.dodotux.Banyan` | `banyan` | the application's name (D-Bus activation); always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1` |
-| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed |
+| `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not in 0.1.0*) |
+| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not in 0.1.0*) |
 | `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
-| `org.dodotux.PreviewProvider.<Name>` | a preview plugin, a process of its own each | `org.dodotux.PreviewProvider1`; D-Bus activated, exits when idle. The first step ships one: `org.dodotux.PreviewProvider.Pdf` |
+| `org.dodotux.PreviewProvider.<Name>` | a preview plugin, a process of its own each | `org.dodotux.PreviewProvider1`; D-Bus activated, exits when idle. The first step ships one: `org.dodotux.PreviewProvider.Pdf` (*not in 0.1.0*) |
 
 ### `org.freedesktop.FileManager1`
+
+*Not in 0.1.0.*
 
 The three methods of the freedesktop.org specification: `ShowFolders`, `ShowItems`,
 `ShowItemProperties`. In the first step `ShowItemProperties` does what `ShowItems` does: there is no
@@ -67,6 +77,8 @@ Callers: Banyan now; later the desktop and the file chooser.
 
 ### `org.dodotux.PreviewProvider1`: preview plugins
 
+*Not in 0.1.0: such a file is shown with its icon, name, type, size and time.*
+
 A plugin is a program without a window: it is given a file and returns its pages as pixels. The frame,
 the arrows and the paging are always drawn by our own code, in one look.
 
@@ -93,7 +105,7 @@ the arrows and the paging are always drawn by our own code, in one look.
 | `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
 | `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
 | `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them in a sandbox; documents through plugins | the preview window closes; Banyan goes on |
-| a plugin (`dodo-preview-pdf`, …) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
+| a plugin (`dodo-preview-pdf`, …; *not in 0.1.0*) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
 
 ## Settings and state
 
@@ -342,8 +354,8 @@ Only this table is promised in the first step.
 | Ctrl+0 | the size of them as at first |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application, without asking; the desktop portal asks for one when there is none |
-| F2 | rename |
-| Delete | move to the trash |
+| F2 | rename (*not in 0.1.0*) |
+| Delete | move to the trash (*not in 0.1.0*) |
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | F9 | show or hide the sidebar |
@@ -378,6 +390,7 @@ Only this table is promised in the first step.
 
 Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
 trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
+*Not in 0.1.0, which changes none of them.*
 
 In the thumbnail cache it writes thumbnails (see "Thumbnails").
 

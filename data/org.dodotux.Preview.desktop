@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+# What panels and docks call the window that Space opens. To start it alone would show nothing: Banyan is started.
+[Desktop Entry]
+Type=Application
+Name=Banyan Preview
+Comment=The window that shows one file
+Exec=banyan
+Icon=org.dodotux.Banyan
+NoDisplay=true

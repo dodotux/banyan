@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 The Dodotux authors
+# No MimeType: docs/interface.md, "Package and command".
+[Desktop Entry]
+Type=Application
+Name=Banyan
+GenericName=File Manager
+Comment=Browse folders and preview files
+Keywords=files;folders;directories;browser;explorer;finder;columns;gallery;preview;thumbnails;disks;
+Exec=banyan %U
+Icon=org.dodotux.Banyan
+Categories=System;FileTools;FileManager;GTK;
+StartupNotify=true

@@ -13,7 +13,7 @@ repository holds no `debian/`.
 | `src/ui/` | widgets on that model; with `src/core/` shared with the desktop, which will live here too |
 | `src/manager/` | the program `banyan` |
 | `src/preview/` | the program `banyan-preview`, the window that shows one file |
-| `data/` | the settings schema, the D-Bus interface of the preview |
+| `data/` | the desktop entries and the icon, the settings schema, the D-Bus interface of the preview |
 | `tests/` | the tests: `meson test` runs them on the build tree, `tools/ci-build.sh` again on the installed program |
 | `meson.build` | the build |
 | `tools/` | `check-banyan.sh` and `release.sh` with their tests, `ci-build.sh`; the rest is the check core of Dodotux ([docs/checks.md](docs/checks.md)) |

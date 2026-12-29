@@ -35,7 +35,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
 		libjpeg62-turbo-dev libpng-dev libglycin-2-dev glycin-loaders libgstreamer1.0-dev gstreamer1.0-plugins-good \
-		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme >/dev/null
+		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme desktop-file-utils >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
@@ -46,7 +46,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side: each has a session of its own.
-	tests="cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown space"
+	tests="installed cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown space"
 	for t in $tests; do
 		with=
 		case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
