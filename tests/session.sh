@@ -22,6 +22,10 @@
 # GTK's own transitions of styles are off, but where memory is weighed: GTK 4.24 loses 32 bytes in each frame of one
 # (gtk_css_number_value_multiply()), and LeakSanitizer says so now and then. The panels of Banyan slide without them.
 #
+# One keyboard stays plugged in for the whole session (wtype, asleep). Every wtype of a test plugs in one of its own for
+# a moment: were it the only one, the seat would have a keyboard for that moment alone, and a program too busy to
+# learn of it in time would lose the key.
+#
 # GTK_A11Y=none: the session has no accessibility bus, and GTK would warn about it. The settings go to a
 # file in the empty home (GSETTINGS_BACKEND=keyfile), so gsettings in the session changes them for banyan
 # and nothing outside is touched. GSK_RENDERER and WLR_RENDERER may be given from outside.
@@ -48,13 +52,18 @@ run_session() {
 		mkdir -p "$work/home/.config/gtk-4.0"
 		echo '* { transition: none; }' >"$work/home/.config/gtk-4.0/gtk.css"
 	fi
+	cat >"$work/with-keyboard.sh" <<-KEYBOARD
+		wtype -s ${1}000 & keyboard=\$!
+		sh "$2"
+		kill "\$keyboard" 2>/dev/null
+	KEYBOARD
 	env -u DISPLAY -u WAYLAND_DISPLAY -u GTK_THEME -u XDG_CONFIG_DIRS -u XDG_CURRENT_DESKTOP w="$work" bin="$bin" here="$here" \
 		HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/home/.config" \
 		XDG_DATA_HOME="$work/home/.local/share" XDG_CACHE_HOME="$work/home/.cache" \
 		XDG_STATE_HOME="$work/home/.local/state" GSETTINGS_BACKEND=keyfile \
 		WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" WLR_LIBINPUT_NO_DEVICES=1 \
 		GSK_RENDERER="${GSK_RENDERER:-cairo}" GTK_A11Y=none LANG=C.UTF-8 \
-		timeout "$1" dbus-run-session -- labwc -s "sh $2" >"$work/labwc.log" 2>&1
+		timeout "$1" dbus-run-session -- labwc -s "sh $work/with-keyboard.sh" >"$work/labwc.log" 2>&1
 }
 
 report_steps() {

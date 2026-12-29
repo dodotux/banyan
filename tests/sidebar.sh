@@ -48,6 +48,7 @@ cat >"$home/.config/labwc/rc.xml" <<'XML'
   <keyboard>
     <default/>
     <keybind key="W-1"><action name="ResizeTo" width="960" height="600"/><action name="MoveTo" x="0" y="0"/></keybind>
+    <keybind key="W-u"><action name="Unfocus"/></keybind>
   </keyboard>
 </labwc_config>
 XML
@@ -76,7 +77,9 @@ from_here; mv "$h/Documents" "$h/Papers"
 expect "a folder above it gets another name" "columns 'deep'"
 from_here; ctrl l
 expect "and it goes on there" "path as text '$h/Papers/deep'"
-key Escape; mv "$h/Papers" "$h/Documents"; sleep 0.3
+key Escape; sleep 0.3; from_here; super u; sleep 0.3; visit Deep
+expect "a place that is not there is not shown, once the user comes back" "[places] Home Downloads [favorites] Deep"
+super u; sleep 0.3; mv "$h/Papers" "$h/Documents"
 visit Downloads
 expect "places that were not there for a while are back" "[places] Home Documents Downloads [favorites] Deep [devices]"
 go "$w/data/x/y"
