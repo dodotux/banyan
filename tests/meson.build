@@ -95,6 +95,7 @@ endforeach
 test('rows', sh, args: [files('rows.sh'), banyan, fake_disks, pointer, slow_disk], timeout: 180,
   env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+test('sharp', executable('test-sharp', 'test-sharp.c', dependencies: ui), protocol: 'tap', args: ['--tap', '-k'])
 test('thumbs', executable('test-thumbs', 'test-thumbs.c', dependencies: ui), protocol: 'tap', args: ['--tap', '-k'], timeout: 60)
 new_png = executable('new-png', 'new-png.c', dependencies: gtk)
 test('pictures', sh, args: [files('pictures.sh'), banyan, new_png], timeout: 120,

@@ -12,6 +12,7 @@
  */
 #include "banyan-cell.h"
 #include "banyan-icons.h"
+#include "banyan-sharp.h"
 #include "banyan-thumbs.h"
 #include "banyan-words.h"
 
@@ -87,7 +88,7 @@ draw_picture (BanyanCell *self, GtkSnapshot *snapshot, int size, int x, int y, i
       GdkRGBA color;
 
       gtk_widget_get_color (widget, &color);
-      banyan_thumb_draw (texture, snapshot, &color,
+      banyan_thumb_draw (texture, snapshot, banyan_sharp_get_scale (widget), &color,
                          &GRAPHENE_RECT_INIT ((float) x - (float) (width - size) / 2, (float) y, (float) width, (float) height), &there);
     }
   else

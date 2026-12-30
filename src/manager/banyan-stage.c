@@ -15,6 +15,7 @@
 #include "banyan-stage.h"
 #include "banyan-file.h"
 #include "banyan-icons.h"
+#include "banyan-sharp.h"
 #include "banyan-style.h"
 #include "banyan-thumbs.h"
 
@@ -627,6 +628,7 @@ stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
 {
   GtkWidget *widget = GTK_WIDGET (self);
   float width = (float) gtk_widget_get_width (widget), height = (float) gtk_widget_get_height (widget);
+  double scale = banyan_sharp_get_scale (widget);
   GdkTexture *there[MOST];
   graphene_rect_t drawn;
   GdkRGBA color;
@@ -656,13 +658,13 @@ stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
     }
   gtk_widget_get_color (widget, &color);
   if (self->kind == BANYAN_STAGE_ONE || (self->kind == BANYAN_STAGE_FOUR && n == 1))
-    banyan_thumb_draw (there[0], snapshot, &color, &GRAPHENE_RECT_INIT (0, 0, width, height), &drawn);
+    banyan_thumb_draw (there[0], snapshot, scale, &color, &GRAPHENE_RECT_INIT (0, 0, width, height), &drawn);
   else if (self->kind == BANYAN_STAGE_FOUR)
     {
       float wide = (width - GAP) / 2, high = n > 2 ? (height - GAP) / 2 : height;
 
       for (guint i = 0; i < n; i++)
-        banyan_thumb_draw (there[i], snapshot, &color,
+        banyan_thumb_draw (there[i], snapshot, scale, &color,
                            &GRAPHENE_RECT_INIT ((float) (i % 2) * (wide + GAP), (float) (i / 2) * (high + GAP), wide, high), &drawn);
     }
   else
@@ -681,7 +683,7 @@ stage_draw_now (BanyanStage *self, GtkSnapshot *snapshot)
           banyan_thumb_place (there[i], &box, &drawn);
           gsk_rounded_rect_init_from_rect (&edge, &drawn, 3);
           gtk_snapshot_append_outset_shadow (snapshot, &edge, &(GdkRGBA) { 0, 0, 0, 0.4F }, 0, 2, 0, 7);
-          banyan_thumb_draw (there[i], snapshot, &color, &box, &drawn);
+          banyan_thumb_draw (there[i], snapshot, scale, &color, &box, &drawn);
         }
     }
 }

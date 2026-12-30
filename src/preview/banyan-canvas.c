@@ -8,6 +8,8 @@
  */
 #include "banyan-canvas.h"
 
+#include "banyan-sharp.h"
+
 struct _BanyanCanvas
 {
   GtkWidget parent_instance;
@@ -41,10 +43,7 @@ banyan_canvas_fit (int width, int height, int most_width, int most_height, int *
 double
 banyan_canvas_get_scale (BanyanCanvas *self)
 {
-  GtkNative *native = gtk_widget_get_native (GTK_WIDGET (self));
-  GdkSurface *surface = native != NULL ? gtk_native_get_surface (native) : NULL;
-
-  return surface != NULL ? gdk_surface_get_scale (surface) : 1;
+  return banyan_sharp_get_scale (GTK_WIDGET (self));
 }
 
 /* TEXTURE is of a picture of WIDTH by HEIGHT; NULL: nothing. */
@@ -64,17 +63,20 @@ banyan_canvas_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 {
   BanyanCanvas *self = BANYAN_CANVAS (widget);
   int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget), wide, high;
+  graphene_rect_t place;
 
   if (self->texture == NULL || width < 1 || height < 1)
     return;
   banyan_canvas_fit (self->width, self->height, width, height, &wide, &high);
-  gtk_snapshot_append_scaled_texture (snapshot, self->texture, GSK_SCALING_FILTER_TRILINEAR,
-                                      &GRAPHENE_RECT_INIT ((float) ((width - wide) / 2), (float) ((height - high) / 2), (float) wide, (float) high));
+  place = GRAPHENE_RECT_INIT ((float) ((width - wide) / 2), (float) ((height - high) / 2), (float) wide, (float) high);
+  banyan_sharp_align_in (widget, &place);
+  banyan_sharp_append (snapshot, self->texture, &place, banyan_canvas_get_scale (self));
 }
 
 static void
 canvas_say_resized (BanyanCanvas *self)
 {
+  gtk_widget_queue_draw (GTK_WIDGET (self));
   g_signal_emit (self, signals[RESIZED], 0);
 }
 

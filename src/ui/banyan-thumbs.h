@@ -23,7 +23,7 @@ GdkTexture *banyan_thumb_get_texture (BanyanThumb *self);
 GdkTexture *banyan_thumb_get_shown (BanyanThumb *self);
 gboolean banyan_thumb_is_of (BanyanThumb *self, GFile *file, BanyanStamp stamp, int pixels);
 void banyan_thumb_place (GdkTexture *texture, const graphene_rect_t *box, graphene_rect_t *place);
-void banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *color, const graphene_rect_t *box,
+void banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, double scale, const GdkRGBA *color, const graphene_rect_t *box,
                         graphene_rect_t *drawn);
 
 void banyan_thumbs_set_where (BanyanThumbsWhere where);

@@ -21,6 +21,8 @@
 
 #include <math.h>
 
+#include "banyan-sharp.h"
+
 /* A page is no wider, so that a line can be read, nor so many times as high as wide. */
 #define MOST_WIDTH 1280
 #define MOST_SHAPE 2.5
@@ -29,8 +31,8 @@
 #define MOST_BYTES (72 * 1024 * 1024)
 #define MOST_OF_PAGE (32 * 1024 * 1024)
 #define FIT_MSEC 150
-/* A picture is made anew where it has another size than its place by more than that. */
-#define NEAR_ENOUGH 0.01
+/* A picture is made anew where its place is more pixels wider or narrower. */
+#define NEAR_ENOUGH 1
 
 /* A page near what is seen. */
 typedef struct
@@ -420,7 +422,7 @@ pages_ask_about (BanyanPages *self, guint number)
       return TRUE;
     }
   pixels = pages_get_pixels (self, number, &high);
-  if (sheet != NULL && (sheet->bad || ABS (sheet->pixels - pixels) <= pixels * NEAR_ENOUGH || (sheet->texture != NULL && self->fit_id != 0)))
+  if (sheet != NULL && (sheet->bad || ABS (sheet->pixels - pixels) <= NEAR_ENOUGH || (sheet->texture != NULL && self->fit_id != 0)))
     return FALSE;
   /* One that is not seen would go again at once where there is no room for it, and be asked for again, for ever. */
   if (pages_get_distance (self, number) > 0 && pages_get_bytes (self) + 4 * (gsize) pixels * (gsize) high > MOST_BYTES)
@@ -468,21 +470,19 @@ static void
 draw_sheet (BanyanPages *self, GtkSnapshot *snapshot, guint number, double top)
 {
   Sheet *sheet = pages_get_sheet (self, number);
-  double width, height, x;
+  double width, height;
   graphene_rect_t place;
   GskRoundedRect edge;
 
   pages_get_size (self, number, &width, &height);
-  /* On whole pixels of the screen. */
-  x = floor ((self->width - width) / 2 * self->scale) / self->scale;
-  top = floor (top * self->scale + 0.5) / self->scale;
-  place = GRAPHENE_RECT_INIT ((float) x, (float) top, (float) width, (float) height);
+  place = GRAPHENE_RECT_INIT ((float) ((self->width - width) / 2), (float) top, (float) width, (float) height);
+  banyan_sharp_align_in (GTK_WIDGET (self), &place);
   gsk_rounded_rect_init_from_rect (&edge, &place, 0);
   gtk_snapshot_append_outset_shadow (snapshot, &edge, &(GdkRGBA) { 0, 0, 0, .4F }, 0, 1, 0, 5);
   gtk_snapshot_append_color (snapshot, &(GdkRGBA) { 1, 1, 1, 1 }, &place);
   if (sheet != NULL && sheet->texture != NULL)
     {
-      gtk_snapshot_append_scaled_texture (snapshot, sheet->texture, GSK_SCALING_FILTER_LINEAR, &place);
+      banyan_sharp_append (snapshot, sheet->texture, &place, self->scale);
       return;
     }
   if (sheet != NULL && sheet->bad)
@@ -492,7 +492,7 @@ draw_sheet (BanyanPages *self, GtkSnapshot *snapshot, guint number, double top)
 
       pango_layout_get_pixel_size (layout, &wide, &high);
       gtk_snapshot_save (snapshot);
-      gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT ((float) (x + (width - wide) / 2), (float) (top + (MIN (height, self->height) - high) / 2)));
+      gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT ((float) (place.origin.x + (width - wide) / 2), (float) (place.origin.y + (MIN (height, self->height) - high) / 2)));
       gtk_snapshot_append_layout (snapshot, layout, &(GdkRGBA) { .4F, .4F, .4F, 1 });
       gtk_snapshot_restore (snapshot);
     }
@@ -512,20 +512,11 @@ banyan_pages_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   gtk_snapshot_pop (snapshot);
 }
 
-static double
-widget_get_scale (GtkWidget *widget)
-{
-  GtkNative *native = gtk_widget_get_native (widget);
-  GdkSurface *surface = native != NULL ? gtk_native_get_surface (native) : NULL;
-
-  return surface != NULL ? gdk_surface_get_scale (surface) : 1;
-}
-
 static void
 banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
   BanyanPages *self = BANYAN_PAGES (widget);
-  double scale = widget_get_scale (widget), value = pages_get_value (self);
+  double scale = banyan_sharp_get_scale (widget), value = pages_get_value (self);
   gboolean another = width != self->width || height != self->height || scale != self->scale;
 
   if (another || self->stale)

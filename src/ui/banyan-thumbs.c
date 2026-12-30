@@ -20,6 +20,7 @@
  * interface.
  */
 #include "banyan-thumbs.h"
+#include "banyan-sharp.h"
 
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -596,9 +597,9 @@ banyan_thumb_place (GdkTexture *texture, const graphene_rect_t *box, graphene_re
                       box->origin.y + (float) (int) ((box->size.height - height) / 2), width, height);
 }
 
-/* Draws TEXTURE there, with a thin edge in COLOR; DRAWN is where it is then. */
+/* Draws TEXTURE there, where a point has SCALE pixels, with a thin edge in COLOR; DRAWN is where it is then. */
 void
-banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *color, const graphene_rect_t *box,
+banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, double scale, const GdkRGBA *color, const graphene_rect_t *box,
                    graphene_rect_t *drawn)
 {
   GskRoundedRect edge;
@@ -608,7 +609,7 @@ banyan_thumb_draw (GdkTexture *texture, GtkSnapshot *snapshot, const GdkRGBA *co
   gsk_rounded_rect_init_from_rect (&edge, drawn, MIN (CORNER, MIN (drawn->size.width, drawn->size.height) / 2));
   faint.alpha *= EDGE_OPACITY;
   gtk_snapshot_push_rounded_clip (snapshot, &edge);
-  gtk_snapshot_append_scaled_texture (snapshot, texture, GSK_SCALING_FILTER_TRILINEAR, drawn);
+  banyan_sharp_append (snapshot, texture, drawn, scale);
   gtk_snapshot_pop (snapshot);
   gtk_snapshot_append_border (snapshot, &edge, (const float[]) { 1, 1, 1, 1 }, (const GdkRGBA[]) { faint, faint, faint, faint });
 }
