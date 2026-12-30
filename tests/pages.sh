@@ -97,8 +97,9 @@ from_here; key End
 expect "End to the end" "at page 3 of 3" "pages scrolled to 3159"
 from_here; key Next
 expect "there Page Down stays at the end" "pages scrolled to 3159"
-from_here; key Up Up Up Next
-expect "and goes there where a part of the last page is left" "pages scrolled to 2979" "pages scrolled to 3159"
+from_here; key Prior Next
+expect "and on the last page it goes on by a screen" "pages scrolled to 2502" "pages scrolled to 3039"
+key Next
 from_here; key Home
 expect "Home to the first" "at page 1 of 3" "pages scrolled to 0"
 from_here; "$hand" 1280 720 to 640 360 wait 100 wheel 40 wait 200
@@ -146,6 +147,8 @@ from_here; key Next
 expect "and Page Down goes on by a screen" "pages scrolled to 537"
 from_here; key Next Prior
 expect "and back by one" "pages scrolled to 1074" "pages scrolled to 537"
+from_here; key End
+expect "it is that long" "pages scrolled to 7707"
 : >"$w/plugin"
 show long-crash.epub; expect "a page the plugin falls over, among many" "page 2 cannot be shown"
 for i in 1 2 3; do key End; sleep 0.3; key Home; sleep 0.3; done
