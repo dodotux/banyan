@@ -239,7 +239,8 @@ banyan_box_start (char **program, GFile *file, int side, int channel, GError **e
   if (holder != NULL)
     {
       /* It becomes the sandbox itself, so that its group is still the one that is killed. */
-      const char *const held[] = { holder, "--user", "--scope", "--quiet", "--collect", HELD_NAME, "-p", MOST_TOGETHER, "-p", "MemorySwapMax=0", "-p", MOST_TASKS, "--" };
+      /* The name of the file is as it is: ${...} in it would be another one, and maybe that of a file. */
+      const char *const held[] = { holder, "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", HELD_NAME, "-p", MOST_TOGETHER, "-p", "MemorySwapMax=0", "-p", MOST_TASKS, "--" };
       g_autoptr (GStrvBuilder) words = g_strv_builder_new ();
 
       for (guint i = 0; i < G_N_ELEMENTS (held); i++)

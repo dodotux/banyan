@@ -90,7 +90,7 @@ run (guint ms)
 static BanyanProvider *
 document (const char *does)
 {
-  g_autofree char *path = g_build_filename (top, "file.bad", NULL);
+  g_autofree char *path = g_build_filename (top, "file $$ ${HOME}.bad", NULL);
   g_autoptr (GFile) file = g_file_new_for_path (path);
 
   g_unlink (log_path);
@@ -571,7 +571,7 @@ test_held (void)
   assert_page (&got, 0);
   shut (provider);
   g_assert_true (g_file_get_contents (holder_log, &text, NULL, NULL));
-  g_assert_cmpstr (text, ==, "held --user --scope --quiet --collect --description=A document in the preview of Banyan -p MemoryMax=1G -p MemorySwapMax=0 -p TasksMax=256\nbecame\n");
+  g_assert_cmpstr (text, ==, "held --user --scope --quiet --collect --expand-environment=no --description=A document in the preview of Banyan -p MemoryMax=1G -p MemorySwapMax=0 -p TasksMax=256\nbecame\n");
   g_unlink (holder_log);
   /* It is closed while room is made for it: that is done first, or the room would stay. */
   g_assert_true (g_file_set_contents (socket_path, "", 0, NULL));
@@ -721,7 +721,7 @@ main (int argc, char **argv)
       g_test_add_func ("/provider/pass", test_pass);
     }
   status = g_test_run ();
-  bad = g_build_filename (top, "file.bad", NULL);
+  bad = g_build_filename (top, "file $$ ${HOME}.bad", NULL);
   dodo = g_build_filename (share, "dodo", NULL);
   g_unlink (bad);
   g_unlink (log_path);
