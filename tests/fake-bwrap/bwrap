@@ -50,10 +50,16 @@ while [ "$#" -gt 0 ]; do
 done
 # Banyan has given it a session of its own, which it leads.
 [ "$(sed 's/.*) //' /proc/$$/stat | cut -d ' ' -f 4)" != "$$" ] || session=yes
-[ "$net$parent$session$env$root" = yesyesyesyesyes ] && [ -n "$in" ] && [ -n "$out" ] || refuse "not shut in"
-# A shell gives out what the program has made: sh -c SCRIPT sh OUTPUT PROGRAM...
-[ "$1 $2 $4 $5" = "/bin/sh -c sh $out_there/thumb.png" ] || refuse "runs $1 $2"
-[ -z "$own" ] || [ "$own" = "$6" ] || refuse "shows $own too"
+[ "$net$parent$session$env$root" = yesyesyesyesyes ] && [ -n "$in" ] || refuse "not shut in"
+if [ -n "$out" ]; then
+	# A shell gives out what the program has made: sh -c SCRIPT sh OUTPUT PROGRAM...
+	[ "$1 $2 $4 $5" = "/bin/sh -c sh $out_there/thumb.png" ] || refuse "runs $1 $2"
+	[ -z "$own" ] || [ "$own" = "$6" ] || refuse "shows $own too"
+else
+	# A preview plugin has nothing to write to, and a channel to speak on.
+	[ -S /proc/$$/fd/3 ] || refuse "no channel"
+	[ -z "$own" ] || [ "$own" = "$1" ] || refuse "shows $own too"
+fi
 for word in "$@"; do line="$line $word"; done
 echo "run$line" >>"$log"
 program=$1

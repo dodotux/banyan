@@ -43,6 +43,16 @@ if jpeg.found() and png.found()
     env: ['THUMBNAILER=' + thumbnailer.full_path(), 'ASAN_OPTIONS=exitcode=99'], depends: thumbnailer, timeout: 90)
 endif
 # With a limit of 50 files in a folder, not 10 000.
+bad_provider = executable('bad-provider', 'bad-provider.c', provider_resources, dependencies: [gio, libm])
+test_provider = executable('test-provider', 'test-provider.c', '../src/core/banyan-provider.c', c_args: '-DANSWER_SEC=1', dependencies: [core, libm])
+provider_env = ['TESTS_DIR=' + meson.current_source_dir(), 'BAD_PROVIDER=' + bad_provider.full_path()]
+test('provider', test_provider, protocol: 'tap', args: ['--tap', '-k'], depends: bad_provider, timeout: 120, env: provider_env)
+# Skipped where no sandbox can be made, as in the containers of CI.
+test('sandbox', test_provider, protocol: 'tap', args: ['--real', '--tap'], depends: bad_provider, env: provider_env)
+if poppler.found() and pdf_png.found()
+  test('pdf', executable('test-pdf', 'test-pdf.c', dependencies: [gio, pdf_png]), args: ['--tap', '-k'], protocol: 'tap',
+    env: ['PREVIEW_PDF=' + preview_pdf.full_path(), 'ASAN_OPTIONS=exitcode=99'], depends: preview_pdf, timeout: 90)
+endif
 test('about', executable('test-about', 'test-about.c', '../src/core/banyan-about.c', c_args: '-DMOST_INSIDE=50', dependencies: core),
   protocol: 'tap', args: ['--tap', '-k'])
 test('places', executable('test-places', 'test-places.c', 'fake-disks.c', dependencies: core),

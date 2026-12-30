@@ -34,15 +34,15 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
-		libjpeg62-turbo-dev libpng-dev libglycin-2-dev glycin-loaders libgstreamer1.0-dev gstreamer1.0-plugins-good \
+		libjpeg62-turbo-dev libpng-dev libpoppler-glib-dev libglycin-2-dev glycin-loaders libgstreamer1.0-dev gstreamer1.0-plugins-good \
 		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme desktop-file-utils >/dev/null
 	echo "--- the build with the sanitizers"
-	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Db_sanitize=address,undefined >/dev/null
+	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dpdf=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
 	# Half as many at once as there are processors: with the sanitizers a window is slow enough to be late for its test.
 	meson test -C /tmp/asan --num-processes "$((($(nproc) + 1) / 2))" --print-errorlogs
 	echo "--- the plain build, installed"
-	meson setup /tmp/build /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dbuildtype=debugoptimized >/dev/null
+	meson setup /tmp/build /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dpdf=enabled -Dbuildtype=debugoptimized >/dev/null
 	meson compile -C /tmp/build
 	meson install -C /tmp/build >/dev/null
 	echo "--- the tests on /usr/bin/banyan"

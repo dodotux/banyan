@@ -6,6 +6,7 @@
 #   src/ui/       widgets shared with the desktop
 #   src/manager/  the program
 #   src/preview/  the window that shows one file, a program of its own
+#   src/providers/  preview plugins, a program of its own each: the pages of PDF files
 #   src/thumbnailer/  makes the thumbnails of JPEG files, a program of its own
 # core and ui see no header of the manager: each is given only the directories it may include.
 project('banyan', 'c',
@@ -37,6 +38,7 @@ core_lib = static_library('banyan-core',
   'src/core/banyan-links.c',
   'src/core/banyan-mounts.c',
   'src/core/banyan-places.c',
+  'src/core/banyan-provider.c',
   'src/core/banyan-reader.c',
   'src/core/banyan-sort.c',
   'src/core/banyan-thumb-file.c',
@@ -125,6 +127,19 @@ if jpeg.found() and png.found()
   configure_file(input: 'src/thumbnailer/banyan.thumbnailer.in', output: 'banyan.thumbnailer',
     configuration: {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'banyan-thumbnailer'},
     install_dir: get_option('datadir') / 'thumbnailers')
+endif
+
+# Without it a PDF file has its icon.
+poppler = dependency('poppler-glib', version: '>= 22.0', required: get_option('pdf'))
+pdf_png = dependency('libpng', version: '>= 1.6', required: get_option('pdf'))
+if poppler.found() and pdf_png.found()
+  preview_pdf = executable('dodo-preview-pdf', provider_resources, 'src/providers/pdf/dodo-preview-pdf.c',
+    dependencies: [gio, poppler, pdf_png, libm], install: true, install_dir: get_option('libexecdir'))
+  pdf_program = {'PROGRAM': get_option('prefix') / get_option('libexecdir') / 'dodo-preview-pdf'}
+  configure_file(input: 'src/providers/pdf/pdf.previewer.in', output: 'pdf.previewer', configuration: pdf_program,
+    install_dir: get_option('datadir') / 'dodo/previewers')
+  configure_file(input: 'src/providers/pdf/dodo-preview-pdf.thumbnailer.in', output: 'dodo-preview-pdf.thumbnailer',
+    configuration: pdf_program, install_dir: get_option('datadir') / 'thumbnailers')
 endif
 
 subdir('tests')

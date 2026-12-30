@@ -2,5 +2,7 @@
 # Copyright (C) 2026 The Dodotux authors
 option('jpeg-thumbnailer', type: 'feature', value: 'auto',
   description: 'banyan-thumbnailer, the thumbnails of JPEG files in a fraction of the memory (libjpeg, libpng)')
+option('pdf', type: 'feature', value: 'auto',
+  description: 'dodo-preview-pdf, the pages and the thumbnails of PDF files (poppler)')
 option('preview', type: 'feature', value: 'auto',
   description: 'banyan-preview, the window that Space opens (libglycin and GStreamer)')

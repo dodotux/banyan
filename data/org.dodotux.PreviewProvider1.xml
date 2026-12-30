@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 The Dodotux authors -->
+<!-- A preview plugin, which looks into one file, at /org/dodotux/PreviewProvider of a connection of its own that has no bus (docs/interface.md). -->
+<node>
+  <interface name="org.dodotux.PreviewProvider1">
+    <method name="Open">
+      <arg type="s" direction="in" name="content_type"/>
+      <arg type="u" direction="out" name="pages"/>
+      <arg type="a{sv}" direction="out" name="info"/>
+    </method>
+    <method name="Sizes">
+      <arg type="u" direction="in" name="first"/>
+      <arg type="u" direction="in" name="count"/>
+      <arg type="a(dd)" direction="out" name="sizes"/>
+    </method>
+    <method name="Render">
+      <arg type="u" direction="in" name="page"/>
+      <arg type="u" direction="in" name="most_width"/>
+      <arg type="u" direction="in" name="most_height"/>
+      <arg type="h" direction="out" name="pixels"/>
+      <arg type="u" direction="out" name="width"/>
+      <arg type="u" direction="out" name="height"/>
+      <arg type="u" direction="out" name="stride"/>
+    </method>
+  </interface>
+</node>

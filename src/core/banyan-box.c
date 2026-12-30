@@ -184,7 +184,9 @@ static void
 limit_itself (gpointer data)
 {
   setsid ();
+#ifndef __SANITIZE_ADDRESS__ /* what is built with us takes terabytes for itself then */
   set_limit (RLIMIT_DATA, MOST_MEMORY);
+#endif
   set_limit (RLIMIT_FSIZE, MOST_FILE);
   set_limit (RLIMIT_CORE, 0);
 }

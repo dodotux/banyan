@@ -39,7 +39,6 @@ pages of documents, rename, and move to trash. That release changes none of the 
 | `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not in 0.1.0*) |
 | `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not in 0.1.0*) |
 | `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
-| `org.dodotux.PreviewProvider.<Name>` | a preview plugin, a process of its own each | `org.dodotux.PreviewProvider1`; D-Bus activated, exits when idle. The first step ships one: `org.dodotux.PreviewProvider.Pdf` (*not in 0.1.0*) |
 
 ### `org.freedesktop.FileManager1`
 
@@ -82,30 +81,37 @@ Callers: Banyan now; later the desktop and the file chooser.
 A plugin is a program without a window: it is given a file and returns its pages as pixels. The frame,
 the arrows and the paging are always drawn by our own code, in one look.
 
-- `Open(h file, s content_type, s name) → (u id, u pages, a{sv} info)`: the file comes as an **open
-  file descriptor**, not a path, so a plugin needs no access to the disk and can later be confined.
-- `Render(u id, u page, u width, u height) → (h pixels, u width, u height, u stride)`: the pixels in a
-  sealed memfd, in one pixel format. The caller checks the sizes before it shows anything and takes
-  nothing on the plugin's word.
-- `Close(u id)`.
-- Pages are numbered from the first version: paging is part of the interface.
-- A plugin declares itself with a file `<datadir>/dodo/previewers/<name>.previewer` (the MIME types it
-  takes and its bus name; looked up along `XDG_DATA_DIRS`) and a D-Bus activation file, as a thumbnailer
-  does with its `.thumbnailer` file. These are data, not settings.
-- **When a plugin fails**: it crashes, hangs (a call has 10 s to answer), returns garbage or a size it
-  did not promise — the caller shows the file's icon and properties and goes on. Each of these has a
-  test with a plugin that misbehaves that way.
+- **It is declared** by a file `<datadir>/dodo/previewers/<name>.previewer`, looked up in `XDG_DATA_HOME`, then along `XDG_DATA_DIRS`, with a
+  group `[Previewer Entry]`: `MimeType`, the types it takes; `Exec`, its command, with `%i` for the file; `TryExec`. Which of two is taken
+  is as with thumbnailers (see "Thumbnails"). These are data, not settings.
+- **The preview window starts it**, one process for each document, and it ends with that. It is no service of the session bus: what the bus
+  starts would have all the rights of the user. It runs in the sandbox of the thumbnailers: no net, no bus, no file of the user but that
+  one, to read, and nothing to write to but memory of its own. Without `bwrap` none is started.
+- **It is spoken to on a socket**, which it has as descriptor 3, in the words of D-Bus: it is the client of the handshake
+  (`EXTERNAL`), there is no bus and there are no names, and it answers at `/org/dodotux/PreviewProvider`. When the socket is closed it is to end.
+- `Open(s content_type) → (u pages, a{sv} info)`: the first question of all. `info` may hold `locked` (`b`): the document has a password, and no
+  pages for us. Up to 100 000 pages.
+- `Sizes(u first, u count) → a(dd)`: width and height of the pages from `first` on, counted from 0, in points, as many as are asked for or as there are.
+- `Render(u page, u most_width, u most_height) → (h pixels, u width, u height, u stride)`: the page as large as it is in so many pixels,
+  in a memfd sealed against writing and shrinking; four bytes a pixel, blue, green, red and alpha on a little-endian machine, the
+  colours multiplied with alpha. 64 MiB at most.
+- It is asked one thing after another, and may refuse any with an error of D-Bus. The pages are pixels alone: no links, no text.
+- **Nothing is taken on its word**: the caller checks the numbers, the seals and how much is there before it shows anything.
+- **When it fails**: it crashes, does not answer within 10 s, answers nonsense or another number of pages than before. It is killed with all
+  that it has begun. That page says that it cannot be shown, and for the next one the plugin is started again; after the third time, and when
+  the document could not even be opened, there are the file's icon and properties. Each of these has a test with a plugin that misbehaves that way.
 - Video, sound and text are not part of the first version of the protocol (a stream of frames and text
   selection need another form); the preview window, itself a separate process, shows them.
+- Ours is `dodo-preview-pdf`, for PDF files. A package may leave it out (`-Dpdf=disabled`).
 
 ## Processes and what they read of a file
 
 | Process | What it does with the content of files | When it crashes |
 |---|---|---|
-| `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, pages from a plugin, the start of a text file, the file's properties | — |
+| `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, the start of a text file, the file's properties | — |
 | `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
 | `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them, in a sandbox where `bwrap` works; documents through plugins | the preview window closes; Banyan goes on |
-| a plugin (`dodo-preview-pdf`, …; *not in 0.1.0*) | opens the file by its descriptor and draws pages into memory; no window, no GTK; sets its own limits on CPU and memory | Banyan shows the icon and properties; the next file starts the plugin again |
+| a plugin (`dodo-preview-pdf`, …; *not in 0.1.0*) | looks into one document, in the sandbox of the thumbnailers, and draws its pages into memory; no window, no GTK | that page says so, or there are the icon and the properties |
 
 ## Settings and state
 
@@ -330,6 +336,9 @@ They are those all programs of the user share, the thumbnail specification of fr
   photo, and turns it as the camera was held; SIZE is 2560 at most, and a picture larger than 1024 pixels, which takes up to 40 MiB,
   is written without compression, for somebody waits for it. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
   one takes these files.
+- **PDF files have one of ours too**, `<libexecdir>/dodo-preview-pdf --thumbnail INPUT OUTPUT SIZE`, with its
+  `<datadir>/thumbnailers/dodo-preview-pdf.thumbnailer` (*not in 0.1.0*): the first page, on white, its longer side of SIZE pixels, 2560 at most. One with a password
+  has the icon of its type.
 - **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, and nothing to write
   to but memory of its own, which goes with it: what it has made is handed to Banyan, 8 MiB at most, or 25 of a picture for one place, and nothing is left in the
   folder for temporary files. The program is told no name but `file` and the ending; where the file is it

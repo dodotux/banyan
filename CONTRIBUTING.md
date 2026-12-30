@@ -13,6 +13,7 @@ repository holds no `debian/`.
 | `src/ui/` | widgets on that model; with `src/core/` shared with the desktop, which will live here too |
 | `src/manager/` | the program `banyan` |
 | `src/preview/` | the program `banyan-preview`, the window that shows one file |
+| `src/providers/` | preview plugins, a program of its own each: `dodo-preview-pdf`, the pages of PDF files |
 | `src/thumbnailer/` | the program `banyan-thumbnailer`, which makes the thumbnails of JPEG files |
 | `data/` | the desktop entries and the icon, the settings schema, the D-Bus interface of the preview |
 | `tests/` | the tests: `meson test` runs them on the build tree, `tools/ci-build.sh` again on the installed program |
@@ -20,8 +21,6 @@ repository holds no `debian/`.
 | `tools/` | `check-banyan.sh` and `release.sh` with their tests, `ci-build.sh`; the rest is the check core of Dodotux ([docs/checks.md](docs/checks.md)) |
 | `.githooks/`, `checks.conf`, `.core/source` | the hooks: the check core, pinned to its source, and this repository's own part (`pre-commit-repo`) |
 | `.github/workflows/` | CI: `lint.yml` (the core's checks and ours), `build.yml` (build and test on amd64 and arm64) |
-
-More directories come with the code: `src/providers/`.
 
 ## Before the first commit
 

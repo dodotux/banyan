@@ -29,8 +29,9 @@ sudo meson install -C build
 ```
 
 It needs GTK 4.16 or newer, meson 1.1 or newer and a C compiler. With libglycin 2 and GStreamer it has the window that
-Space opens, with libjpeg and libpng thumbnails of JPEG files of its own; meson leaves out what is missing unless
-it is asked for (`-Dpreview=enabled -Djpeg-thumbnailer=enabled`). Thumbnails are made only where `bwrap`
+Space opens, with libjpeg and libpng thumbnails of JPEG files of its own, with poppler (`poppler-glib`) the pages of PDF
+files; meson leaves out what is missing unless it is asked for
+(`-Dpreview=enabled -Djpeg-thumbnailer=enabled -Dpdf=enabled`). Thumbnails are made only where `bwrap`
 (bubblewrap) is installed, and without it that window shows icons in place of pictures. Sound and films need the
 base and good plugins of GStreamer.
 
