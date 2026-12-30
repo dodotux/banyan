@@ -10,8 +10,8 @@ It describes the first step, the viewer: browsing in columns, previews, rename a
 Banyan 1.0 any of it may change; a change that breaks a D-Bus interface of our own takes a new number
 in its name instead.
 
-**Not in 0.1.0**, and marked so below: `org.freedesktop.FileManager1`, preview plugins and with them the
-pages of documents, rename, and move to trash. That release changes none of the files it shows.
+**Not in 0.2.0**, and marked so below: `org.freedesktop.FileManager1`, rename, and move to trash. That release changes
+none of the files it shows.
 
 ## Package and command
 
@@ -36,13 +36,13 @@ pages of documents, rename, and move to trash. That release changes none of the 
 
 | Name | Owner | What |
 |---|---|---|
-| `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not in 0.1.0*) |
-| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not in 0.1.0*) |
+| `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not in 0.2.0*) |
+| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not in 0.2.0*) |
 | `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
 
 ### `org.freedesktop.FileManager1`
 
-*Not in 0.1.0.*
+*Not in 0.2.0.*
 
 The three methods of the freedesktop.org specification: `ShowFolders`, `ShowItems`,
 `ShowItemProperties`. In the first step `ShowItemProperties` does what `ShowItems` does: there is no
@@ -75,8 +75,6 @@ fits the other with little change.
 Callers: Banyan now; later the desktop and the file chooser.
 
 ### `org.dodotux.PreviewProvider1`: preview plugins
-
-*Not in 0.1.0: such a file is shown with its icon, name, type, size and time.*
 
 A plugin is a program without a window: it is given a file and returns its pages as pixels. The frame,
 the arrows and the paging are always drawn by our own code, in one look.
@@ -113,7 +111,7 @@ the arrows and the paging are always drawn by our own code, in one look.
 | `banyan` | **decodes nothing but thumbnails**, PNG files that are checked first (see "Thumbnails"). The preview pane shows what is ready: a thumbnail, the start of a text file, the file's properties | — |
 | `banyan-thumbnailer`, or another thumbnailer (`glycin-thumbnailer`, …) | makes the thumbnail of one file, in a sandbox, and exits | that file keeps the icon of its type |
 | `banyan-preview` | the frame, paging, the arrows; shows text, sound and video itself; pictures by `libglycin`, which has a program of its own read each of them, in a sandbox where `bwrap` works; documents through plugins | the preview window closes; Banyan goes on |
-| a plugin (`dodo-preview-pdf`, …; *not in 0.1.0*) | looks into one document, in the sandbox of the thumbnailers, and draws its pages into memory; no window, no GTK | that page says so, or there are the icon and the properties |
+| a plugin (`dodo-preview-pdf`, …) | looks into one document, in the sandbox of the thumbnailers, and draws its pages into memory; no window, no GTK | that page says so, or there are the icon and the properties |
 
 ## Settings and state
 
@@ -281,7 +279,7 @@ line for every key from the first day.
 
 ## The preview window
 
-- **One file, over the window that asked**: a picture, a text, a film, a document (*not in 0.1.0*), or else its icon with its name, type, size and the time of its last change; of a folder how
+- **One file, over the window that asked**: a picture, a text, a film, a document, or else its icon with its name, type, size and the time of its last change; of a folder how
   many files are in it. The settings for thumbnails do not matter here: who opens this window wants to see the file.
 - **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, its middle always at the same
   place, until the user gives it one by an edge: then it keeps that until it is closed. For the compositor the window has the largest size all the time; what is not
@@ -299,7 +297,7 @@ line for every key from the first day.
   has changed. One of more than 200 million pixels, which would take 800 MB or more to read, has its icon; a drawing has none of its own.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and of each line
   the first 16 KiB: the window says so. A file with the name of a sound or a film that is a text (`go.mod`, a list of songs) is shown as one.
-- **Documents** (*not in 0.1.0*) are what a preview plugin takes (see there), PDF files first. The pages stand one below the other, as wide as a text, those that are wider
+- **Documents** are what a preview plugin takes (see there), PDF files first. The pages stand one below the other, as wide as a text, those that are wider
   than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. One more than 2.5 times as high as wide is a roll: it is as wide as
   there is room for up to 1280 pixels there too, and Page Down goes on in it by a screen. The window comes with the first page. Which page it is
   stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 72 MiB
@@ -344,7 +342,7 @@ They are those all programs of the user share, the thumbnail specification of fr
   is written without compression, for somebody waits for it. A package may leave it out (`-Djpeg-thumbnailer=disabled`): then another
   one takes these files.
 - **PDF files have one of ours too**, `<libexecdir>/dodo-preview-pdf --thumbnail INPUT OUTPUT SIZE`, with its
-  `<datadir>/thumbnailers/dodo-preview-pdf.thumbnailer` (*not in 0.1.0*): the first page, on white, its longer side of SIZE pixels, 2560 at most. One with a password
+  `<datadir>/thumbnailers/dodo-preview-pdf.thumbnailer`: the first page, on white, its longer side of SIZE pixels, 2560 at most. One with a password
   has the icon of its type.
 - **In a sandbox** (`bwrap`): no net, no file of the user but that one, to read, and nothing to write
   to but memory of its own, which goes with it: what it has made is handed to Banyan, 8 MiB at most, or 25 of a picture for one place, and nothing is left in the
@@ -372,8 +370,8 @@ Only this table is promised in the first step.
 | Ctrl+0 | the size of them as at first |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application, without asking; the desktop portal asks for one when there is none |
-| F2 | rename (*not in 0.1.0*) |
-| Delete | move to the trash (*not in 0.1.0*) |
+| F2 | rename (*not in 0.2.0*) |
+| Delete | move to the trash (*not in 0.2.0*) |
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | F9 | show or hide the sidebar |
@@ -409,7 +407,7 @@ Only this table is promised in the first step.
 
 Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
 trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
-*Not in 0.1.0, which changes none of them.*
+*Not in 0.2.0, which changes none of them.*
 
 In the thumbnail cache it writes thumbnails (see "Thumbnails").
 

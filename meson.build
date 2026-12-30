@@ -10,7 +10,7 @@
 #   src/thumbnailer/  makes the thumbnails of JPEG files, a program of its own
 # core and ui see no header of the manager: each is given only the directories it may include.
 project('banyan', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 1.1',
   default_options: ['c_std=gnu11', 'warning_level=2', 'prefix=/usr'])

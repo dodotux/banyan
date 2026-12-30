@@ -5,9 +5,9 @@ folders in Miller columns, previews of files without opening them, and a toolbar
 It is written in C on plain GTK 4, light on memory, and keeps no process running once its last window
 is closed.
 
-**Status: an early release, 0.1.0.** You can look through folders in columns, as a list, as icons or in a gallery,
-see thumbnails and previews, open files with their applications and keep favorites. It does not copy, move,
-rename or delete files yet, so keep the file manager you have beside it; Banyan does not make itself the
+**Status: an early release, 0.2.0.** You can look through folders in columns, as a list, as icons or in a gallery,
+see thumbnails and previews, read PDF files, open files with their applications and keep favorites. It does not
+copy, move, rename or delete files yet, so keep the file manager you have beside it; Banyan does not make itself the
 default. [NEWS.md](NEWS.md) says what is there, [docs/interface.md](docs/interface.md) what it promises to the
 rest of the system.
 

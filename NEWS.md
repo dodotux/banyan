@@ -1,5 +1,25 @@
 # News
 
+## 0.2.0 - 2026-12-30
+
+Press Space on a PDF file and read it.
+
+- Space opens a PDF file with its pages one below the other. The wheel and the arrows scroll it, Page Up and Page Down
+  go from page to page, F shows a whole page on the whole screen.
+- PDF files have thumbnails: their first page, sharp in the preview pane and the gallery too.
+- Pictures, thumbnails and pages are sharp on a screen with a scale of 1.5 or 2.
+- Each document is read by a program of its own in a sandbox, with a limit for the memory it takes, so a broken file
+  cannot harm Banyan or your files.
+- Other programs can bring more kinds of documents: preview plugins (docs/interface.md).
+- The toolbar stands in groups, with free space beside the window's buttons to take the window by. The buttons of the
+  sidebar and the preview pane are now at the two ends of the status line. If you chose the toolbar's items yourself,
+  they stay as they are.
+- In a narrow preview window you can read the name of the file.
+- A new icon: a lagoon with a tree of sand.
+
+What it doesn't do yet: copy, move, rename and delete files, create folders, and search. In a document you cannot
+zoom, search or select text yet, and one with a password shows only its icon.
+
 ## 0.1.0 - 2026-12-29
 
 The first release: a file manager to look around with. It opens folders and shows what is in them, and changes
