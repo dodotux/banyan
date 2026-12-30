@@ -71,6 +71,19 @@ banyan_items_dup_tooltip (const BanyanItem *item)
   return g_strdup_printf ("%s (%s)", item->tooltip, key);
 }
 
+/* What every BUTTON has, whatever it does and wherever it stands. */
+void
+banyan_items_dress (const BanyanItem *item, GtkWidget *button)
+{
+  g_autofree char *tooltip = banyan_items_dup_tooltip (item);
+
+  gtk_widget_set_tooltip_text (button, tooltip);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, item->tooltip, -1);
+  /* A click leaves the keys with the files. */
+  gtk_widget_set_focus_on_click (button, FALSE);
+  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+}
+
 /* The keys work whether or not the item is in the toolbar. */
 void
 banyan_items_add_accels (GtkApplication *application)

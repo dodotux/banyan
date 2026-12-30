@@ -79,19 +79,6 @@ face_new (const BanyanItem *item, const char *style)
   return box;
 }
 
-/* What every button has, whatever it does. */
-static void
-button_finish (GtkWidget *button, const BanyanItem *item)
-{
-  g_autofree char *tooltip = banyan_items_dup_tooltip (item);
-
-  gtk_widget_set_tooltip_text (button, tooltip);
-  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, item->tooltip, -1);
-  /* A click leaves the keys with the files. */
-  gtk_widget_set_focus_on_click (button, FALSE);
-  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
-}
-
 /* One choice, so one thing to look at: a button for each view, on a common ground. */
 static GtkWidget *
 views_new (const char *style)
@@ -108,7 +95,7 @@ views_new (const char *style)
       gtk_button_set_child (GTK_BUTTON (button), face_new (view, style));
       gtk_actionable_set_action_target (GTK_ACTIONABLE (button), "s", view->name);
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), view->action);
-      button_finish (button, view);
+      banyan_items_dress (view, button);
       gtk_box_append (GTK_BOX (box), button);
     }
   return box;
@@ -144,7 +131,7 @@ item_new (BanyanToolbar *self, const BanyanItem *item, const char *style)
       gtk_actionable_set_action_name (GTK_ACTIONABLE (widget), item->action);
       break;
     }
-  button_finish (widget, item);
+  banyan_items_dress (item, widget);
   return widget;
 }
 

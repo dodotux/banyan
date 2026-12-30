@@ -32,6 +32,7 @@ typedef struct
 const BanyanItem *banyan_items_find (const char *name);
 const BanyanItem *banyan_items_get_view (guint i);
 char *banyan_items_dup_tooltip (const BanyanItem *item);
+void banyan_items_dress (const BanyanItem *item, GtkWidget *button);
 void banyan_items_add_accels (GtkApplication *application);
 
 G_END_DECLS

@@ -124,7 +124,7 @@ line for every key from the first day.
   | `preview-pane` | `b`, `false` | the preview pane is shown beside the files, in windows with room for it |
   | `thumbnails` | enum `never`, `local`, `always`; `local` | which files are shown with a thumbnail: none, those on the disks of this computer, all |
   | `view` | enum `icons`, `list`, `columns`, `gallery`; `columns` | the view a new window begins with: the one chosen last in any window. Those that are open keep their own |
-  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options', 'preview']` | the toolbar's items, in order (below) |
+  | `toolbar-items` | `as`, `['back', 'forward', 'path', 'views', 'view-options']` | the toolbar's items, in order (below) |
   | `toolbar-style` | enum `icons`, `text`, `both`; `icons` | how a toolbar button is shown |
   | `sidebar` | `b`, `true` | the sidebar is shown |
   | `sidebar-sections` | `as`, `['places', 'favorites', 'devices']` | the sections of the sidebar, in order; one that is not named is not shown |
@@ -185,7 +185,7 @@ line for every key from the first day.
 
 - **It draws its own frame**: the toolbar stands where a title bar would. Its empty parts move the window and
   a double click there maximizes it; the buttons of the window stand where the setting of GTK
-  (`gtk-decoration-layout`) puts them. The title, which a panel or a dock shows, is the name of the open folder.
+  (`gtk-decoration-layout`) puts them, and between them and the toolbar's items 32 pixels are left free to take the window by. The title, which a panel or a dock shows, is the name of the open folder.
 - **A window begins as large** as the one that was given a size last, whether that is open still or not, and
   maximized if that was; the first of all has 1140 by 720. Where on the screen it stands is up to the compositor.
 - **A disk goes by its name** in the title, the path and the headings of the columns, as in the sidebar: the folder it
@@ -264,7 +264,9 @@ line for every key from the first day.
   way down to 190, then it has its icons alone, under 1050 with the usual widths, and then the pane is 230 at least.
   A window under 874 has no room for it: there it lies over the files when it is asked for, in that window
   alone, while they can be used on. While it is not seen it asks and keeps nothing.
-- **The status line** tells of the active column how many files it shows and how many are selected, and the
+- **The status line** has all the width of the window, below the panels too. At its left end is the button of the sidebar, at its
+  right end that of the preview pane: each stays down while its panel is seen, and stands still when that comes or goes. It
+  tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
 - Any theme will do. The colours a theme does not name are made from those every GTK theme has.

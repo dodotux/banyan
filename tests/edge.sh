@@ -6,7 +6,8 @@
 # own (tests/session.sh), with a mouse that holds its button (tests/pointer.c), and what banyan did read from its
 # debug lines. Its edge is dragged between the least and the most, to its icons and back; a double click undoes
 # that; a narrow window only borrows the width; it is kept for other windows and the next time, and a file that
-# makes no sense or cannot be written harms nothing. The same of the pane, beside the files and over them.
+# makes no sense or cannot be written harms nothing. The same of the pane, beside the files and over them. The buttons
+# of both in the status line, which stay under the pointer; and the free place beside the buttons of the window.
 #
 # Not seen here: how it looks, and the pointer over the edge.
 #
@@ -167,6 +168,26 @@ once "they stand still as well, and are laid out once" "in a row"
 drag 480 679; ctrl 3; sleep 0.4
 from_here; gsettings set org.dodotux.banyan preview-pane false
 expect "without it the sidebar has its names" "panels stand: 190 0 0"
+
+# The buttons at the ends of the status line, by the mouse: the window goes to 960, 600, and the line is 26 high.
+for x in 20 940; do
+	[ "$x" = 20 ] && gone="0 0 0" back="190 0 0" || gone="44 280 0" back="190 0 0"
+	from_here; hand to $x 586 wait 60 down up
+	expect "a click at $x in the status line" "panels stand: $gone"
+	from_here; hand down up
+	expect "and another one, with the pointer where it was" "panels stand: $back"
+done
+from_here; hand to 190 586 wait 60 down wait 60 to 300 586 wait 60 up wait 100; sleep 0.2
+refuse "below the sidebar there is no edge to drag" "sidebar is"
+# Nothing is beside the buttons of the window, which take 135 in GTK's own theme: that place moves it, by 60 and 40.
+free=808
+from_here; hand to $free 17 wait 60 down wait 60 to $((free + 60)) 57 wait 60 up wait 100 to 80 626 wait 60 down up
+expect "the free place beside the buttons of the window moves it" "panels stand: 0 0 0"
+from_here; hand down up; expect "with all that is in it" "panels stand: 190 0 0"
+super 1; sleep 0.4
+from_here; hand to 962 602 wait 60 down wait 60 to 1062 602 wait 100 up wait 100
+expect "the corner beside a button is still one to drag" "room 868:"
+super 1; sleep 0.4
 
 # The other window stands at 300, 110.
 "$bin"; sleep 0.8; super 2; sleep 0.4

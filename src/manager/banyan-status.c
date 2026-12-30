@@ -3,12 +3,15 @@
 /*
  * The line at the foot of the window: how many files the active column shows, how many of them are
  * selected, and the free space of the disk the open folder is on. That is asked of the disk when another
- * folder is opened and when the user comes back to the window; nothing runs in between.
+ * folder is opened and when the user comes back to the window; nothing runs in between. At its ends are the buttons
+ * of the two panels, each on the side where its panel is: the line has all the width of the window, so they stand
+ * still when a panel comes or goes.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #include "banyan-status.h"
 #include "banyan-folder.h"
+#include "banyan-items.h"
 
 struct _BanyanStatus
 {
@@ -152,6 +155,24 @@ part_new (void)
   return label;
 }
 
+/* The button of the panel NAME, beside LABEL, which has all the room that is left. */
+static GtkWidget *
+end_new (const char *name, GtkWidget *label, GtkAlign side)
+{
+  const BanyanItem *item = banyan_items_find (name);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), *button = gtk_toggle_button_new ();
+
+  gtk_button_set_icon_name (GTK_BUTTON (button), item->icon);
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (button), item->action);
+  banyan_items_dress (item, button);
+  gtk_box_append (GTK_BOX (box), label);
+  if (side == GTK_ALIGN_START)
+    gtk_box_prepend (GTK_BOX (box), button);
+  else
+    gtk_box_append (GTK_BOX (box), button);
+  return box;
+}
+
 static void
 banyan_status_init (BanyanStatus *self)
 {
@@ -159,9 +180,9 @@ banyan_status_init (BanyanStatus *self)
   self->selected = part_new ();
   self->free = part_new ();
   self->box = gtk_center_box_new ();
-  gtk_center_box_set_start_widget (GTK_CENTER_BOX (self->box), self->items);
+  gtk_center_box_set_start_widget (GTK_CENTER_BOX (self->box), end_new ("sidebar", self->items, GTK_ALIGN_START));
   gtk_center_box_set_center_widget (GTK_CENTER_BOX (self->box), self->selected);
-  gtk_center_box_set_end_widget (GTK_CENTER_BOX (self->box), self->free);
+  gtk_center_box_set_end_widget (GTK_CENTER_BOX (self->box), end_new ("preview", self->free, GTK_ALIGN_END));
   gtk_widget_set_parent (self->box, GTK_WIDGET (self));
 }
 

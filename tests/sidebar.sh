@@ -125,7 +125,7 @@ from_here; wlrctl pointer click right
 expect "and has the menu of the sections" "sidebar menu of 'all'"
 key Escape; sleep 0.2
 gsettings reset org.dodotux.banyan sidebar-sections; gsettings reset org.dodotux.banyan sidebar-devices; sleep 0.3
-point 60 580; from_here; wlrctl pointer click right
+point 60 560; from_here; wlrctl pointer click right
 expect "beside the rows there is a menu of the sections" "sidebar menu of 'all'"
 sleep 0.3; from_here; key Tab space
 expect "which hides one" "Downloads [devices]"

@@ -108,11 +108,12 @@ test_slide (void)
   g_assert_cmpuint (widths->len, >, 3);
   for (guint i = 1; i < widths->len; i++)
     g_assert_cmpint (g_array_index (widths, int, i), <, g_array_index (widths, int, i - 1));
-  assert_place (sidebar, 0, 0, 190, h);
+  assert_place (sidebar, 0, 0, 190, h - 26);
   assert_place (bar, 190, 0, whole - 190, 33);
   assert_place (middle, 190, 33, whole - 450, h - 33 - 26);
   assert_place (preview, whole - 260, 33, 260, h - 33 - 26);
-  assert_place (status, 190, h - 26, whole - 190, 26);
+  /* Its buttons stand still when a panel comes. */
+  assert_place (status, 0, h - 26, whole, 26);
 
   before = layouts;
   run (300);

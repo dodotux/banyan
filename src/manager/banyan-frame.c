@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (C) 2026 The Dodotux authors */
 /*
- * Where the parts of the window stand: the sidebar over the whole height, right of it the toolbar, the
- * middle with the preview pane, and the status line. How the width is shared: banyan-room.c.
+ * Where the parts of the window stand: the status line below all of it, above that the sidebar, and right of it the
+ * toolbar and the middle with the preview pane. How the width is shared: banyan-room.c.
  *
  * A panel that comes, goes or is given another width does so in 200 ms, slower towards the end. Nothing runs
  * after that, and with GTK's animations off it happens at once. One that only follows the edge of the window is
@@ -96,7 +96,7 @@ banyan_frame_measure (GtkWidget *widget, GtkOrientation orientation, int for_siz
   least (self->preview, orientation, 0);
   if (orientation == GTK_ORIENTATION_HORIZONTAL)
     /* The names of the sidebar go before the window has to stay wide for them. */
-    *minimum = *natural = MAX (WIDTH_MIN, MAX (bar, MAX (middle, status)) + (self->panels.sidebar > 0 ? BANYAN_SIDEBAR_ICONS : 0));
+    *minimum = *natural = MAX (WIDTH_MIN, MAX (status, MAX (bar, middle) + (self->panels.sidebar > 0 ? BANYAN_SIDEBAR_ICONS : 0)));
   else
     *minimum = *natural = MAX (HEIGHT_MIN, MAX (bar, BAR_HEIGHT) + middle + MAX (status, STATUS_HEIGHT));
 }
@@ -172,8 +172,7 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
   BanyanFrame *self = BANYAN_FRAME (widget);
   int bar = least (self->bar, GTK_ORIENTATION_VERTICAL, BAR_HEIGHT);
   int status = least (self->status, GTK_ORIENTATION_VERTICAL, STATUS_HEIGHT);
-  int right = MAX (least (self->middle, GTK_ORIENTATION_HORIZONTAL, 0),
-                   MAX (least (self->bar, GTK_ORIENTATION_HORIZONTAL, 0), least (self->status, GTK_ORIENTATION_HORIZONTAL, 0)));
+  int right = MAX (least (self->middle, GTK_ORIENTATION_HORIZONTAL, 0), least (self->bar, GTK_ORIENTATION_HORIZONTAL, 0));
   int body = height - bar - status, side, beside, shown;
   BanyanRoom to;
 
@@ -200,12 +199,12 @@ banyan_frame_size_allocate (GtkWidget *widget, int width, int height, int baseli
   g_signal_emit (self, signals[HOLD], 0, self->held != EDGE_NONE ? self->held_middle : 0, self->held != EDGE_NONE ? self->held_side - side : 0);
   place (self->bar, side, 0, width - side, bar);
   place (self->middle, side, bar, width - side - self->now.preview, body);
-  place (self->status, side, height - status, width - side, status);
+  place (self->status, 0, height - status, width, status);
   if (self->sidebar != NULL)
     {
       gtk_widget_set_child_visible (self->sidebar, side > 0);
       if (side > 0)
-        place (self->sidebar, 0, 0, MAX (side, least (self->sidebar, GTK_ORIENTATION_HORIZONTAL, 0)), height);
+        place (self->sidebar, 0, 0, MAX (side, least (self->sidebar, GTK_ORIENTATION_HORIZONTAL, 0)), height - status);
     }
   if (self->preview != NULL)
     {
@@ -234,7 +233,8 @@ edge_at (BanyanFrame *self, double x, double y)
   double before = x - (gtk_widget_get_width (GTK_WIDGET (self)) - preview_width (self));
   graphene_rect_t body;
 
-  if (self->done < 1)
+  /* Below the panels is the status line, whose buttons are not to be taken for an edge. */
+  if (self->done < 1 || (gtk_widget_compute_bounds (self->status, GTK_WIDGET (self), &body) && y >= body.origin.y))
     return EDGE_NONE;
   /* Where there is no room for names it has nowhere to go. */
   if (self->now.sidebar > 0 && self->to.sidebar_most >= BANYAN_SIDEBAR_MIN && ABS (x - self->now.sidebar) <= EDGE_REACH)
