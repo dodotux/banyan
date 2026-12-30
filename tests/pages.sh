@@ -42,7 +42,7 @@ printf 'no plugin \000' >"$h/f/other.mobi"
 # Six pages, and no list of where they are in the file: poppler finds them all the same.
 {
 	printf '%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 6 /Kids [3 0 R 3 0 R 3 0 R 3 0 R 3 0 R 3 0 R] >>\nendobj\n'
-	printf '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%%%EOF\n\000'
+	printf '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 360] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%%%EOF\n\000'
 } >"$h/f/slides.pdf"
 # shellcheck source=tests/preview-service.sh
 . "$here/preview-service.sh"
@@ -174,11 +174,12 @@ is_gone "and killed" "$its"
 
 show slides.pdf
 expect "a PDF file by the real plugin" "plugin has 6 pages open" "pages of 'slides.pdf'"
-expect "slides are seen as large as there is room for" "window of 1088 by 633" "page 2 has 1056 by 528"
+expect "slides are seen as large as there is room for" "window of 1050 by 633" "page 2 has 1018 by 573"
 # On the largest screen two of them are more than half of what all may take.
 wlr-randr --output HEADLESS-1 --custom-mode 3840x2160; sleep 0.4
-from_here; key f; expect "on a screen of 4K" "on the whole screen" "page 1 has 2896 by 1448"
-key Next; sleep 0.3; from_here; key Down Down Down; sleep 1.5
+from_here; key f; expect "on a screen of 4K" "on the whole screen" "page 1 has 3797 by 2136"
+from_here; key Next; expect "the next one is ready, in place of the one before" "page 3 has 3797 by 2136"
+from_here; key Down Down Down; sleep 1.5
 n=$(tail -n "+$((mark + 1))" "$w/out" | grep -c 'page [0-9]* has')
 [ "$n" -le 3 ] && echo "PASS no page goes and comes again without end" >>"$w/results" || fail "no page goes and comes again without end: $n in a second"
 key Escape; wlr-randr --output HEADLESS-1 --custom-mode 1280x720; sleep 0.4

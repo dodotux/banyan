@@ -299,7 +299,7 @@ line for every key from the first day.
   the first 16 KiB: the window says so. A file with the name of a sound or a film that is a text (`go.mod`, a list of songs) is shown as one.
 - **Documents** (*not in 0.1.0*) are what a preview plugin takes (see there), PDF files first. The pages stand one below the other, as wide as a text, those that are wider
   than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. The window comes with the first page. Which page it is
-  stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 48 MiB
+  stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 72 MiB
   at most. A document with a password has its icon, and says so.
 - **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What
   can be played is what the GStreamer of the system can, from the file itself: a film that is somewhere else, or a list of addresses, is not played,

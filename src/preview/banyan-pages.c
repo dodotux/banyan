@@ -7,7 +7,7 @@
  *
  * Only those in sight have a picture, and one before and one after them, so that a document of a thousand pages takes what one of ten does. They are
  * asked for one at a time, first those in sight; what passes by while one scrolls fast is not asked for, but for the one that is just drawn.
- * Where those in sight take so much that there is no room for the others, these wait until they are seen.
+ * Where there is no room for all of them the one before goes for the one after, and what is still too much waits until it is seen.
  * When the place gets another size they are stretched until it has kept that for FIT_MSEC, and drawn anew then.
  *
  * How large the pages are is known in parts: until then a page is taken to be as large as the first. What one looks at stays where it is when that
@@ -24,9 +24,10 @@
 /* A page is no wider, so that a line can be read, nor so many times as high as wide. */
 #define MOST_WIDTH 1280
 #define MOST_SHAPE 2.5
-/* All pictures together, and one alone: a page that would take more has fewer pixels. */
-#define MOST_BYTES (48 * 1024 * 1024)
-#define MOST_OF_PAGE (16 * 1024 * 1024)
+/* All pictures together, and one alone: a page that would take more has fewer pixels. On a screen of 3840 by 2160 a slide has 31 MiB, and so has the next
+ * one. */
+#define MOST_BYTES (72 * 1024 * 1024)
+#define MOST_OF_PAGE (32 * 1024 * 1024)
 #define FIT_MSEC 150
 /* A picture is made anew where it has another size than its place by more than that. */
 #define NEAR_ENOUGH 0.01
@@ -388,6 +389,22 @@ sizes_came (GObject *source, GAsyncResult *result, gpointer data)
   gtk_widget_queue_allocate (GTK_WIDGET (self));
 }
 
+/* The page before those that are seen goes where that makes room for the one after them, and only there: it would be asked for again. */
+static void
+pages_make_room (BanyanPages *self)
+{
+  Sheet *before = self->first > 0 ? pages_get_sheet (self, self->first - 1) : NULL;
+  gsize all = pages_get_bytes (self), needs;
+  int wide, high;
+
+  if (before == NULL || before->texture == NULL || pages_get_sheet (self, self->last + 1) != NULL)
+    return;
+  wide = pages_get_pixels (self, self->last + 1, &high);
+  needs = 4 * (gsize) wide * (gsize) high;
+  if (all + needs > MOST_BYTES && all - texture_bytes (before->texture) + needs <= MOST_BYTES)
+    g_ptr_array_remove_fast (self->sheets, before);
+}
+
 /* Whether something is to be asked about that page; if so it is. */
 static gboolean
 pages_ask_about (BanyanPages *self, guint number)
@@ -425,8 +442,12 @@ pages_ask (BanyanPages *self)
   for (guint i = self->first; i <= self->last; i++)
     if (pages_ask_about (self, i))
       return;
-  if (self->last + 1 < self->n && pages_ask_about (self, self->last + 1))
-    return;
+  if (self->last + 1 < self->n)
+    {
+      pages_make_room (self);
+      if (pages_ask_about (self, self->last + 1))
+        return;
+    }
   if (self->first > 0)
     pages_ask_about (self, self->first - 1);
 }
