@@ -241,7 +241,7 @@ expect "it is closed" "visible no"
 is_gone "and its plugin with it" "$its"
 sleep 0.3; show wide.png; expect "a picture, for a window" "picture of 'wide.png'"; sleep 0.3
 show slow-sizes.epub; expect "one that takes its time" "plugin has 3 pages open"
-from_here; key space
+from_here; echo close >&3
 expect "is closed before it has told of its pages, and nobody is asked for a window that is gone" "visible no"
 sleep 0.6; show good.epub; expect "once more" "page 2 has"
 its=$(plugin)
