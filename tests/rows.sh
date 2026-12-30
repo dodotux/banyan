@@ -85,8 +85,9 @@ mkdir "$h/way"; ln -s ../one "$h/way/lnk.slowstat"; printf 'b No u3 refused /x\n
 expect "a disk that never answers" "[devices] System% No! Mute!"
 go "~/way"; expect "a link that takes its time" "folder 'way' ready"
 sleep 0.3; from_here; type "lnk"; expect "is selected" "selected 'lnk.slowstat'"
+# It may open while the message is still looked for: what was said since the click counts.
 visit Mute; expect "and then a disk is asked for" "message 'Connecting"
-from_here; expect "the link opens" "path 'Home/way/lnk.slowstat'"
+expect "the link opens" "path 'Home/way/lnk.slowstat'"
 sleep 0.3; refuse "and the disk is still waited for" "message gone"
 visit one; expect "until something else is" "message gone"
 rm -r "$h/way"; printf 'b No u3 refused /x\n' >"$FAKE_DISKS"
