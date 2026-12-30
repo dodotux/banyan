@@ -171,11 +171,16 @@ echo "release: the runs of $tag are green"
 
 main=$(git ls-remote --heads "$remote" refs/heads/main) || stopped "cannot ask $remote for main: $tag is published; $again to finish"
 main=${main%%"	"*}
-if [ -n "$main" ] && ! git merge-base --is-ancestor "$main" "$sha" 2>/dev/null; then
+# A version after this one is released already: main holds this one, and stays where it is.
+past=
+if [ -n "$main" ] && [ "$main" != "$sha" ] && git fetch -q --no-tags "$remote" refs/heads/main 2>/dev/null &&
+	git merge-base --is-ancestor "$sha" FETCH_HEAD 2>/dev/null; then
+	past=1
+elif [ -n "$main" ] && ! git merge-base --is-ancestor "$main" "$sha" 2>/dev/null; then
 	stopped "main ($(printf '%.12s' "$main")) is not behind $short any more: $tag is published, no release is made; $again once main is behind it"
 fi
 # Fast-forward only, never forced; a main already there stays as it is.
-git push -q "$remote" "$sha:refs/heads/main" ||
+[ -n "$past" ] || git push -q "$remote" "$sha:refs/heads/main" ||
 	stopped "main could not move to $short (above): $tag is published, no release is made; $again to finish"
 
 # A release an earlier run made: whole, or to be removed and made again.
@@ -187,6 +192,9 @@ if had=$($limit gh release view "$tag" -R "$repo" --json isDraft,assets \
 	echo "release: Banyan $version is released already, with $asset"
 	exit 0
 fi
+# Made now it would be called the latest.
+[ -z "$past" ] ||
+	stopped "main is past $short already, and GitHub has no release of $tag: release the next version"
 url=https://github.com/$repo/archive/refs/tags/$tag.tar.gz
 curl -fsSL --proto =https --connect-timeout 60 --speed-limit 1024 --speed-time 60 -o "$work/archive" "$url" ||
 	stopped "cannot fetch $url: main is at $short, no release is made; $again to finish"

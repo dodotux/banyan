@@ -298,6 +298,12 @@ fresh; tagged; git -C "$c" tag -a v0.4.0 -m "another" "$dev"; release 0.4.0
 expect "a tag in this clone that is not the one on the remote: refused" 1 "is not the one on origin" kept pushed none
 fresh; tagged; git -C "$work/remote.git" update-ref refs/heads/main "$dev"; had=$whole; release 0.4.0
 expect "released already, whole: says so, makes nothing" 0 "released already" moved pushed none
+fresh; tagged; later=$(git -C "$c" commit-tree -p "$dev" -m "chore: go on" "$dev^{tree}")
+git -C "$c" push -q origin "$later:refs/heads/main"; had=$whole; release 0.4.0
+expect "released already, and main further on: says so, makes nothing" 0 "released already" skip pushed none
+if [ "$(remote_main)" = "$later" ]; then ok "main stays further on"; else bad "main stays further on"; fi
+fresh; tagged; git -C "$c" push -q origin "$later:refs/heads/main"; release 0.4.0
+expect "main further on and no release of the tag: none is made, for it would be the latest" 3 "is past" skip pushed none
 fresh; had=$draft; release 0.4.0
 expect "a release of the tag that is not whole: stops, says to remove it and run again" 3 "gh release delete v0.4.0" moved pushed none
 fresh; archive=$work/archive-older.tar.gz; release 0.4.0
