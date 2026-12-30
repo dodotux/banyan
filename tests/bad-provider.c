@@ -207,6 +207,8 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
     }
   if (is ("slow"))
     usleep (200000);
+  if (is ("brief"))
+    usleep (60000);
   /* Larger than it was asked for, and all there. */
   width += is ("wide");
   height += is ("high");
@@ -246,7 +248,7 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
   if (is ("file"))
     fd = open ("/usr/bin/env", O_RDONLY);
   if (is ("empty"))
-    width = 0;
+    width = 0, stride = 64;
   if (is ("short-rows"))
     stride -= 4;
   if (is ("odd-rows"))

@@ -506,7 +506,7 @@ pages_ask_about (BanyanPages *self, guint number)
 static void
 pages_ask (BanyanPages *self)
 {
-  if (self->asks || self->width < 1 || self->turned || !gtk_widget_get_mapped (GTK_WIDGET (self)))
+  if (self->asks || self->width < 1 || !gtk_widget_get_mapped (GTK_WIDGET (self)))
     return;
   for (guint i = self->first; i <= self->last; i++)
     if (pages_ask_about (self, i))
@@ -824,7 +824,7 @@ banyan_pages_set_whole (BanyanPages *self, gboolean whole)
   self->whole = whole;
   if (self->width < 1)
     return;
-  /* The place gets its new size after that, and nothing is asked for until it has it. It is the page one reads that is seen then. */
+  /* The place gets its new size after that, and what is seen is not drawn anew until it has it. It is the page one reads that is seen then. */
   if (!self->turned)
     self->kept = self->now;
   self->turned = TRUE;

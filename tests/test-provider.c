@@ -500,6 +500,19 @@ test_fell_alone (void)
   shut (g_steal_pointer (&provider));
 }
 
+/* More than any page may take, whoever asks for it. */
+static void
+test_large (void)
+{
+  BanyanProvider *provider = opened ("good");
+  g_auto (Got) got = { 0 };
+
+  banyan_provider_render (provider, 0, 4100, 4100, NULL, page_came, &got);
+  wait_for (&got);
+  g_assert_error (got.error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_FELL);
+  shut (provider);
+}
+
 /* It says more than it was asked for, when nobody asks it anything. */
 static void
 test_loud (gconstpointer does)
@@ -685,6 +698,7 @@ main (int argc, char **argv)
       ADD ("no-sizes", no_sizes, test_no_sizes);
       ADD ("closed", closed, test_closed);
       ADD ("loud", loud, test_loud);
+      g_test_add_func ("/provider/large", test_large);
       g_test_add_func ("/provider/pass", test_pass);
       g_test_add_func ("/provider/held", test_held);
     }

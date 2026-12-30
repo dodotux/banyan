@@ -22,6 +22,7 @@ bad_provider=$(full "$5")
 preview_pdf=$(full "$6")
 export ask hand
 me=pages.sh
+also=wlrctl
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tests/session.sh
 . "$here/session.sh"
@@ -37,7 +38,7 @@ h=$work/home
 mkdir -p "$h/f"
 "$new_png" "$h/f/wide.png" 400 250 || { echo "pages.sh: cannot make a picture" >&2; exit 2; }
 # The zero says that it is no text.
-for does in good long locked silent-open crash-open crash-page refuse-page silent-page slow cover long-crash long-silent crash-first low roll; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
+for does in good brief long locked silent-open crash-open crash-page refuse-page silent-page slow cover long-crash long-silent crash-first low roll; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
 printf 'no plugin \000' >"$h/f/other.mobi"
 # Six pages, and no list of where they are in the file: poppler finds them all the same.
 {
@@ -110,6 +111,9 @@ from_here; key Home Next
 expect "at the beginning of a page" "pages scrolled to 1254"
 sleep 0.3; from_here; key f
 expect "on the whole screen it is still that, and nothing of the one before" "on the whole screen" "pages stay at 708" "page 2 has 466 by 696"
+key Escape; sleep 0.4
+from_here; key Down Down; sleep 0.2; from_here; key f
+expect "from the midst of a page it is all of that one" "on the whole screen" "pages stay at 708"
 key Escape; sleep 0.4; key Home; sleep 0.3
 from_here; key f
 expect "on the whole screen a page is seen as a whole" "on the whole screen" "page 1 has 464 by 696"
@@ -194,8 +198,8 @@ sleep 0.5; refuse "the last one stays" "pages of"
 # Where the machine is slow a plugin is not there in time: it is enough that it comes once.
 seen=
 for i in 1 2 3 4 5 6 7 8 9 10; do
-	from_here; echo "show file://$f/good.epub" >&3; sleep 0.02; echo "show file://$f/silent-open.epub" >&3; sleep 0.6
-	if tail -n "+$((mark + 1))" "$w/out" | grep -q "pages of 'good.epub'"; then seen=yes; break; fi
+	from_here; echo "show file://$f/brief.epub" >&3; sleep 0.02; echo "show file://$f/silent-open.epub" >&3; sleep 0.6
+	if tail -n "+$((mark + 1))" "$w/out" | grep -q "pages of 'brief.epub'"; then seen=yes; break; fi
 done
 [ -n "$seen" ] && echo "PASS one that passes by is seen when it is there soon" >>"$w/results" || fail "one that passes by is seen when it is there soon"
 show good.epub; expect "one that hangs does not hold up the next" "pages of 'good.epub'"
@@ -227,6 +231,8 @@ n=$(tail -n "+$((mark + 1))" "$w/out" | grep -c 'page [0-9]* has')
 key Escape; wlr-randr --output HEADLESS-1 --custom-mode 1280x720; sleep 0.4
 show good.epub; expect "a good one" "page 2 has"
 its=$(plugin)
+key Next; sleep 0.2; from_here; wlrctl toplevel maximize app_id:org.dodotux.Preview
+expect "in a wider place the page still begins at the edge" "pages stay at 1884"
 from_here; key space
 expect "it is closed" "visible no"
 is_gone "and its plugin with it" "$its"
