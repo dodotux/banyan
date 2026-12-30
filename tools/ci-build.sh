@@ -72,6 +72,6 @@ ONE
 	echo "--- the budget"
 	sh /src/tests/budget.sh /usr/bin/banyan /tmp/build/tests/budget-empty /tmp/build/tests/budget-stall \
 		/tmp/build/tests/libin-use.so /tmp/build/tests/new-png
-	sh /src/tests/budget-space.sh /usr/bin/banyan /usr/libexec/banyan-preview /tmp/build/tests/new-png
+	sh /src/tests/budget-space.sh /usr/bin/banyan /usr/libexec/banyan-preview /tmp/build/tests/new-png /usr/libexec/dodo-preview-pdf
 '
 echo "ci-build: built and tested"
