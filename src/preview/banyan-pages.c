@@ -7,6 +7,7 @@
  *
  * Only those in sight have a picture, and one before and one after them, so that a document of a thousand pages takes what one of ten does. They are
  * asked for one at a time, first those in sight; what passes by while one scrolls fast is not asked for, but for the one that is just drawn.
+ * Where those in sight take so much that there is no room for the others, these wait until they are seen.
  * When the place gets another size they are stretched until it has kept that for FIT_MSEC, and drawn anew then.
  *
  * How large the pages are is known in parts: until then a page is taken to be as large as the first. What one looks at stays where it is when that
@@ -207,17 +208,26 @@ pages_get_distance (BanyanPages *self, guint number)
   return number < self->first ? self->first - number : number > self->last ? number - self->last : 0;
 }
 
+static gsize
+pages_get_bytes (BanyanPages *self)
+{
+  gsize bytes = 0;
+
+  for (guint i = 0; i < self->sheets->len; i++)
+    bytes += texture_bytes (((Sheet *) self->sheets->pdata[i])->texture);
+  return bytes;
+}
+
 /* Those that are neither seen nor next to it go, and, where it is still too much, the others that are not seen. */
 static void
 pages_tidy (BanyanPages *self)
 {
-  gsize bytes = 0;
+  gsize bytes;
 
   for (guint i = self->sheets->len; i > 0; i--)
     if (pages_get_distance (self, ((Sheet *) self->sheets->pdata[i - 1])->number) > 1)
       g_ptr_array_remove_index_fast (self->sheets, i - 1);
-  for (guint i = 0; i < self->sheets->len; i++)
-    bytes += texture_bytes (((Sheet *) self->sheets->pdata[i])->texture);
+  bytes = pages_get_bytes (self);
   for (guint i = self->sheets->len; i > 0 && bytes > MOST_BYTES; i--)
     {
       Sheet *sheet = self->sheets->pdata[i - 1];
@@ -395,6 +405,9 @@ pages_ask_about (BanyanPages *self, guint number)
   pixels = pages_get_pixels (self, number, &high);
   if (sheet != NULL && (sheet->bad || ABS (sheet->pixels - pixels) <= pixels * NEAR_ENOUGH || (sheet->texture != NULL && self->fit_id != 0)))
     return FALSE;
+  /* One that is not seen would go again at once where there is no room for it, and be asked for again, for ever. */
+  if (pages_get_distance (self, number) > 0 && pages_get_bytes (self) + 4 * (gsize) pixels * (gsize) high > MOST_BYTES)
+    return FALSE;
   sheet = pages_add_sheet (self, number);
   sheet->pixels = pixels;
   self->asks = TRUE;
@@ -496,10 +509,10 @@ banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseli
 
   if (another || self->stale)
     {
-      /* What is at the upper edge stays there. */
-      guint at = self->width > 0 ? pages_find (self, value) : 0;
+      /* What is at the upper edge stays there; reckoned from below the gap, so that a page that begins there still does. */
+      guint at = self->width > 0 ? pages_find (self, value + BANYAN_PAGES_GAP) : 0;
       double top = pages_get_top (self, at), length = pages_get_top (self, at + 1) - top;
-      double part = length > 0 ? (value - top) / length : 0;
+      double part = length > 0 ? (value + BANYAN_PAGES_GAP - top) / length : 0;
       gboolean moved = value > 0 && length > 0;
 
       if (another && self->sheets->len > 0)
@@ -513,7 +526,10 @@ banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseli
       self->stale = FALSE;
       pages_reckon (self);
       if (moved)
-        value = pages_get_top (self, at) + part * (pages_get_top (self, at + 1) - pages_get_top (self, at));
+        {
+          value = pages_get_top (self, at) - BANYAN_PAGES_GAP + part * (pages_get_top (self, at + 1) - pages_get_top (self, at));
+          g_debug ("pages stay at %d", (int) (value + 0.5));
+        }
     }
   self->allocates = TRUE;
   if (self->down != NULL)

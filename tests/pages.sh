@@ -37,11 +37,11 @@ h=$work/home
 mkdir -p "$h/f"
 "$new_png" "$h/f/wide.png" 400 250 || { echo "pages.sh: cannot make a picture" >&2; exit 2; }
 # The zero says that it is no text.
-for does in good long locked crash-open crash-page refuse-page silent-page slow; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
+for does in good long locked silent-open crash-open crash-page refuse-page silent-page slow; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
 printf 'no plugin \000' >"$h/f/other.mobi"
-# Three pages, and no list of where they are in the file: poppler finds them all the same.
+# Six pages, and no list of where they are in the file: poppler finds them all the same.
 {
-	printf '%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 3 /Kids [3 0 R 3 0 R 3 0 R] >>\nendobj\n'
+	printf '%%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 6 /Kids [3 0 R 3 0 R 3 0 R 3 0 R 3 0 R 3 0 R] >>\nendobj\n'
 	printf '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%%%EOF\n\000'
 } >"$h/f/slides.pdf"
 # shellcheck source=tests/preview-service.sh
@@ -50,14 +50,8 @@ mkdir -p "$h/.local/share/dodo/previewers"
 printf '[Previewer Entry]\nExec=%s %%i\nMimeType=application/epub+zip;\n' "$bad_provider" >"$h/.local/share/dodo/previewers/bad.previewer"
 printf '[Previewer Entry]\nExec=%s %%i\nMimeType=application/pdf;\n' "$preview_pdf" >"$h/.local/share/dodo/previewers/pdf.previewer"
 
-# libglycin asks for a sandbox as well, for the pictures: that one is what the machine has, or none.
-mkdir "$work/box-bin"
-cat >"$work/box-bin/bwrap" <<BWRAP
-#!/bin/sh
-case " \$* " in *" /run/thumb/file"*) exec "$here/fake-bwrap/bwrap" "\$@" ;; esac
-exec "$(command -v bwrap || echo /none)" "\$@"
-BWRAP
-chmod +x "$work/box-bin/bwrap"
+# shellcheck source=tests/plugin-box.sh
+. "$here/plugin-box.sh"
 
 cat >"$work/session.sh" <<'SESSION'
 set -u
@@ -87,7 +81,7 @@ expect "a document: its window comes with the first page" "plugin has 3 pages op
 expect "as wide as a text, 85 % of the screen high" "window of 860 by 633"
 expect "in the pixels it is seen with, and the next one ready" "page 2 has 828 by 1236"
 sleep 0.3; refuse "the first is not drawn twice" "page 1 has"
-refuse "the third is not asked for" "page 3 has"
+if grep -q '^page 2' "$w/plugin"; then fail "the third is not asked for"; else echo "PASS the third is not asked for" >>"$w/results"; fi
 from_here; key Down
 expect "an arrow down scrolls it" "pages scrolled to 60"
 sleep 0.2; refuse "and leads to no other file" "step "
@@ -107,7 +101,11 @@ from_here; "$hand" 1280 720 to 640 360 wait 100 wheel 40 wait 200
 expect "the wheel scrolls it" "at page 2 of 3"
 from_here; key Right
 expect "an arrow to the side leads to another file" "step 5"
-key Home; sleep 0.3
+from_here; key Home Next
+expect "at the beginning of a page" "pages scrolled to 1254"
+sleep 0.3; from_here; key f
+expect "on the whole screen it is still that, and nothing of the one before" "on the whole screen" "pages stay at 708" "page 2 has 466 by 696"
+key Escape; sleep 0.4; key Home; sleep 0.3
 from_here; key f
 expect "on the whole screen a page is seen as a whole" "on the whole screen" "page 1 has 464 by 696"
 from_here; key Next
@@ -156,13 +154,18 @@ expect "its plugin is killed: another one draws the rest" "page 3 has"
 for i in 1 2; do kill -9 "$(plugin)"; sleep 0.3; from_here; key Home; sleep 0.4; key End; sleep 0.4; done
 expect "three times, and then there is the icon" "no more pages" "card of 'good.epub'"
 
-for i in good slow long good slow long; do echo "show file://$f/$i.epub" >&3; sleep 0.05; done
+for i in good slow long silent-open good slow silent-open long; do echo "show file://$f/$i.epub" >&3; sleep 0.05; done
 from_here; show wide.png
 expect "many that pass by" "picture of 'wide.png'"
 sleep 0.5; refuse "the last one stays" "pages of"
 for i in $(sed -n 's/^start //p' "$w/plugin"); do is_gone "no plugin of them is left" "$i"; done 2>/dev/null
 show silent-page.epub
-expect "one that hangs over a page: the first is there" "pages of 'silent-page.epub'"
+expect "one that hangs over a page" "pages of 'silent-page.epub'"
+its=$(plugin)
+show wide.png
+is_gone "it goes at once with its document" "$its"
+show silent-page.epub
+expect "when one stays with it the first page is there" "pages of 'silent-page.epub'"
 its=$(plugin)
 patience=130
 expect "and after ten seconds it is given up" "page 2 cannot be shown: the plugin fell: no answer"
@@ -170,8 +173,15 @@ patience=50
 is_gone "and killed" "$its"
 
 show slides.pdf
-expect "a PDF file by the real plugin" "plugin has 3 pages open" "pages of 'slides.pdf'"
+expect "a PDF file by the real plugin" "plugin has 6 pages open" "pages of 'slides.pdf'"
 expect "slides are seen as large as there is room for" "window of 1088 by 633" "page 2 has 1056 by 528"
+# On the largest screen two of them are more than half of what all may take.
+wlr-randr --output HEADLESS-1 --custom-mode 3840x2160; sleep 0.4
+from_here; key f; expect "on a screen of 4K" "on the whole screen" "page 1 has 2896 by 1448"
+key Next; sleep 0.3; from_here; key Down Down Down; sleep 1.5
+n=$(tail -n "+$((mark + 1))" "$w/out" | grep -c 'page [0-9]* has')
+[ "$n" -le 3 ] && echo "PASS no page goes and comes again without end" >>"$w/results" || fail "no page goes and comes again without end: $n in a second"
+key Escape; wlr-randr --output HEADLESS-1 --custom-mode 1280x720; sleep 0.4
 show good.epub; expect "a good one" "page 2 has"
 its=$(plugin)
 from_here; key space
