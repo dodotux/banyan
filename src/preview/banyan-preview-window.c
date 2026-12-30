@@ -18,6 +18,9 @@
  * Sound and films are played by GTK, in this process (banyan-player.c), from the time on when they are there until another file is asked for.
  * What a name says is one of them is looked into first: it may be a text.
  *
+ * A file that is none of these is offered to the preview plugins (banyan-provider.c): one that has pages is shown with them (banyan-pages.c), once the
+ * first is there.
+ *
  * Signals: "step", with a GtkDirectionType: another file is wanted; "enter": the user goes into the folder that is shown.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
@@ -28,7 +31,9 @@
 #include "banyan-float.h"
 #include "banyan-image.h"
 #include "banyan-open.h"
+#include "banyan-pages.h"
 #include "banyan-player.h"
+#include "banyan-provider.h"
 #include "banyan-reader.h"
 #include "banyan-text.h"
 #include "banyan-words.h"
@@ -50,10 +55,17 @@
 #define ICON 128
 /* An arrow scrolls a text by so many lines. */
 #define SCROLL_LINES 3
+/* Of a document they are so high. */
+#define PAGES_LINE 20
 /* A text has lines no longer than one likes to read; a short one has a low window. */
 #define TEXT_WIDTH 860
 #define TEXT_LINES 60
 #define TEXT_PAD 16
+/* A document is as wide as a text, and one whose pages are wider than high up to as much. */
+#define PAGES_WIDTH 860
+#define PAGES_MOST_WIDTH 1280
+/* The number of the page is there for so long after it was scrolled. */
+#define NUMBER_MSEC 1100
 /* The icon is shown when there was nothing better for so long. */
 #define WAIT_MSEC 300
 /* And for so long before the window is there: it is not to come with one thing and turn to another. */
@@ -101,11 +113,19 @@ struct _BanyanPreviewWindow
   int picture_width; /* of the picture on it, while that is shown */
   int picture_height;
   GtkWidget *icon;
-  GtkWidget *words[4]; /* the name, the type, how much, when */
+  GtkWidget *words[5]; /* the name, the type, how much, when, and why there is no more to see */
   GtkWidget *text;     /* the page with a text; NULL until there is one */
   GtkWidget *text_view;
   GtkWidget *text_more;
   int text_height;
+  GtkWidget *pages_place; /* the page with a document; NULL until there is one */
+  GtkWidget *pages;
+  GtkWidget *number;      /* GtkRevealer, over that */
+  GtkWidget *number_label;
+  guint number_id;        /* until that goes */
+  double pages_shape;     /* the first page is so many times as high as wide */
+  guint n_pages;
+  BanyanProvider *provider; /* of a document that is not shown yet; NULL: none */
   GtkMediaStream *media;  /* that is shown; NULL: none */
   GFile *media_file;      /* and what it is of */
   GtkMediaStream *coming; /* that is opened; NULL: none */
@@ -157,6 +177,7 @@ G_DEFINE_FINAL_TYPE (BanyanPreviewWindow, banyan_preview_window, GTK_TYPE_APPLIC
 
 static void window_read_next (BanyanPreviewWindow *self);
 static gboolean window_fit_picture (gpointer data);
+static void window_say (BanyanPreviewWindow *self, guint line, const char *text);
 
 /* The window at its largest, with what goes beside that. */
 static void
@@ -203,6 +224,41 @@ bar_height (BanyanPreviewWindow *self)
   return self->bar_height;
 }
 
+/* Before it is known which screen it is, that with the most pixels: so many of them. */
+static void
+window_guess_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
+{
+  *width = *height = 1;
+  for (guint i = 0; i < g_list_model_get_n_items (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self)))); i++)
+    {
+      g_autoptr (GdkMonitor) monitor = g_list_model_get_item (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self))), i);
+      double scale = gdk_monitor_get_scale (monitor) * MOST_OF_SCREEN;
+      GdkRectangle screen;
+
+      gdk_monitor_get_geometry (monitor, &screen);
+      *width = MAX (*width, (int) (screen.width * scale + 0.5));
+      *height = MAX (*height, (int) (screen.height * scale - bar_height (self) * gdk_monitor_get_scale (monitor) + 0.5));
+    }
+}
+
+/* The pixels a point has, there or on the screen the window is on. */
+static double
+window_get_scale (BanyanPreviewWindow *self)
+{
+  GListModel *monitors = gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self)));
+  double scale = 1;
+
+  if (gtk_widget_get_mapped (GTK_WIDGET (self)))
+    return banyan_canvas_get_scale (BANYAN_CANVAS (self->canvas));
+  for (guint i = 0; i < g_list_model_get_n_items (monitors); i++)
+    {
+      g_autoptr (GdkMonitor) monitor = g_list_model_get_item (monitors, i);
+
+      scale = MAX (scale, gdk_monitor_get_scale (monitor));
+    }
+  return scale;
+}
+
 /* The same in pixels of the screen, or, before it is known which screen, of that with the most of them. */
 static void
 window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
@@ -225,17 +281,22 @@ window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
       *height = (int) (*height * scale + 0.5);
       return;
     }
-  *width = *height = 1;
-  for (guint i = 0; i < g_list_model_get_n_items (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self)))); i++)
-    {
-      g_autoptr (GdkMonitor) monitor = g_list_model_get_item (gdk_display_get_monitors (gtk_widget_get_display (GTK_WIDGET (self))), i);
-      double scale = gdk_monitor_get_scale (monitor) * MOST_OF_SCREEN;
-      GdkRectangle screen;
+  window_guess_most_pixels (self, width, height);
+}
 
-      gdk_monitor_get_geometry (monitor, &screen);
-      *width = MAX (*width, (int) (screen.width * scale + 0.5));
-      *height = MAX (*height, (int) (screen.height * scale - bar_height (self) * gdk_monitor_get_scale (monitor) + 0.5));
-    }
+/* As large as a document wants to be, where there is so much room at most, without the bar. */
+static void
+window_get_pages_size (BanyanPreviewWindow *self, int most_width, int most_height, int *width, int *height)
+{
+  int most = self->pages_shape < 1 ? PAGES_MOST_WIDTH : PAGES_WIDTH, wide, high;
+
+  *width = MIN (most, most_width);
+  /* A slide is seen as a whole. */
+  if (self->pages_shape < 1)
+    *width = MIN (*width, MAX (PAGES_WIDTH, (int) ((most_height - 2 * BANYAN_PAGES_GAP) / self->pages_shape) + 2 * BANYAN_PAGES_MARGIN));
+  banyan_pages_fit (self->pages_shape, *width, most_height, FALSE, 1, &wide, &high);
+  /* All of a short one. */
+  *height = (int) MIN (most_height, self->n_pages * (high + (double) BANYAN_PAGES_GAP) + BANYAN_PAGES_GAP);
 }
 
 /* As large as what is shown, where there is so much room at most. */
@@ -268,6 +329,8 @@ window_fit_into (BanyanPreviewWindow *self, int most_width, int most_height)
       width = TEXT_WIDTH;
       height = self->text_height;
     }
+  else if (strcmp (shown, "pages") == 0)
+    window_get_pages_size (self, most_width, most_height, &width, &height);
   width = CLAMP (MIN (width, most_width), LEAST_WIDTH, MAX (LEAST_WIDTH, most_width));
   height = CLAMP (MIN (height, most_height), LEAST_HEIGHT, MAX (LEAST_HEIGHT, most_height)) + bar;
   if (width == self->width && height == self->height)
@@ -466,6 +529,26 @@ window_forget_text (BanyanPreviewWindow *self)
 }
 
 static void
+window_forget_pages (BanyanPreviewWindow *self)
+{
+  if (self->pages_place == NULL)
+    return;
+  g_clear_handle_id (&self->number_id, g_source_remove);
+  gtk_stack_remove (GTK_STACK (self->stack), self->pages_place);
+  self->pages_place = self->pages = self->number = self->number_label = NULL;
+  g_debug ("pages gone");
+}
+
+/* The document that was to be shown is not wanted any more. */
+static void
+window_drop_provider (BanyanPreviewWindow *self)
+{
+  if (self->provider != NULL)
+    banyan_provider_close (self->provider);
+  g_clear_object (&self->provider);
+}
+
+static void
 media_drop (BanyanPreviewWindow *self, GtkMediaStream **media)
 {
   if (*media == NULL)
@@ -517,6 +600,8 @@ window_turn_to (BanyanPreviewWindow *self, const char *kind, GFile *file)
     }
   if (strcmp (kind, "text") != 0)
     window_forget_text (self);
+  if (strcmp (kind, "pages") != 0)
+    window_forget_pages (self);
   if (self->media != NULL && !g_file_equal (file, self->media_file))
     window_forget_media (self);
   window_fit (self);
@@ -725,6 +810,186 @@ text_came (GObject *source, GAsyncResult *result, gpointer data)
   window_read_next (self);
 }
 
+/* Documents */
+
+static gboolean
+number_rests (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+
+  self->number_id = 0;
+  gtk_revealer_set_reveal_child (GTK_REVEALER (self->number), FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+/* Which page it is, for a while. */
+static void
+window_tell_page (BanyanPreviewWindow *self)
+{
+  g_autofree char *words = NULL;
+
+  if (self->n_pages < 2)
+    return;
+  words = g_strdup_printf ("%u / %u", banyan_pages_get_page (BANYAN_PAGES (self->pages)) + 1, self->n_pages);
+  gtk_label_set_label (GTK_LABEL (self->number_label), words);
+  gtk_revealer_set_reveal_child (GTK_REVEALER (self->number), TRUE);
+  g_clear_handle_id (&self->number_id, g_source_remove);
+  self->number_id = g_timeout_add (NUMBER_MSEC, number_rests, self);
+}
+
+/* The plugin cannot go on. */
+static void
+pages_gone (BanyanPreviewWindow *self)
+{
+  g_debug ("no more pages");
+  /* The next file may be on its way already, and takes their place. */
+  if (self->seen)
+    window_show_card (self);
+}
+
+static void
+window_show_pages (BanyanPreviewWindow *self, GdkTexture *first)
+{
+  GtkWidget *scrolled = gtk_scrolled_window_new (), *before = self->pages_place;
+  GtkAdjustment *scroll;
+
+  g_clear_handle_id (&self->number_id, g_source_remove);
+  self->pages = banyan_pages_new (self->provider);
+  g_clear_object (&self->provider);
+  if (first != NULL)
+    banyan_pages_put (BANYAN_PAGES (self->pages), 0, first);
+  banyan_pages_set_whole (BANYAN_PAGES (self->pages), gtk_window_is_fullscreen (GTK_WINDOW (self)));
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->pages);
+  self->number_label = gtk_label_new (NULL);
+  gtk_widget_add_css_class (self->number_label, "number");
+  self->number = gtk_revealer_new ();
+  gtk_revealer_set_transition_type (GTK_REVEALER (self->number), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
+  gtk_revealer_set_child (GTK_REVEALER (self->number), self->number_label);
+  gtk_widget_set_halign (self->number, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (self->number, GTK_ALIGN_END);
+  gtk_widget_set_can_target (self->number, FALSE);
+  self->pages_place = gtk_overlay_new ();
+  gtk_overlay_set_child (GTK_OVERLAY (self->pages_place), scrolled);
+  gtk_overlay_add_overlay (GTK_OVERLAY (self->pages_place), self->number);
+  scroll = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scrolled));
+  g_signal_connect_object (scroll, "value-changed", G_CALLBACK (window_tell_page), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->pages, "page", G_CALLBACK (window_tell_page), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->pages, "gone", G_CALLBACK (pages_gone), self, G_CONNECT_SWAPPED);
+  /* One document after another, as with texts. */
+  gtk_stack_add_child (GTK_STACK (self->stack), self->pages_place);
+  if (before != NULL)
+    gtk_stack_remove (GTK_STACK (self->stack), before);
+  gtk_stack_page_set_name (gtk_stack_get_page (GTK_STACK (self->stack), self->pages_place), "pages");
+  window_seen (self);
+  window_turn_to (self, "pages", self->file);
+  window_tell_page (self);
+  window_read_next (self);
+}
+
+/* It is no document, or none for us; WHY (NULL): what is to be said of it. */
+static void
+window_no_pages (BanyanPreviewWindow *self, const char *why)
+{
+  window_drop_provider (self);
+  if (why != NULL)
+    g_debug ("says '%s'", why);
+  window_say (self, 4, why);
+  window_show_card (self);
+  window_read_next (self);
+}
+
+static void
+first_page_came (GObject *source, GAsyncResult *result, gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (BanyanPage) page = banyan_provider_render_finish (BANYAN_PROVIDER (source), result, &error);
+  g_autoptr (GdkTexture) texture = page != NULL ? banyan_pages_texture_new (page) : NULL;
+
+  /* The window may be gone then, or has another file. */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  if (error != NULL)
+    g_debug ("no first page: %s", error->message);
+  /* The others may be good. */
+  if (g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_GONE) || (error != NULL && self->n_pages == 1))
+    window_no_pages (self, NULL);
+  else
+    window_show_pages (self, texture);
+}
+
+static void
+first_size_came (GObject *source, GAsyncResult *result, gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  g_autoptr (GError) error = NULL;
+  double width, height, scale = window_get_scale (self);
+  int wide, high;
+
+  banyan_provider_ask_sizes_finish (BANYAN_PROVIDER (source), result, &error);
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  if (error != NULL)
+    {
+      g_debug ("no pages: %s", error->message);
+      window_no_pages (self, NULL);
+      return;
+    }
+  self->n_pages = banyan_provider_get_n_pages (self->provider);
+  banyan_provider_get_size (self->provider, 0, &width, &height);
+  self->pages_shape = height / width;
+  /* As large as it will be seen, so that it is drawn once. */
+  if (gtk_widget_get_mapped (GTK_WIDGET (self)) && (self->filled || self->by_user))
+    {
+      wide = gtk_widget_get_width (self->stack);
+      high = gtk_widget_get_height (self->stack);
+    }
+  else
+    {
+      if (gtk_widget_get_mapped (GTK_WIDGET (self)))
+        window_get_most (self, &wide, &high);
+      else
+        {
+          window_guess_most_pixels (self, &wide, &high);
+          wide = (int) (wide / scale);
+          high = (int) (high / scale) + bar_height (self);
+        }
+      window_get_pages_size (self, wide, high - bar_height (self), &wide, &high);
+    }
+  banyan_pages_fit (self->pages_shape, wide, high, gtk_window_is_fullscreen (GTK_WINDOW (self)), scale, &wide, &high);
+  banyan_provider_render (self->provider, 0, wide, high, self->cancellable, first_page_came, self);
+}
+
+static void
+document_opened (GObject *source, GAsyncResult *result, gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  g_autoptr (GError) error = NULL;
+
+  banyan_provider_open_finish (BANYAN_PROVIDER (source), result, &error);
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  if (error != NULL)
+    {
+      g_debug ("no pages: %s", error->message);
+      window_no_pages (self, NULL);
+    }
+  else if (banyan_provider_is_locked (self->provider))
+    window_no_pages (self, "This document has a password");
+  else
+    banyan_provider_ask_sizes (self->provider, 0, self->cancellable, first_size_came, self);
+}
+
+/* The file is of TYPE, which nothing of our own shows. */
+static void
+window_open_document (BanyanPreviewWindow *self, const char *type)
+{
+  window_drop_provider (self);
+  self->provider = banyan_provider_new (self->file, type);
+  banyan_provider_open (self->provider, self->cancellable, document_opened, self);
+}
+
 /* By a key: PAGES down, or less than 0: up; END: as far as it goes. */
 static gboolean
 window_scroll (BanyanPreviewWindow *self, int pages, gboolean end)
@@ -732,6 +997,14 @@ window_scroll (BanyanPreviewWindow *self, int pages, gboolean end)
   GtkAdjustment *scroll;
   double page;
 
+  if (self->pages != NULL)
+    {
+      if (end)
+        banyan_pages_go_to_end (BANYAN_PAGES (self->pages), pages > 0);
+      else
+        banyan_pages_turn (BANYAN_PAGES (self->pages), pages);
+      return GDK_EVENT_STOP;
+    }
   if (self->text == NULL || gtk_stack_get_visible_child (GTK_STACK (self->stack)) != self->text)
     return GDK_EVENT_PROPAGATE;
   scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (self->text_view));
@@ -748,6 +1021,11 @@ window_scroll_lines (BanyanPreviewWindow *self, int lines)
 {
   GtkAdjustment *scroll;
 
+  if (self->pages != NULL)
+    {
+      banyan_pages_scroll (BANYAN_PAGES (self->pages), lines * PAGES_LINE);
+      return GDK_EVENT_STOP;
+    }
   if (self->text == NULL || gtk_stack_get_visible_child (GTK_STACK (self->stack)) != self->text)
     return GDK_EVENT_PROPAGATE;
   scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (self->text_view));
@@ -943,6 +1221,7 @@ window_told (const BanyanAbout *about, gpointer data)
   window_say (self, 1, about->error != NULL ? about->error->message : about->is_broken ? "Broken link" : about->details.type);
   window_say (self, 2, much);
   window_say (self, 3, when);
+  window_say (self, 4, NULL);
   if (about->details.icon != NULL)
     gtk_image_set_from_gicon (GTK_IMAGE (self->icon), about->details.icon);
   else
@@ -970,6 +1249,8 @@ window_told (const BanyanAbout *about, gpointer data)
       g_clear_pointer (&self->load, load_drop);
       if (self->may_play || about->text != NULL)
         banyan_text_load (self->file, self->cancellable, text_came, self);
+      else if (known && !about->is_folder && about->details.size > 0)
+        window_open_document (self, type);
       else
         {
           window_show_card (self);
@@ -1003,6 +1284,7 @@ banyan_preview_window_show (BanyanPreviewWindow *self, GFile *file)
   self->seen = self->known = self->opens = FALSE;
   /* Nobody listens to it any more; the film stands still until there is something else. */
   media_drop (self, &self->coming);
+  window_drop_provider (self);
   if (self->media != NULL)
     gtk_media_stream_pause (self->media);
   g_cancellable_cancel (self->cancellable);
@@ -1118,6 +1400,8 @@ window_whole_changed (BanyanPreviewWindow *self)
   /* It lies over the other one, and would take its clicks though it is not seen. */
   gtk_widget_set_can_target (self->over, whole);
   gtk_revealer_set_reveal_child (GTK_REVEALER (self->over), FALSE);
+  if (self->pages != NULL)
+    banyan_pages_set_whole (BANYAN_PAGES (self->pages), whole);
   if (whole)
     gtk_widget_add_css_class (GTK_WIDGET (self), "whole");
   else
@@ -1251,6 +1535,8 @@ banyan_preview_window_dispose (GObject *object)
   g_clear_handle_id (&self->wait_id, g_source_remove);
   g_clear_handle_id (&self->fit_id, g_source_remove);
   g_clear_handle_id (&self->still_id, g_source_remove);
+  g_clear_handle_id (&self->number_id, g_source_remove);
+  window_drop_provider (self);
   g_clear_weak_pointer (&self->monitor);
   g_clear_pointer (&self->asker, banyan_asker_free);
   media_drop (self, &self->coming);

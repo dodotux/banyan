@@ -104,6 +104,7 @@ if glycin.found() and gstreamer.found()
     'src/preview/banyan-canvas.c',
     'src/preview/banyan-float.c',
     'src/preview/banyan-image.c',
+    'src/preview/banyan-pages.c',
     'src/preview/banyan-player.c',
     'src/preview/banyan-preview-application.c',
     'src/preview/banyan-preview-main.c',

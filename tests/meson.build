@@ -111,6 +111,10 @@ if glycin.found() and gstreamer.found()
   ask_preview = executable('ask-preview', 'ask-preview.c', dependencies: gio)
   test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png, pointer, odd_files, slow_disk], timeout: 150,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
+  if poppler.found() and pdf_png.found()
+    test('pages', sh, args: [files('pages.sh'), preview, ask_preview, new_png, pointer, bad_provider, preview_pdf], timeout: 150,
+      env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
+  endif
   test('space', sh, args: [files('space.sh'), banyan, preview, new_png, pointer], timeout: 120,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp', 'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 endif
