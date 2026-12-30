@@ -693,6 +693,7 @@ main (int argc, char **argv)
   else
     {
       g_test_add_func ("/provider/good", test_good);
+      g_test_add_func ("/provider/held", test_held);
       g_test_add_func ("/provider/long", test_long);
       g_test_add_func ("/provider/none", test_none);
       g_test_add_func ("/provider/locked", test_locked);
@@ -718,7 +719,6 @@ main (int argc, char **argv)
       ADD ("loud", loud, test_loud);
       g_test_add_func ("/provider/large", test_large);
       g_test_add_func ("/provider/pass", test_pass);
-      g_test_add_func ("/provider/held", test_held);
     }
   status = g_test_run ();
   bad = g_build_filename (top, "file.bad", NULL);
