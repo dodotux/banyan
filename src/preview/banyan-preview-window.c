@@ -890,6 +890,8 @@ window_show_pages (BanyanPreviewWindow *self, GdkTexture *first)
   g_clear_object (&self->provider);
   if (first != NULL)
     banyan_pages_put (BANYAN_PAGES (self->pages), 0, first);
+  else
+    banyan_pages_put_bad (BANYAN_PAGES (self->pages), 0);
   banyan_pages_set_whole (BANYAN_PAGES (self->pages), gtk_window_is_fullscreen (GTK_WINDOW (self)));
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), self->pages);

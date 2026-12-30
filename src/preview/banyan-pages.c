@@ -11,7 +11,10 @@
  * When the place gets another size they are stretched until it has kept that for FIT_MSEC, and drawn anew then.
  *
  * How large the pages are is known in parts: until then a page is taken to be as large as the first. What one looks at stays where it is when that
- * turns out to be wrong.
+ * turns out to be wrong, and who has gone to the end is at the end then.
+ *
+ * A page that cannot be shown is remembered as long as the document is there: asked for each time it is passed it would soon take all the others with it.
+ * When a page takes the plugin longer than PASSED_MSEC and is not near what is seen any more, the plugin is not waited for.
  *
  * Signals: "page", another one is in the middle; "gone", the plugin has fallen too often, and there is no more to come.
  *
@@ -25,7 +28,11 @@
 
 /* A page is no wider, so that a line can be read, nor so many times as high as wide. */
 #define MOST_WIDTH 1280
-#define MOST_SHAPE 2.5
+#define MOST_SHAPE 12
+/* One that is so many times as high as wide is a roll, and read a screen at a time. */
+#define ROLL_SHAPE 2.5
+/* What is left of a screen when it is gone on by one. */
+#define SCREEN_PART .9
 /* All pictures together, and one alone: a page that would take more has fewer pixels. On a screen of 3840 by 2160 a slide has 31 MiB, and so has the next
  * one. */
 #define MOST_BYTES (72 * 1024 * 1024)
@@ -33,6 +40,7 @@
 #define FIT_MSEC 150
 /* A picture is made anew where its place is more pixels wider or narrower. */
 #define NEAR_ENOUGH 1
+#define PASSED_MSEC 1000
 
 /* A page near what is seen. */
 typedef struct
@@ -40,7 +48,6 @@ typedef struct
   guint number;
   GdkTexture *texture; /* NULL: not there yet */
   int pixels;          /* the width it was asked for with; the texture may have been put there */
-  gboolean bad;        /* it cannot be shown */
 } Sheet;
 
 struct _BanyanPages
@@ -52,11 +59,16 @@ struct _BanyanPages
   guint n;
   GArray *tops;      /* double: where each page begins, in points, and where the last one ends */
   GPtrArray *sheets; /* Sheet; those near what is seen, in no order */
+  GHashTable *bad;   /* the numbers of those that cannot be shown */
   guint first, last; /* that are seen */
   guint now;         /* in the middle */
   gboolean asks;     /* a page or sizes are on their way */
   guint asked;       /* which page */
+  gint64 asked_at;   /* 0: it is sizes, or not waited for any more */
+  guint passed_id;   /* until it is looked whether that one is still wanted */
   gboolean whole;
+  gboolean turned;   /* WHOLE became another a moment ago, and the place may still get another size for that: */
+  guint kept;        /* the page that is to be seen all the time */
   guint fit_id;      /* the place had another size a moment ago */
   guint tell_id;     /* "page" is to be said */
   gboolean stale;    /* more is known of how large the pages are than TOPS were reckoned with */
@@ -91,6 +103,7 @@ static guint signals[N_SIGNALS];
 G_DEFINE_FINAL_TYPE_WITH_CODE (BanyanPages, banyan_pages, GTK_TYPE_WIDGET, G_IMPLEMENT_INTERFACE (GTK_TYPE_SCROLLABLE, NULL))
 
 static void pages_ask (BanyanPages *self);
+static gboolean pages_waited (gpointer data);
 
 static void
 sheet_free (gpointer data)
@@ -104,12 +117,15 @@ sheet_free (gpointer data)
 /* How large */
 
 /* The picture of a page, SHAPE times as high as wide, for a place of WIDTH by HEIGHT points of the screen, each with SCALE pixels.
- * WHOLE: all of it is to be seen at once. */
+ * WHOLE: all of it is to be seen at once, if it is no roll. */
 void
 banyan_pages_fit (double shape, int width, int height, gboolean whole, double scale, int *pixels_wide, int *pixels_high)
 {
-  double wide = MIN (MAX (1, width - 2 * BANYAN_PAGES_MARGIN), MOST_WIDTH);
-  double high = whole ? MAX (1, height - 2 * BANYAN_PAGES_GAP) : wide * MOST_SHAPE;
+  double wide = MIN (MAX (1, width - 2 * BANYAN_PAGES_MARGIN), MOST_WIDTH), high;
+
+  /* A roll could not be read. */
+  whole = whole && shape <= ROLL_SHAPE;
+  high = whole ? MAX (1, height - 2 * BANYAN_PAGES_GAP) : wide * MOST_SHAPE;
 
   if (whole)
     wide = MAX (1, width - 2 * BANYAN_PAGES_MARGIN);
@@ -243,6 +259,41 @@ pages_tidy (BanyanPages *self)
 }
 
 static gboolean
+pages_is_bad (BanyanPages *self, guint number)
+{
+  return g_hash_table_contains (self->bad, GUINT_TO_POINTER (number));
+}
+
+/* The page the plugin is at is asked for no more where nobody would see it. */
+static void
+pages_let_pass (BanyanPages *self)
+{
+  gint64 left;
+
+  if (!self->asks || self->asked_at == 0 || self->passed_id != 0 || pages_get_distance (self, self->asked) <= 1)
+    return;
+  left = self->asked_at / 1000 + PASSED_MSEC - g_get_monotonic_time () / 1000;
+  if (left > 0)
+    self->passed_id = g_timeout_add ((guint) left, pages_waited, self);
+  else
+    {
+      g_debug ("page %u is not waited for", self->asked + 1);
+      self->asked_at = 0;
+      banyan_provider_pass (self->provider);
+    }
+}
+
+static gboolean
+pages_waited (gpointer data)
+{
+  BanyanPages *self = data;
+
+  self->passed_id = 0;
+  pages_let_pass (self);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
 pages_tell (gpointer data)
 {
   BanyanPages *self = data;
@@ -268,7 +319,11 @@ pages_look (BanyanPages *self)
   /* The last one may be too short to get there. */
   if (self->n > 1 && self->down != NULL && from > 0 && from + self->height >= gtk_adjustment_get_upper (self->down) - 1)
     now = self->n - 1;
+  /* Nor may the first ones, which are all seen at once, be passed by. */
+  if (from <= 0)
+    now = 0;
   pages_tidy (self);
+  pages_let_pass (self);
   if (now != self->now)
     {
       self->now = now;
@@ -315,6 +370,16 @@ banyan_pages_put (BanyanPages *self, guint number, GdkTexture *texture)
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }
 
+/* That page cannot be shown, as is known already. */
+void
+banyan_pages_put_bad (BanyanPages *self, guint number)
+{
+  g_return_if_fail (BANYAN_IS_PAGES (self) && number < self->n);
+
+  g_hash_table_add (self->bad, GUINT_TO_POINTER (number));
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
 /* The width in pixels a page is to have; fewer than its place where it would take too much. */
 static int
 pages_get_pixels (BanyanPages *self, guint number, int *high)
@@ -345,26 +410,24 @@ page_came (GObject *source, GAsyncResult *result, gpointer data)
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     return;
   self->asks = FALSE;
+  g_clear_handle_id (&self->passed_id, g_source_remove);
+  if (page == NULL && !g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_PASSED))
+    {
+      g_debug ("page %u cannot be shown: %s", self->asked + 1, error->message);
+      banyan_pages_put_bad (self, self->asked);
+    }
   if (g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_GONE) || g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_NONE))
     {
       g_signal_emit (self, signals[GONE], 0);
       return;
     }
-  if (pages_get_distance (self, self->asked) <= 1)
+  if (page != NULL && pages_get_distance (self, self->asked) <= 1)
     {
       Sheet *sheet = pages_add_sheet (self, self->asked);
 
-      if (page != NULL)
-        {
-          g_clear_object (&sheet->texture);
-          sheet->texture = banyan_pages_texture_new (page);
-          g_debug ("page %u has %d by %d", self->asked + 1, page->width, page->height);
-        }
-      else
-        {
-          g_debug ("page %u cannot be shown: %s", self->asked + 1, error->message);
-          sheet->bad = TRUE;
-        }
+      g_clear_object (&sheet->texture);
+      sheet->texture = banyan_pages_texture_new (page);
+      g_debug ("page %u has %d by %d", self->asked + 1, page->width, page->height);
       gtk_widget_queue_draw (GTK_WIDGET (self));
       pages_tidy (self);
     }
@@ -418,11 +481,14 @@ pages_ask_about (BanyanPages *self, guint number)
   if (!banyan_provider_get_size (self->provider, number, &width, &height))
     {
       self->asks = TRUE;
+      self->asked_at = 0;
       banyan_provider_ask_sizes (self->provider, number, self->cancellable, sizes_came, self);
       return TRUE;
     }
+  if (pages_is_bad (self, number))
+    return FALSE;
   pixels = pages_get_pixels (self, number, &high);
-  if (sheet != NULL && (sheet->bad || ABS (sheet->pixels - pixels) <= NEAR_ENOUGH || (sheet->texture != NULL && self->fit_id != 0)))
+  if (sheet != NULL && (ABS (sheet->pixels - pixels) <= NEAR_ENOUGH || (sheet->texture != NULL && self->fit_id != 0)))
     return FALSE;
   /* One that is not seen would go again at once where there is no room for it, and be asked for again, for ever. */
   if (pages_get_distance (self, number) > 0 && pages_get_bytes (self) + 4 * (gsize) pixels * (gsize) high > MOST_BYTES)
@@ -431,6 +497,7 @@ pages_ask_about (BanyanPages *self, guint number)
   sheet->pixels = pixels;
   self->asks = TRUE;
   self->asked = number;
+  self->asked_at = g_get_monotonic_time ();
   banyan_provider_render (self->provider, number, pixels, high, self->cancellable, page_came, self);
   return TRUE;
 }
@@ -439,7 +506,7 @@ pages_ask_about (BanyanPages *self, guint number)
 static void
 pages_ask (BanyanPages *self)
 {
-  if (self->asks || self->width < 1 || !gtk_widget_get_mapped (GTK_WIDGET (self)))
+  if (self->asks || self->width < 1 || self->turned || !gtk_widget_get_mapped (GTK_WIDGET (self)))
     return;
   for (guint i = self->first; i <= self->last; i++)
     if (pages_ask_about (self, i))
@@ -460,6 +527,7 @@ pages_has_its_size (gpointer data)
   BanyanPages *self = data;
 
   self->fit_id = 0;
+  self->turned = FALSE;
   pages_ask (self);
   return G_SOURCE_REMOVE;
 }
@@ -485,7 +553,7 @@ draw_sheet (BanyanPages *self, GtkSnapshot *snapshot, guint number, double top)
       banyan_sharp_append (snapshot, sheet->texture, &place, self->scale);
       return;
     }
-  if (sheet != NULL && sheet->bad)
+  if (pages_is_bad (self, number))
     {
       g_autoptr (PangoLayout) layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), "This page cannot be shown");
       int wide, high;
@@ -519,8 +587,10 @@ banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseli
   double scale = banyan_sharp_get_scale (widget), value = pages_get_value (self);
   gboolean another = width != self->width || height != self->height || scale != self->scale;
 
-  if (another || self->stale)
+  if (another || self->stale || self->turned)
     {
+      /* More is known of the pages, and what was the end is not any more. */
+      gboolean at_end = self->stale && value > 0 && self->down != NULL && value + self->height >= gtk_adjustment_get_upper (self->down) - 1;
       /* What is at the upper edge stays there; reckoned from below the gap, so that a page that begins there still does. */
       guint at = self->width > 0 ? pages_find (self, value + BANYAN_PAGES_GAP) : 0;
       double top = pages_get_top (self, at), length = pages_get_top (self, at + 1) - top;
@@ -537,18 +607,21 @@ banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseli
       self->scale = scale;
       self->stale = FALSE;
       pages_reckon (self);
+      if (self->turned)
+        value = pages_get_top (self, self->kept) - BANYAN_PAGES_GAP;
+      else if (at_end)
+        value = pages_get_top (self, self->n) - height;
+      else if (moved)
+        value = pages_get_top (self, at) - BANYAN_PAGES_GAP + part * (pages_get_top (self, at + 1) - pages_get_top (self, at));
       if (moved)
-        {
-          value = pages_get_top (self, at) - BANYAN_PAGES_GAP + part * (pages_get_top (self, at + 1) - pages_get_top (self, at));
-          g_debug ("pages stay at %d", (int) (value + 0.5));
-        }
+        g_debug ("pages stay at %d", (int) (value + 0.5));
     }
   self->allocates = TRUE;
   if (self->down != NULL)
     {
       double all = MAX (pages_get_top (self, self->n), height);
 
-      gtk_adjustment_configure (self->down, CLAMP (value, 0, all - height), 0, all, height * .1, height * .9, height);
+      gtk_adjustment_configure (self->down, CLAMP (value, 0, all - height), 0, all, height * .1, height * SCREEN_PART, height);
     }
   if (self->across != NULL)
     gtk_adjustment_configure (self->across, 0, 0, width, 1, width, width);
@@ -670,6 +743,7 @@ banyan_pages_dispose (GObject *object)
   g_cancellable_cancel (self->cancellable);
   g_clear_handle_id (&self->fit_id, g_source_remove);
   g_clear_handle_id (&self->tell_id, g_source_remove);
+  g_clear_handle_id (&self->passed_id, g_source_remove);
   if (self->provider != NULL)
     banyan_provider_close (self->provider);
   g_clear_object (&self->provider);
@@ -687,6 +761,7 @@ banyan_pages_finalize (GObject *object)
   g_object_unref (self->cancellable);
   g_array_unref (self->tops);
   g_ptr_array_unref (self->sheets);
+  g_hash_table_unref (self->bad);
   G_OBJECT_CLASS (banyan_pages_parent_class)->finalize (object);
 }
 
@@ -723,6 +798,7 @@ banyan_pages_init (BanyanPages *self)
   self->cancellable = g_cancellable_new ();
   self->sheets = g_ptr_array_new_with_free_func (sheet_free);
   self->tops = g_array_new (FALSE, TRUE, sizeof (double));
+  self->bad = g_hash_table_new (NULL, NULL);
 }
 
 /* PROVIDER has its document open, and is closed with this widget. */
@@ -741,8 +817,6 @@ banyan_pages_new (BanyanProvider *provider)
 void
 banyan_pages_set_whole (BanyanPages *self, gboolean whole)
 {
-  guint now = self->now;
-
   g_return_if_fail (BANYAN_IS_PAGES (self));
 
   if (whole == self->whole)
@@ -750,11 +824,12 @@ banyan_pages_set_whole (BanyanPages *self, gboolean whole)
   self->whole = whole;
   if (self->width < 1)
     return;
-  /* It is the page one reads that is seen then. */
-  pages_reckon (self);
-  if (self->down != NULL)
-    gtk_adjustment_configure (self->down, MAX (0, pages_get_top (self, now) - BANYAN_PAGES_GAP), 0, MAX (pages_get_top (self, self->n), self->height),
-                              self->height * .1, self->height * .9, self->height);
+  /* The place gets its new size after that, and nothing is asked for until it has it. It is the page one reads that is seen then. */
+  if (!self->turned)
+    self->kept = self->now;
+  self->turned = TRUE;
+  g_clear_handle_id (&self->fit_id, g_source_remove);
+  self->fit_id = g_timeout_add (FIT_MSEC, pages_has_its_size, self);
   gtk_widget_queue_allocate (GTK_WIDGET (self));
 }
 
@@ -773,14 +848,17 @@ pages_go_to (BanyanPages *self, double value)
   if (self->down == NULL)
     return;
   gtk_adjustment_set_value (self->down, value);
+  self->kept = self->now;
   g_debug ("pages scrolled to %d", (int) pages_get_value (self));
 }
 
-/* To the beginning of the next page (1), or of this one or, when it is there, of the one before (-1). */
+/* To the beginning of the next page (1), or of this one or, when it is there, of the one before (-1). A roll, and what is left of the last page, goes by
+ * a screen. */
 void
 banyan_pages_turn (BanyanPages *self, int by)
 {
-  double value;
+  double value, screen;
+  gboolean roll;
   guint at;
 
   g_return_if_fail (BANYAN_IS_PAGES (self));
@@ -790,8 +868,20 @@ banyan_pages_turn (BanyanPages *self, int by)
   /* Where a page begins there is a gap above it. */
   value = pages_get_value (self) + BANYAN_PAGES_GAP;
   at = pages_find (self, value + 1);
+  roll = pages_get_shape (self, at) > ROLL_SHAPE;
+  screen = self->height * SCREEN_PART;
+  if (by > 0 && (at + 1 == self->n || (roll && pages_get_top (self, at + 1) - BANYAN_PAGES_GAP > value + screen)))
+    {
+      pages_go_to (self, value - BANYAN_PAGES_GAP + screen);
+      return;
+    }
+  if (by < 0 && roll && value - screen > pages_get_top (self, at))
+    {
+      pages_go_to (self, value - BANYAN_PAGES_GAP - screen);
+      return;
+    }
   if (by > 0)
-    at = MIN (at + 1, self->n - 1);
+    at++;
   else if (at > 0 && value - pages_get_top (self, at) < 2)
     at--;
   pages_go_to (self, pages_get_top (self, at) - BANYAN_PAGES_GAP);

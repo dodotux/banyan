@@ -37,7 +37,7 @@ h=$work/home
 mkdir -p "$h/f"
 "$new_png" "$h/f/wide.png" 400 250 || { echo "pages.sh: cannot make a picture" >&2; exit 2; }
 # The zero says that it is no text.
-for does in good long locked silent-open crash-open crash-page refuse-page silent-page slow; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
+for does in good long locked silent-open crash-open crash-page refuse-page silent-page slow cover long-crash long-silent crash-first low roll; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
 printf 'no plugin \000' >"$h/f/other.mobi"
 # Six pages, and no list of where they are in the file: poppler finds them all the same.
 {
@@ -94,7 +94,11 @@ expect "Page Up to the beginning of this one" "pages scrolled to 1254"
 from_here; key Prior
 expect "and then to the one before" "pages scrolled to 0" "at page 1 of 3"
 from_here; key End
-expect "End to the end" "at page 3 of 3"
+expect "End to the end" "at page 3 of 3" "pages scrolled to 3159"
+from_here; key Next
+expect "there Page Down stays at the end" "pages scrolled to 3159"
+from_here; key Up Up Up Next
+expect "and goes there where a part of the last page is left" "pages scrolled to 2979" "pages scrolled to 3159"
 from_here; key Home
 expect "Home to the first" "at page 1 of 3" "pages scrolled to 0"
 from_here; "$hand" 1280 720 to 640 360 wait 100 wheel 40 wait 200
@@ -112,7 +116,9 @@ from_here; key Next
 expect "and the next one a key away" "at page 2 of 3" "pages scrolled to 708"
 from_here; key Escape
 expect "in the window again it is the page that was read" "in a window" "page 2 has 828 by 1236"
-sleep 0.3; refuse "none in between" "at page"
+sleep 0.6; refuse "none in between" "at page"
+n=$(tail -n "+$((mark + 1))" "$w/out" | grep -c 'page 2 has')
+[ "$n" = 1 ] && echo "PASS and it is drawn once" >>"$w/results" || fail "and it is drawn once: $n times"
 
 its=$(plugin)
 show wide.png
@@ -127,6 +133,30 @@ n=$(awk '/^start/ { n = 0 } /^page/ { n++ } END { print n }' "$w/plugin")
 [ "$n" -le 8 ] && echo "PASS only those near what is seen are asked for" >>"$w/results" || fail "only those near what is seen are asked for: $n"
 from_here; key Home
 expect "and back" "at page 1 of 600" "page 1 has"
+
+show cover.epub; expect "one whose first page is wider than the others" "page 2 has"
+from_here; key End
+expect "to its end, though the last pages are higher than was thought" "at page 600 of 600" "page 600 has"
+sleep 0.3; at=$(grep -o 'pages stay at .*' "$w/out" | tail -n 1); from_here; key End
+expect "it was there already" "pages scrolled to ${at##* }"
+show low.epub; expect "one with low pages" "pages of 'low.epub'"
+sleep 0.4; refuse "all of them are seen, and it is the first" "at page"
+show roll.epub; expect "one page ten times as high as wide has the width of a text" "pages of 'roll.epub'" "window of 860 by 633"
+from_here; key Next
+expect "and Page Down goes on by a screen" "pages scrolled to 537"
+from_here; key Next Prior
+expect "and back by one" "pages scrolled to 1074" "pages scrolled to 537"
+: >"$w/plugin"
+show long-crash.epub; expect "a page the plugin falls over, among many" "page 2 cannot be shown"
+for i in 1 2 3; do key End; sleep 0.3; key Home; sleep 0.3; done
+refuse "passed again and again it does not take the others with it" "no more pages"
+[ "$(grep -c '^page 1$' "$w/plugin")" = 1 ] && echo "PASS it was asked for once" >>"$w/results" || fail "it was asked for once"
+: >"$w/plugin"
+show crash-first.epub; expect "a first page the plugin falls over: the others are there" "pages of 'crash-first.epub'" "page 2 has"
+[ "$(grep -c '^page 0$' "$w/plugin")" = 1 ] && echo "PASS that one was asked for once too" >>"$w/results" || fail "that one was asked for once too"
+show long-silent.epub; expect "a page the plugin hangs over, among many" "pages of 'long-silent.epub'"
+from_here; key Next Next Next Next
+expect "is not waited for by who has gone past it" "page 2 is not waited for" "page 5 has"
 
 show locked.epub
 expect "one with a password: its icon, and why" "says 'This document has a password'" "card of 'locked.epub'"
@@ -196,7 +226,7 @@ is_gone "the window is killed: the plugin ends by itself" "$its"
 labwc --exit
 SESSION
 
-run_session 110 "$work/session.sh" || true
+run_session 130 "$work/session.sh" || true
 report_steps
 report_criticals "$work/out"
 if grep -v '^run ' "$work/box"; then bad "the sandbox is asked for as it should be"; else ok "the sandbox is asked for as it should be"; fi

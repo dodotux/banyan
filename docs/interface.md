@@ -300,14 +300,15 @@ line for every key from the first day.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and of each line
   the first 16 KiB: the window says so. A file with the name of a sound or a film that is a text (`go.mod`, a list of songs) is shown as one.
 - **Documents** (*not in 0.1.0*) are what a preview plugin takes (see there), PDF files first. The pages stand one below the other, as wide as a text, those that are wider
-  than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. The window comes with the first page. Which page it is
+  than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. One more than 2.5 times as high as wide is a roll: it has the width of a
+  text there too, and Page Down goes on in it by a screen. The window comes with the first page. Which page it is
   stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 72 MiB
   at most. A document with a password has its icon, and says so.
 - **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What
   can be played is what the GStreamer of the system can, from the file itself: a film that is somewhere else, or a list of addresses, is not played,
   and nothing is asked of the network. They are played in the process of the window itself, which no sandbox holds.
 - **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files. In a text those up and down scroll it, as Page Up, Page Down, Home, End and the wheel do, and only those to the side lead
-  on. In a document it is the same, but that Page Up and Page Down go from page to page. Enter opens the file with the default application, and a folder in the window that asked, and closes the preview, as soon as the disk has told which of them it is; P stops a film or a sound and lets it go on; F and F11 give it the whole screen, as a double click on a
+  on. In a document it is the same, but that Page Up and Page Down go from page to page, and on the last one down to its end. Enter opens the file with the default application, and a folder in the window that asked, and closes the preview, as soon as the disk has told which of them it is; P stops a film or a sound and lets it go on; F and F11 give it the whole screen, as a double click on a
   picture does. There the bar is seen while the pointer moves.
 - **It follows the window that asked**: another file selected there is shown here. In the columns and the list the arrows lead to the file before and the next
   one; among icons those that point up and down to the row above and below. It is closed with that window.

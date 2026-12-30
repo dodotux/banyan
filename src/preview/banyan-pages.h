@@ -17,6 +17,7 @@ G_DECLARE_FINAL_TYPE (BanyanPages, banyan_pages, BANYAN, PAGES, GtkWidget)
 
 GtkWidget *banyan_pages_new (BanyanProvider *provider);
 void banyan_pages_put (BanyanPages *self, guint number, GdkTexture *texture);
+void banyan_pages_put_bad (BanyanPages *self, guint number);
 void banyan_pages_set_whole (BanyanPages *self, gboolean whole);
 guint banyan_pages_get_page (BanyanPages *self);
 void banyan_pages_turn (BanyanPages *self, int by);
