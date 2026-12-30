@@ -32,6 +32,7 @@ typedef enum
   BANYAN_PROVIDER_ERROR_REFUSED, /* the plugin says that it cannot */
   BANYAN_PROVIDER_ERROR_FELL,    /* it crashed, did not answer in time or answered nonsense; it may be asked something else */
   BANYAN_PROVIDER_ERROR_GONE,    /* it did so too often, and is not started again */
+  BANYAN_PROVIDER_ERROR_PASSED,  /* nobody waits for the answer any more: banyan_provider_pass() */
 } BanyanProviderError;
 
 #define BANYAN_TYPE_PROVIDER (banyan_provider_get_type ())
@@ -49,6 +50,7 @@ gboolean banyan_provider_get_size (BanyanProvider *self, guint page, double *wid
 void banyan_provider_ask_sizes (BanyanProvider *self, guint page, GCancellable *cancellable, GAsyncReadyCallback ready, gpointer data);
 gboolean banyan_provider_ask_sizes_finish (BanyanProvider *self, GAsyncResult *result, GError **error);
 void banyan_provider_render (BanyanProvider *self, guint page, int width, int height, GCancellable *cancellable, GAsyncReadyCallback ready, gpointer data);
+void banyan_provider_pass (BanyanProvider *self);
 BanyanPage *banyan_provider_render_finish (BanyanProvider *self, GAsyncResult *result, GError **error);
 
 G_END_DECLS

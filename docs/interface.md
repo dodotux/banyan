@@ -86,7 +86,8 @@ the arrows and the paging are always drawn by our own code, in one look.
   is as with thumbnailers (see "Thumbnails"). These are data, not settings.
 - **The preview window starts it**, one process for each document, and it ends with that. It is no service of the session bus: what the bus
   starts would have all the rights of the user. It runs in the sandbox of the thumbnailers: no net, no bus, no file of the user but that
-  one, to read, and nothing to write to but memory of its own. Without `bwrap` none is started.
+  one, to read, and nothing to write to but memory of its own. Without `bwrap` none is started. Where the user has a systemd, all that it takes
+  together is 1 GiB and 256 threads at most: it runs in a scope of its own (`systemd-run`). Elsewhere each of its processes has the limit of a thumbnailer.
 - **It is spoken to on a socket**, which it has as descriptor 3, in the words of D-Bus: it is the client of the handshake
   (`EXTERNAL`), there is no bus and there are no names, and it answers at `/org/dodotux/PreviewProvider`. When the socket is closed it is to end.
 - `Open(s content_type) → (u pages, a{sv} info)`: the first question of all. `info` may hold `locked` (`b`): the document has a password, and no
@@ -94,11 +95,12 @@ the arrows and the paging are always drawn by our own code, in one look.
 - `Sizes(u first, u count) → a(dd)`: width and height of the pages from `first` on, counted from 0, in points, as many as are asked for or as there are.
 - `Render(u page, u most_width, u most_height) → (h pixels, u width, u height, u stride)`: the page as large as it is in so many pixels,
   in a memfd sealed against writing and shrinking; four bytes a pixel, blue, green, red and alpha on a little-endian machine, the
-  colours multiplied with alpha. 64 MiB at most.
-- It is asked one thing after another, and may refuse any with an error of D-Bus. The pages are pixels alone: no links, no text.
+  colours multiplied with alpha. 64 MiB at most. A row may have 64 bytes beside its pixels, the memfd 64 KiB beside the page.
+- It is asked one thing after another, and answers each once: one that says anything else is stopped, as when it fails. While it draws a page that nobody waits for any more it may
+  be stopped too, and is started again for the next. It may refuse any question with an error of D-Bus. The pages are pixels alone: no links, no text.
 - **Nothing is taken on its word**: the caller checks the numbers, the seals and how much is there before it shows anything.
 - **When it fails**: it crashes, does not answer within 10 s, answers nonsense or another number of pages than before. It is killed with all
-  that it has begun. That page says that it cannot be shown, and for the next one the plugin is started again; after the third time, and when
+  that it has begun. That page says that it cannot be shown, and is not asked for again; for the next one the plugin is started anew; after the third time, and when
   the document could not even be opened, there are the file's icon and properties. Each of these has a test with a plugin that misbehaves that way.
 - Video, sound and text are not part of the first version of the protocol (a stream of frames and text
   selection need another form); the preview window, itself a separate process, shows them.

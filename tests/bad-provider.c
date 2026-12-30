@@ -22,6 +22,7 @@
 
 static char does[64];
 static const char *path;
+static GDBusConnection *channel;
 
 static void
 say (const char *what, int number)
@@ -46,6 +47,37 @@ hang (void)
 {
   for (;;)
     pause ();
+}
+
+/* Calls that nobody has asked for, and that want to be answered. */
+static gpointer
+be_loud (gpointer data)
+{
+  for (;;)
+    {
+      g_autoptr (GDBusMessage) call = g_dbus_message_new_method_call (NULL, "/", "org.example.Loud", "Hear");
+
+      if (!g_dbus_connection_send_message (channel, call, G_DBUS_SEND_MESSAGE_FLAGS_NONE, NULL, NULL))
+        return NULL;
+      usleep (1000);
+    }
+}
+
+/* So many MiB in memory that is no memory of its own. */
+static void
+hoard (int most)
+{
+  static char block[1 << 20];
+  int fd = -1;
+
+  memset (block, 1, sizeof block);
+  for (int i = 0; i < most; i++)
+    {
+      if (i % 256 == 0)
+        fd = memfd_create ("hoard", MFD_CLOEXEC);
+      if (write (fd, block, sizeof block) != sizeof block)
+        abort ();
+    }
 }
 
 /* What a program that has got out of hand would try: a bit for each that it can do. In a sandbox it can do nothing of it. */
@@ -96,8 +128,16 @@ answer_open (GDBusMethodInvocation *invocation)
     n = 0;
   if (is ("many-pages"))
     n = 4000000000U;
-  if (is ("long"))
+  if (is ("long") || is ("long-crash") || is ("long-silent") || is ("cover"))
     n = 600;
+  if (is ("crash-first"))
+    n = 5;
+  if (is ("low"))
+    n = 4;
+  if (is ("roll"))
+    n = 1;
+  if (is ("hoard"))
+    hoard (1500);
   if (is ("changes"))
     n = 10 + (guint32) getpid () % 50000;
   if (is ("break-out"))
@@ -111,7 +151,7 @@ answer_open (GDBusMethodInvocation *invocation)
 static void
 answer_sizes (GVariant *parameters, GDBusMethodInvocation *invocation)
 {
-  guint32 first, count, all = is ("long") ? 600 : 3;
+  guint32 first, count, all = g_str_has_prefix (does, "long") || is ("cover") ? 600 : is ("crash-first") ? 5 : is ("low") ? 4 : is ("roll") ? 1 : 3;
   GVariantBuilder sizes;
 
   g_variant_get (parameters, "(uu)", &first, &count);
@@ -121,6 +161,12 @@ answer_sizes (GVariant *parameters, GDBusMethodInvocation *invocation)
     {
       double width = 200 + i, height = 300;
 
+      if (is ("cover"))
+        width = i == 0 ? 400 : 200;
+      if (is ("low"))
+        width = 3000;
+      if (is ("roll"))
+        height = 2000;
       if (i == 1 && is ("nan"))
         width = NAN;
       if (i == 1 && is ("no-width"))
@@ -148,9 +194,11 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
 
   g_variant_get (parameters, "(uuu)", &page, &width, &height);
   say ("page", (int) page);
-  if (page == 1 && (is ("crash-page") || is ("changes")))
+  if (page == 1 && (is ("crash-page") || is ("changes") || is ("long-crash")))
     abort ();
-  if (page == 1 && is ("silent-page"))
+  if (page == 0 && is ("crash-first"))
+    abort ();
+  if (page == 1 && (is ("silent-page") || is ("long-silent")))
     hang ();
   if (page == 1 && is ("refuse-page"))
     {
@@ -163,7 +211,9 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
   width += is ("wide");
   height += is ("high");
   stride = 4 * width;
-  row = g_new (guint32, width);
+  if (is ("long-rows"))
+    stride += 128;
+  row = g_new0 (guint32, stride / 4);
   for (guint32 x = 0; x < width; x++)
     row[x] = 0xff000000 | page << 16 | 0x1234;
   fd = memfd_create ("page", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -173,6 +223,8 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
       abort ();
   if (is ("short"))
     bytes -= 1;
+  if (is ("more-memory"))
+    bytes += 1 << 20;
   if (ftruncate (fd, (off_t) bytes) != 0)
     abort ();
   if (is ("unsealed"))
@@ -207,7 +259,17 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
     at = 7;
   if (is ("less-page"))
     at = -1;
+  if (is ("twice"))
+    {
+      g_autoptr (GDBusMessage) reply = g_dbus_message_new_method_reply (g_dbus_method_invocation_get_message (invocation));
+
+      g_dbus_message_set_body (reply, g_variant_new ("(huuu)", at, width, height, stride));
+      g_dbus_message_set_unix_fd_list (reply, fds);
+      g_dbus_connection_send_message (channel, reply, G_DBUS_SEND_MESSAGE_FLAGS_NONE, NULL, NULL);
+    }
   g_dbus_method_invocation_return_value_with_unix_fd_list (invocation, g_variant_new ("(huuu)", at, width, height, stride), fds);
+  if (is ("loud"))
+    g_thread_unref (g_thread_new ("loud", be_loud, NULL));
 }
 
 static void
@@ -267,6 +329,7 @@ main (int argc, char **argv)
                                            NULL, NULL);
   if (connection == NULL)
     return 2;
+  channel = connection;
   g_signal_connect_swapped (connection, "closed", G_CALLBACK (g_main_loop_quit), loop);
   g_dbus_connection_register_object (connection, "/org/dodotux/PreviewProvider", node->interfaces[0], &functions, NULL, NULL, NULL);
   g_dbus_connection_start_message_processing (connection);

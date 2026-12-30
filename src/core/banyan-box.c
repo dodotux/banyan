@@ -20,6 +20,10 @@
 /* And how large a file may be, for some hold the whole picture in one that is memory: enough for a hundred million
  * pixels, whatever is in them. */
 #define MOST_FILE (640UL * 1024 * 1024)
+/* What a plugin and all that it has begun may take together, the pages it has handed over and other memory that is shared too: that is not of its
+ * own, and no limit of a process counts it. And how many threads it may have. */
+#define MOST_TOGETHER "MemoryMax=1G"
+#define MOST_TASKS "TasksMax=256"
 /* Its folder for temporary files is memory too, and so is the one for the thumbnail; in bytes. */
 #define MOST_TEMPORARY "268435456"
 #define MOST_MADE "67108864"
@@ -191,15 +195,26 @@ limit_itself (gpointer data)
   set_limit (RLIMIT_CORE, 0);
 }
 
+/* systemd-run, where there is a systemd of the user that can hold a group of processes to its limits; NULL: there is none. */
+static char *
+dup_holder (void)
+{
+  g_autofree char *socket = g_build_filename (g_get_user_runtime_dir (), "systemd", "private", NULL);
+
+  return access (socket, F_OK) == 0 ? g_find_program_in_path ("systemd-run") : NULL;
+}
+
 /* PROGRAM sets out to look into FILE. SIDE: it makes a picture of so many pixels, which comes from its stdout; 0: it is given CHANNEL, a
  * descriptor that is closed here in any case, and says what it has to say there. NULL: it did not begin; without a sandbox the files of others
- * are looked into by nobody. */
+ * are looked into by nobody. One with a channel stays as long as somebody looks at the file, and has a limit for all it takes, if there is somebody to hold it to
+ * that; for a thumbnailer, which has some seconds, that would take longer than its work. */
 GSubprocess *
 banyan_box_start (char **program, GFile *file, int side, int channel, GError **error)
 {
   g_autofree char *bwrap = g_find_program_in_path ("bwrap");
   g_autoptr (GSubprocessLauncher) launcher = NULL;
   g_auto (GStrv) command = NULL;
+  g_autofree char *holder = channel >= 0 ? dup_holder () : NULL;
 
   launcher = g_subprocess_launcher_new ((side > 0 ? G_SUBPROCESS_FLAGS_STDOUT_PIPE : G_SUBPROCESS_FLAGS_STDOUT_SILENCE) | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
   if (channel >= 0)
@@ -215,6 +230,20 @@ banyan_box_start (char **program, GFile *file, int side, int channel, GError **e
       return NULL;
     }
   command = dup_command (bwrap, program, file, side);
+  if (holder != NULL)
+    {
+      /* It becomes the sandbox itself, so that its group is still the one that is killed. */
+      const char *const held[] = { holder, "--user", "--scope", "--quiet", "--collect", "-p", MOST_TOGETHER, "-p", "MemorySwapMax=0", "-p", MOST_TASKS, "--" };
+      g_autoptr (GStrvBuilder) words = g_strv_builder_new ();
+
+      for (guint i = 0; i < G_N_ELEMENTS (held); i++)
+        g_strv_builder_add (words, held[i]);
+      g_strv_builder_addv (words, (const char **) command);
+      g_strfreev (command);
+      command = g_strv_builder_end (words);
+      /* The bus it is told of may be another one than that of its systemd. */
+      g_subprocess_launcher_unsetenv (launcher, "DBUS_SESSION_BUS_ADDRESS");
+    }
   g_subprocess_launcher_set_child_setup (launcher, limit_itself, NULL, NULL);
   return g_subprocess_launcher_spawnv (launcher, (const char *const *) command, error);
 }

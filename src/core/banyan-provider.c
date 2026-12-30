@@ -11,6 +11,9 @@
  * not answer in ANSWER_SEC or answers nonsense is killed, and only the question it fell over is lost: with the next one it is
  * started again, until it has fallen MOST_FALLS times.
  *
+ * It speaks when it is asked, and once for each question. What it says beside that is not kept, and it is cut off for it (heard()): GDBus would
+ * answer every call, and keep the answers for one that does not read them, for as long as the document is there.
+ *
  * All of it is of the main thread. The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #define _GNU_SOURCE /* the seals */
@@ -37,6 +40,10 @@
 #define SIZES 256
 /* No page is so many times longer than wide, or wider than long. */
 #define MOST_SHAPE 100
+/* What a row of a page may have beside its pixels, and the memory it is in beside the page: some programs like round numbers. More would be
+ * memory that nobody has reckoned with. */
+#define MOST_ROW_REST 64
+#define MOST_REST 65536
 #define PATH "/org/dodotux/PreviewProvider"
 #define INTERFACE "org.dodotux.PreviewProvider1"
 
@@ -77,6 +84,7 @@ struct _BanyanProvider
   guint number;
   GSubprocess *process;
   GDBusConnection *connection;
+  int *owes; /* so many answers; read in the thread of GDBus too */
   GCancellable *life;
   guint late_id;
   gboolean late;
@@ -150,6 +158,7 @@ provider_stop (BanyanProvider *self)
       g_dbus_connection_close (self->connection, NULL, NULL, NULL);
     }
   g_clear_object (&self->connection);
+  g_clear_pointer (&self->owes, g_atomic_rc_box_release);
   if (self->process != NULL)
     banyan_box_stop (self->process);
   g_clear_object (&self->process);
@@ -211,6 +220,25 @@ static void
 connection_closed (BanyanProvider *self)
 {
   provider_fell (self, "it is gone");
+}
+
+/* All that comes from it, in the thread of GDBus, before anything is done with it. */
+static GDBusMessage *
+heard (GDBusConnection *connection, GDBusMessage *message, gboolean incoming, gpointer data)
+{
+  int *owes = data;
+  GDBusMessageType type = g_dbus_message_get_message_type (message);
+
+  if (!incoming || ((type == G_DBUS_MESSAGE_TYPE_METHOD_RETURN || type == G_DBUS_MESSAGE_TYPE_ERROR) && g_atomic_int_add (owes, -1) > 0))
+    return message;
+  g_object_unref (message);
+  /* Said once; the main thread hears that it is closed. */
+  if (g_atomic_int_exchange (owes, G_MININT / 2) > G_MININT / 4)
+    {
+      g_debug ("plugin speaks without being asked");
+      g_dbus_connection_close (connection, NULL, NULL, NULL);
+    }
+  return NULL;
 }
 
 /* What it answers */
@@ -351,13 +379,16 @@ page_take (int fd, const Question *question, guint32 width, guint32 height, guin
   if (width < 1 || height < 1 || width > (guint32) question->width || height > (guint32) question->height)
     return NULL;
   *why = "a page with rows of a strange length";
-  if (stride < 4 * (gsize) width || stride % 4 != 0 || length > BANYAN_PROVIDER_MOST_BYTES)
+  if (stride < 4 * (gsize) width || stride > 4 * (gsize) width + MOST_ROW_REST || stride % 4 != 0 || length > BANYAN_PROVIDER_MOST_BYTES)
     return NULL;
   *why = "a page that is not sealed";
   if (fd < 0 || (fcntl (fd, F_GET_SEALS) & seals) != seals || fcntl (fd, F_GET_SEALS) < 0)
     return NULL;
   *why = "a page that is not all there";
   if (fstat (fd, &status) != 0 || status.st_size < (goffset) length)
+    return NULL;
+  *why = "a page in more memory than it needs";
+  if (status.st_size > (goffset) length + MOST_REST)
     return NULL;
   *why = "a page that cannot be read";
   at = mmap (NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -402,6 +433,7 @@ static void
 provider_call (BanyanProvider *self, const char *method, GVariant *parameters, const char *type, GAsyncReadyCallback ready)
 {
   provider_give_time (self);
+  g_atomic_int_inc (self->owes);
   g_dbus_connection_call_with_unix_fd_list (self->connection, NULL, PATH, INTERFACE, method, parameters, G_VARIANT_TYPE (type),
                                             G_DBUS_CALL_FLAGS_NONE, G_MAXINT, NULL, self->life, ready, awaits_new (self));
 }
@@ -444,6 +476,9 @@ connected (GObject *source, GAsyncResult *result, gpointer data)
     }
   self->connection = g_steal_pointer (&connection);
   g_signal_connect_swapped (self->connection, "closed", G_CALLBACK (connection_closed), self);
+  self->owes = g_atomic_rc_box_new0 (int);
+  g_dbus_connection_add_filter (self->connection, heard, g_atomic_rc_box_acquire (self->owes), g_atomic_rc_box_release);
+  g_dbus_connection_start_message_processing (self->connection);
   provider_call (self, "Open", g_variant_new ("(s)", self->type), "(ua{sv})", opened);
 }
 
@@ -473,7 +508,8 @@ provider_start (BanyanProvider *self)
   provider_give_time (self);
   socket = g_socket_new_from_fd (ends[0], NULL);
   stream = g_socket_connection_factory_create_connection (socket);
-  g_dbus_connection_new (G_IO_STREAM (stream), guid, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_SERVER, NULL, self->life, connected, awaits_new (self));
+  g_dbus_connection_new (G_IO_STREAM (stream), guid,
+                         G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_SERVER | G_DBUS_CONNECTION_FLAGS_DELAY_MESSAGE_PROCESSING, NULL, self->life, connected, awaits_new (self));
 }
 
 /* Read once in the life of the process, by the first who needs it. */
@@ -661,6 +697,19 @@ banyan_provider_render (BanyanProvider *self, guint page, int width, int height,
   g_return_if_fail (BANYAN_IS_PROVIDER (self) && page < self->n_pages && width > 0 && height > 0);
 
   provider_add (self, (Question) { RENDER, page, width, height }, cancellable, ready, data);
+}
+
+/* Nobody waits for the page it is at any more: the plugin is stopped, for it does one thing after another, and started again for the next question. That
+ * is no fall. The page is answered with BANYAN_PROVIDER_ERROR_PASSED. */
+void
+banyan_provider_pass (BanyanProvider *self)
+{
+  g_return_if_fail (BANYAN_IS_PROVIDER (self));
+
+  if (self->closed || !self->asks || ((const Question *) g_task_get_task_data (g_queue_peek_head (&self->questions)))->kind != RENDER)
+    return;
+  provider_stop (self);
+  provider_answered (self, NULL, NULL, g_error_new_literal (BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_PASSED, "nobody waits for it"));
 }
 
 BanyanPage *

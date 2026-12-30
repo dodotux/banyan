@@ -4,7 +4,8 @@
  * The document that is asked for its pages (docs/interface.md, "Preview plugins"), against a plugin that goes wrong in every way that is
  * known (bad-provider.c) and a bwrap that notes what it is asked for (fake-bwrap/bwrap): a page is taken as it is, and nothing that is
  * none; whoever asked is told in time; one that fell is started again for the next question, three times; none is left when
- * the document is closed. ANSWER_SEC is 1 here. With "--real", and where a real bwrap may run, that it can do nothing beside.
+ * the document is closed; what it was not asked for is its end; and it is held to a limit where there is a systemd (fake-holder/systemd-run). ANSWER_SEC is 1
+ * here. With "--real", and where a real bwrap may run, that it can do nothing beside.
  */
 #include "banyan-provider.h"
 
@@ -16,7 +17,7 @@
 
 #include <glib/gstdio.h>
 
-static char *top, *log_path;
+static char *top, *log_path, *holder_log, *socket_path;
 
 typedef struct
 {
@@ -499,6 +500,91 @@ test_fell_alone (void)
   shut (g_steal_pointer (&provider));
 }
 
+/* It says more than it was asked for, when nobody asks it anything. */
+static void
+test_loud (gconstpointer does)
+{
+  BanyanProvider *provider = opened (does);
+  g_auto (Got) got = { 0 };
+
+  render (provider, 0, &got);
+  assert_page (&got, 0);
+  g_assert_cmpuint (count_lines ("start "), ==, 1);
+  for (int i = 0; i < 100; i++)
+    run (10);
+  assert_all_gone ();
+  /* That was its first fall, and the next question has a new one. */
+  render (provider, 2, &got);
+  assert_page (&got, 2);
+  g_assert_cmpuint (count_lines ("start "), ==, 2);
+  shut (provider);
+}
+
+/* A page that nobody waits for is no fall, however often. */
+static void
+test_pass (void)
+{
+  BanyanProvider *provider = opened ("silent-page");
+  g_auto (Got) got = { 0 };
+
+  banyan_provider_pass (provider);
+  for (int i = 0; i < 4; i++)
+    {
+      got_clear (&got);
+      banyan_provider_render (provider, 1, 40, 30, NULL, page_came, &got);
+      run (200);
+      g_assert_false (got.done);
+      banyan_provider_pass (provider);
+      wait_for (&got);
+      g_assert_error (got.error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_PASSED);
+    }
+  render (provider, 2, &got);
+  assert_page (&got, 2);
+  g_assert_cmpuint (count_lines ("start "), ==, 5);
+  shut (provider);
+}
+
+static void
+test_held (void)
+{
+  g_autofree char *text = NULL;
+  BanyanProvider *provider;
+  g_auto (Got) got = { 0 };
+
+  g_assert_true (g_file_set_contents (socket_path, "", 0, NULL));
+  provider = opened ("child");
+  g_unlink (socket_path);
+  render (provider, 0, &got);
+  assert_page (&got, 0);
+  shut (provider);
+  g_assert_true (g_file_get_contents (holder_log, &text, NULL, NULL));
+  g_assert_cmpstr (text, ==, "held --user --scope --quiet --collect -p MemoryMax=1G -p MemorySwapMax=0 -p TasksMax=256\n");
+  /* Without one it goes on as it is. */
+  g_unlink (holder_log);
+  provider = opened ("good");
+  shut (provider);
+  g_assert_false (g_file_test (holder_log, G_FILE_TEST_EXISTS));
+}
+
+/* It takes 1500 MiB that are of no process. */
+static void
+test_hoard (void)
+{
+  g_autoptr (BanyanProvider) provider = NULL;
+  g_auto (Got) got = { 0 };
+
+  if (!g_file_test (socket_path, G_FILE_TEST_EXISTS))
+    {
+      g_test_skip ("no systemd of the user is here");
+      return;
+    }
+  provider = document ("hoard");
+  banyan_provider_open (provider, NULL, open_came, &got);
+  wait_for (&got);
+  g_assert_error (got.error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_FELL);
+  banyan_provider_close (provider);
+}
+
 /* In a real sandbox: see break_out() of bad-provider.c for what each bit of the number means. */
 static void
 test_break_out (void)
@@ -516,8 +602,9 @@ main (int argc, char **argv)
   gboolean real = argc > 1 && strcmp (argv[1], "--real") == 0;
   static const char *const no_opening[] = { "exit", "silent", "noise", "crash-open", "silent-open", "no-pages", "many-pages", "locked-pages" };
   static const char *const bad_page[] = { "crash-page", "silent-page" };
-  static const char *const no_page[] = { "unsealed", "may-shrink", "may-write", "short", "pipe", "file", "wide", "high", "empty", "short-rows", "odd-rows", "wild-rows", "no-page", "less-page" };
+  static const char *const no_page[] = { "unsealed", "may-shrink", "may-write", "short", "pipe", "file", "wide", "high", "empty", "short-rows", "odd-rows", "wild-rows", "long-rows", "more-memory", "no-page", "less-page" };
   static const char *const no_sizes[] = { "nan", "no-width", "endless", "few-sizes", "more-sizes" };
+  static const char *const loud[] = { "loud", "twice" };
   static const char *const closed[] = { "silent", "silent-open", "silent-page" };
   int status;
 
@@ -537,9 +624,16 @@ main (int argc, char **argv)
   g_assert_true (g_file_set_contents (entry, text, -1, NULL));
   g_setenv ("XDG_DATA_HOME", share, TRUE);
   g_setenv ("XDG_DATA_DIRS", share, TRUE);
+  holder_log = g_build_filename (top, "held", NULL);
   if (!real)
     {
-      path = g_strdup_printf ("%s/fake-bwrap:%s", g_getenv ("TESTS_DIR"), g_getenv ("PATH"));
+      g_autofree char *systemd = g_build_filename (top, "run", "systemd", NULL), *run_dir = g_path_get_dirname (systemd);
+
+      g_mkdir_with_parents (systemd, 0700);
+      g_setenv ("XDG_RUNTIME_DIR", run_dir, TRUE);
+      g_setenv ("HOLDER_LOG", holder_log, TRUE);
+      g_setenv ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/none", TRUE);
+      path = g_strdup_printf ("%s/fake-bwrap:%s/fake-holder:%s", g_getenv ("TESTS_DIR"), g_getenv ("TESTS_DIR"), g_getenv ("PATH"));
       g_setenv ("PATH", path, TRUE);
       g_setenv ("BWRAP_LOG", box_log, TRUE);
       g_setenv ("PLUGIN_LOG", log_path, TRUE);
@@ -558,9 +652,13 @@ main (int argc, char **argv)
       argc--;
       argv++;
     }
+  socket_path = g_build_filename (g_get_user_runtime_dir (), "systemd", "private", NULL);
   g_test_init (&argc, &argv, NULL);
   if (real)
-    g_test_add_func ("/provider/break-out", test_break_out);
+    {
+      g_test_add_func ("/provider/break-out", test_break_out);
+      g_test_add_func ("/provider/hoard", test_hoard);
+    }
   else
     {
       g_test_add_func ("/provider/good", test_good);
@@ -586,6 +684,9 @@ main (int argc, char **argv)
       ADD ("no-page", no_page, test_no_page);
       ADD ("no-sizes", no_sizes, test_no_sizes);
       ADD ("closed", closed, test_closed);
+      ADD ("loud", loud, test_loud);
+      g_test_add_func ("/provider/pass", test_pass);
+      g_test_add_func ("/provider/held", test_held);
     }
   status = g_test_run ();
   bad = g_build_filename (top, "file.bad", NULL);
@@ -593,6 +694,14 @@ main (int argc, char **argv)
   g_unlink (bad);
   g_unlink (log_path);
   g_unlink (box_log);
+  g_unlink (holder_log);
+  if (!real)
+    {
+      g_autofree char *systemd = g_path_get_dirname (socket_path), *run_dir = g_path_get_dirname (systemd);
+
+      g_rmdir (systemd);
+      g_rmdir (run_dir);
+    }
   g_unlink (entry);
   g_rmdir (previewers);
   g_rmdir (dodo);
