@@ -53,6 +53,8 @@
 #define CARD_WIDTH 620
 #define CARD_HEIGHT 340
 #define ICON 128
+/* A name has so much of the bar, or all it needs, before the button beside it says with what a file is opened. */
+#define NAME_WIDTH 240
 /* An arrow scrolls a text by so many lines. */
 #define SCROLL_LINES 3
 /* Of a document they are so high. */
@@ -284,6 +286,33 @@ window_get_most_pixels (BanyanPreviewWindow *self, int *width, int *height)
   window_guess_most_pixels (self, width, height);
 }
 
+/* What the buttons that open the file say: with what, or where there is little room beside the name only what they do. */
+static void
+window_name_openers (BanyanPreviewWindow *self)
+{
+  g_autofree char *with = self->program != NULL ? g_strdup_printf ("Open with %s", g_app_info_get_display_name (self->program)) : NULL;
+
+  for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
+    {
+      GtkWidget *opener = self->openers[i], *items = gtk_widget_get_parent (opener);
+      const char *label = with != NULL ? with : "Open";
+      int all, name;
+
+      if (with != NULL)
+        {
+          /* What there is for the two of them. */
+          gtk_button_set_label (GTK_BUTTON (opener), with);
+          gtk_widget_measure (gtk_widget_get_parent (items), GTK_ORIENTATION_HORIZONTAL, -1, NULL, &all, NULL, NULL);
+          gtk_widget_measure (self->names[i], GTK_ORIENTATION_HORIZONTAL, -1, NULL, &name, NULL, NULL);
+          if (banyan_float_get_width (BANYAN_FLOAT (self->seen_part)) - (all - name) < MIN (name, NAME_WIDTH))
+            label = "Open";
+        }
+      gtk_button_set_label (GTK_BUTTON (opener), label);
+      gtk_widget_set_tooltip_text (opener, label != with ? with : NULL);
+    }
+  g_debug ("opener says '%s'", gtk_button_get_label (GTK_BUTTON (self->openers[0])));
+}
+
 /* As large as a document wants to be, where there is so much room at most, without the bar. */
 static void
 window_get_pages_size (BanyanPreviewWindow *self, int most_width, int most_height, int *width, int *height)
@@ -339,6 +368,7 @@ window_fit_into (BanyanPreviewWindow *self, int most_width, int most_height)
   self->height = height;
   g_debug ("window of %d by %d", width, height);
   banyan_float_set_size (BANYAN_FLOAT (self->seen_part), width, height);
+  window_name_openers (self);
 }
 
 static void
@@ -373,6 +403,7 @@ seen_part_dragged (BanyanPreviewWindow *self)
   if (!self->by_user)
     g_debug ("window sized by the user");
   self->by_user = TRUE;
+  window_name_openers (self);
 }
 
 /* Before it is there the compositor tells how much room there is on its screen. GTK has reckoned without that by now, and does so once
@@ -605,6 +636,7 @@ window_turn_to (BanyanPreviewWindow *self, const char *kind, GFile *file)
   if (self->media != NULL && !g_file_equal (file, self->media_file))
     window_forget_media (self);
   window_fit (self);
+  window_name_openers (self);
   if (!gtk_widget_get_visible (GTK_WIDGET (self)))
     gtk_window_present (GTK_WINDOW (self));
 }
@@ -1184,18 +1216,14 @@ opener_came (GObject *source, GAsyncResult *result, gpointer data)
   g_autoptr (GError) error = NULL;
   g_autoptr (GAppInfo) program = g_file_query_default_handler_finish (G_FILE (source), result, &error);
   BanyanPreviewWindow *self = data;
-  g_autofree char *label = NULL;
 
   /* The window may be gone then. */
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     return;
   g_set_object (&self->program, program);
-  label = program != NULL ? g_strdup_printf ("Open with %s", g_app_info_get_display_name (program)) : NULL;
   for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
-    {
-      gtk_button_set_label (GTK_BUTTON (self->openers[i]), label != NULL ? label : "Open");
-      gtk_widget_set_visible (self->openers[i], program != NULL);
-    }
+    gtk_widget_set_visible (self->openers[i], program != NULL);
+  window_name_openers (self);
   window_known (self);
 }
 
@@ -1227,11 +1255,11 @@ window_told (const BanyanAbout *about, gpointer data)
   else
     gtk_image_set_from_icon_name (GTK_IMAGE (self->icon), "text-x-generic");
   if (known && about->is_folder)
-    for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
-      {
-        gtk_button_set_label (GTK_BUTTON (self->openers[i]), "Open");
+    {
+      for (guint i = 0; i < G_N_ELEMENTS (self->openers); i++)
         gtk_widget_set_visible (self->openers[i], TRUE);
-      }
+      window_name_openers (self);
+    }
   else if (known)
     g_file_query_default_handler_async (self->file, G_PRIORITY_DEFAULT, self->cancellable, opener_came, self);
   else
@@ -1385,6 +1413,7 @@ window_place_changed (BanyanPreviewWindow *self)
   else
     gtk_widget_remove_css_class (GTK_WIDGET (self), "filled");
   banyan_float_set_filled (BANYAN_FLOAT (self->seen_part), filled);
+  window_name_openers (self);
   /* It may be another file by now. */
   if (!filled)
     window_fit (self);

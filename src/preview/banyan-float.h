@@ -10,6 +10,7 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (BanyanFloat, banyan_float, BANYAN, FLOAT, GtkWidget)
 
 GtkWidget *banyan_float_new (GtkWidget *child, int least_width, int least_height);
+int banyan_float_get_width (BanyanFloat *self);
 void banyan_float_set_size (BanyanFloat *self, int width, int height);
 void banyan_float_set_filled (BanyanFloat *self, gboolean filled);
 

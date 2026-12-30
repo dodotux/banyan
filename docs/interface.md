@@ -283,7 +283,7 @@ line for every key from the first day.
   many files are in it. The settings for thumbnails do not matter here: who opens this window wants to see the file.
 - **It is as large as what it shows**, 85 % of the screen at most, and has another size with another file, its middle always at the same
   place, until the user gives it one by an edge: then it keeps that until it is closed. For the compositor the window has the largest size all the time; what is not
-  seen of it lets clicks through. A picture has a point of the desktop for each of its own at most.
+  seen of it lets clicks through. A picture has a point of the desktop for each of its own at most. In a narrow window the name has the room, and the button beside it says no more than *Open*.
 - **A place the compositor gives it**, a half or a quarter of the screen or all of it, it fills with what is seen, and has its own size again after that. The bar moves
   the window; taken to a screen of another size it is as large as it can be there. A compositor that does not tell of the new screen
   leaves it no more room than the first one had.

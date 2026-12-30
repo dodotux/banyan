@@ -188,6 +188,15 @@ drag_update (BanyanFloat *self, double x, double y)
   g_signal_emit (self, signals[DRAGGED], 0);
 }
 
+/* Of what is seen. */
+int
+banyan_float_get_width (BanyanFloat *self)
+{
+  g_return_val_if_fail (BANYAN_IS_FLOAT (self), 0);
+
+  return self->filled ? self->room_width : self->width;
+}
+
 /* So large, with its middle where that is. */
 void
 banyan_float_set_size (BanyanFloat *self, int width, int height)

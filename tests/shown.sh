@@ -34,7 +34,7 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 h=$work/home
 mkdir -p "$h/f/isles"
-for picture in wide:400:250 tall:300:420 large:3000:1500 dot:16:16; do
+for picture in wide:400:250 tall:300:420 large:3000:1500 dot:16:16 the-swirl-of-the-lagoon-at-dusk:16:16; do
 	size=${picture#*:}
 	"$new_png" "$h/f/${picture%%:*}.png" "${size%:*}" "${size#*:}" || { echo "shown.sh: cannot make a picture" >&2; exit 2; }
 done
@@ -63,7 +63,9 @@ mkdir -p "$h/.config/labwc" "$h/.local/share/applications"
 printf '#!/bin/sh\necho "$1" >>"%s/opened"\n' "$work" >"$work/opener"
 chmod +x "$work/opener"
 printf '[Desktop Entry]\nType=Application\nName=Opener\nExec=%s %%f\nMimeType=text/plain;\n' "$work/opener" >"$h/.local/share/applications/opener.desktop"
-printf '[Default Applications]\ntext/plain=opener.desktop\n' >"$h/.config/mimeapps.list"
+# And one for pictures, whose name takes half of a narrow bar.
+printf '[Desktop Entry]\nType=Application\nName=Viewer of Pictures\nExec=true %%f\nMimeType=image/png;\n' >"$h/.local/share/applications/viewer.desktop"
+printf '[Default Applications]\ntext/plain=opener.desktop\nimage/png=viewer.desktop\n' >"$h/.config/mimeapps.list"
 cat >"$h/.config/labwc/rc.xml" <<'XML'
 <labwc_config><keyboard><default/>
 <keybind key="W-7"><action name="SnapToEdge" direction="left"/></keybind>
@@ -104,7 +106,12 @@ show large.png
 expect "one larger than the screen: 85 % of that" "window of 1088 by 580" "of 3000 by 1500"
 sleep 0.4; refuse "in as many pixels as are to be seen" "picture has 3000"
 show dot.png
-expect "a small one: the least there is" "window of 360 by 256"
+expect "a small one: the least there is" "window of 360 by 256" "opener says 'Open with Viewer of Pictures'"
+show the-swirl-of-the-lagoon-at-dusk.png
+expect "one with a long name in a narrow window: that has the room" "picture of 'the-swirl-of-the-lagoon-at-dusk.png'" "opener says 'Open'"
+sleep 0.2; from_here; key f
+expect "on the whole screen there is enough for both" "opener says 'Open with Viewer of Pictures'"
+key Escape; sleep 0.3
 show spoilt.png
 expect "one that is none: its icon" "no picture" "card of 'spoilt.png'" "window of 620 by 376"
 show nowhere.png
