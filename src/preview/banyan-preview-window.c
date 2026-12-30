@@ -19,7 +19,8 @@
  * What a name says is one of them is looked into first: it may be a text.
  *
  * A file that is none of these is offered to the preview plugins (banyan-provider.c): one that has pages is shown with them (banyan-pages.c), once the
- * first is there.
+ * first is there. While an arrow is held down documents pass by faster than they are opened: the one that is on its way is let come for PASS_MSEC and
+ * shown, as with pictures, and the one that is wanted by then is next.
  *
  * Signals: "step", with a GtkDirectionType: another file is wanted; "enter": the user goes into the folder that is shown.
  *
@@ -66,6 +67,8 @@
 /* A document is as wide as a text, and one whose pages are wider than high up to as much. */
 #define PAGES_WIDTH 860
 #define PAGES_MOST_WIDTH 1280
+/* So long after it was begun a document may still come that the user has gone past. */
+#define PASS_MSEC 200
 /* The number of the page is there for so long after it was scrolled. */
 #define NUMBER_MSEC 1100
 /* The icon is shown when there was nothing better for so long. */
@@ -128,6 +131,12 @@ struct _BanyanPreviewWindow
   double pages_shape;     /* the first page is so many times as high as wide */
   guint n_pages;
   BanyanProvider *provider; /* of a document that is not shown yet; NULL: none */
+  GFile *document;          /* that one; it may be one the user has gone past */
+  GCancellable *asks;       /* what is asked of it */
+  gint64 begun;
+  double shape;             /* as pages_shape, of that one */
+  guint pass_id;            /* until one that was gone past goes */
+  char *awaited;            /* the type of the file, a document whose turn it is after that; NULL: it is none */
   GtkMediaStream *media;  /* that is shown; NULL: none */
   GFile *media_file;      /* and what it is of */
   GtkMediaStream *coming; /* that is opened; NULL: none */
@@ -180,6 +189,7 @@ G_DEFINE_FINAL_TYPE (BanyanPreviewWindow, banyan_preview_window, GTK_TYPE_APPLIC
 static void window_read_next (BanyanPreviewWindow *self);
 static gboolean window_fit_picture (gpointer data);
 static void window_say (BanyanPreviewWindow *self, guint line, const char *text);
+static void window_begin_document (BanyanPreviewWindow *self, const char *type);
 
 /* The window at its largest, with what goes beside that. */
 static void
@@ -313,19 +323,19 @@ window_name_openers (BanyanPreviewWindow *self)
   g_debug ("opener says '%s'", gtk_button_get_label (GTK_BUTTON (self->openers[0])));
 }
 
-/* As large as a document wants to be, where there is so much room at most, without the bar. */
+/* As large as a document of N pages wants to be, the first of them SHAPE times as high as wide, where there is so much room at most, without the bar. */
 static void
-window_get_pages_size (BanyanPreviewWindow *self, int most_width, int most_height, int *width, int *height)
+window_get_pages_size (BanyanPreviewWindow *self, double shape, guint n, int most_width, int most_height, int *width, int *height)
 {
-  int most = self->pages_shape < 1 ? PAGES_MOST_WIDTH : PAGES_WIDTH, wide, high;
+  int most = shape < 1 ? PAGES_MOST_WIDTH : PAGES_WIDTH, wide, high;
 
   *width = MIN (most, most_width);
   /* A slide is seen as a whole. */
-  if (self->pages_shape < 1)
-    *width = MIN (*width, MAX (PAGES_WIDTH, (int) ((most_height - 2 * BANYAN_PAGES_GAP) / self->pages_shape) + 2 * BANYAN_PAGES_MARGIN));
-  banyan_pages_fit (self->pages_shape, *width, most_height, FALSE, 1, &wide, &high);
+  if (shape < 1)
+    *width = MIN (*width, MAX (PAGES_WIDTH, (int) ((most_height - 2 * BANYAN_PAGES_GAP) / shape) + 2 * BANYAN_PAGES_MARGIN));
+  banyan_pages_fit (shape, *width, most_height, FALSE, 1, &wide, &high);
   /* All of a short one. */
-  *height = (int) MIN (most_height, self->n_pages * (high + (double) BANYAN_PAGES_GAP) + BANYAN_PAGES_GAP);
+  *height = (int) MIN (most_height, n * (high + (double) BANYAN_PAGES_GAP) + BANYAN_PAGES_GAP);
 }
 
 /* As large as what is shown, where there is so much room at most. */
@@ -359,7 +369,7 @@ window_fit_into (BanyanPreviewWindow *self, int most_width, int most_height)
       height = self->text_height;
     }
   else if (strcmp (shown, "pages") == 0)
-    window_get_pages_size (self, most_width, most_height, &width, &height);
+    window_get_pages_size (self, self->pages_shape, self->n_pages, most_width, most_height, &width, &height);
   width = CLAMP (MIN (width, most_width), LEAST_WIDTH, MAX (LEAST_WIDTH, most_width));
   height = CLAMP (MIN (height, most_height), LEAST_HEIGHT, MAX (LEAST_HEIGHT, most_height)) + bar;
   if (width == self->width && height == self->height)
@@ -574,9 +584,50 @@ window_forget_pages (BanyanPreviewWindow *self)
 static void
 window_drop_provider (BanyanPreviewWindow *self)
 {
+  g_clear_handle_id (&self->pass_id, g_source_remove);
+  if (self->asks != NULL)
+    g_cancellable_cancel (self->asks);
+  g_clear_object (&self->asks);
   if (self->provider != NULL)
     banyan_provider_close (self->provider);
   g_clear_object (&self->provider);
+  g_clear_object (&self->document);
+}
+
+/* The one that was on its way is there, or is not to come. */
+static void
+window_next_document (BanyanPreviewWindow *self)
+{
+  g_autofree char *type = g_steal_pointer (&self->awaited);
+
+  window_drop_provider (self);
+  if (type != NULL)
+    window_begin_document (self, type);
+}
+
+static gboolean
+window_has_passed (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+
+  self->pass_id = 0;
+  window_next_document (self);
+  return G_SOURCE_REMOVE;
+}
+
+/* The user goes on to FILE. */
+static void
+window_pass_document (BanyanPreviewWindow *self, GFile *file)
+{
+  gint64 left = self->begun / 1000 + PASS_MSEC - g_get_monotonic_time () / 1000;
+
+  g_clear_pointer (&self->awaited, g_free);
+  if (self->provider == NULL || self->pass_id != 0)
+    return;
+  if (left <= 0 || g_file_equal (self->document, file))
+    window_drop_provider (self);
+  else
+    self->pass_id = g_timeout_add ((guint) left, window_has_passed, self);
 }
 
 static void
@@ -879,14 +930,19 @@ pages_gone (BanyanPreviewWindow *self)
     window_show_card (self);
 }
 
+/* FIRST: the picture of the first page; NULL: that one cannot be shown. */
 static void
 window_show_pages (BanyanPreviewWindow *self, GdkTexture *first)
 {
+  gboolean passes = self->pass_id != 0;
   GtkWidget *scrolled = gtk_scrolled_window_new (), *before = self->pages_place;
   GtkAdjustment *scroll;
 
   g_clear_handle_id (&self->number_id, g_source_remove);
   self->pages = banyan_pages_new (self->provider);
+  self->n_pages = banyan_provider_get_n_pages (self->provider);
+  self->pages_shape = self->shape;
+  /* It is the pages that close it now. */
   g_clear_object (&self->provider);
   if (first != NULL)
     banyan_pages_put (BANYAN_PAGES (self->pages), 0, first);
@@ -915,16 +971,26 @@ window_show_pages (BanyanPreviewWindow *self, GdkTexture *first)
   if (before != NULL)
     gtk_stack_remove (GTK_STACK (self->stack), before);
   gtk_stack_page_set_name (gtk_stack_get_page (GTK_STACK (self->stack), self->pages_place), "pages");
-  window_seen (self);
-  window_turn_to (self, "pages", self->file);
+  if (passes)
+    window_wait (self);
+  else
+    window_seen (self);
+  window_turn_to (self, "pages", self->document);
   window_tell_page (self);
-  window_read_next (self);
+  window_next_document (self);
+  if (!passes)
+    window_read_next (self);
 }
 
 /* It is no document, or none for us; WHY (NULL): what is to be said of it. */
 static void
 window_no_pages (BanyanPreviewWindow *self, const char *why)
 {
+  if (self->pass_id != 0)
+    {
+      window_next_document (self);
+      return;
+    }
   window_drop_provider (self);
   if (why != NULL)
     g_debug ("says '%s'", why);
@@ -947,8 +1013,11 @@ first_page_came (GObject *source, GAsyncResult *result, gpointer data)
   if (error != NULL)
     g_debug ("no first page: %s", error->message);
   /* The others may be good. */
-  if (g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_GONE) || (error != NULL && self->n_pages == 1))
+  if (g_error_matches (error, BANYAN_PROVIDER_ERROR, BANYAN_PROVIDER_ERROR_GONE) || (error != NULL && banyan_provider_get_n_pages (self->provider) == 1))
     window_no_pages (self, NULL);
+  /* What came after it is there already. */
+  else if (self->pass_id != 0 && self->seen)
+    window_drop_provider (self);
   else
     window_show_pages (self, texture);
 }
@@ -970,9 +1039,8 @@ first_size_came (GObject *source, GAsyncResult *result, gpointer data)
       window_no_pages (self, NULL);
       return;
     }
-  self->n_pages = banyan_provider_get_n_pages (self->provider);
   banyan_provider_get_size (self->provider, 0, &width, &height);
-  self->pages_shape = height / width;
+  self->shape = height / width;
   /* As large as it will be seen, so that it is drawn once. */
   if (gtk_widget_get_mapped (GTK_WIDGET (self)) && (self->filled || self->by_user))
     {
@@ -989,10 +1057,10 @@ first_size_came (GObject *source, GAsyncResult *result, gpointer data)
           wide = (int) (wide / scale);
           high = (int) (high / scale) + bar_height (self);
         }
-      window_get_pages_size (self, wide, high - bar_height (self), &wide, &high);
+      window_get_pages_size (self, self->shape, banyan_provider_get_n_pages (self->provider), wide, high - bar_height (self), &wide, &high);
     }
-  banyan_pages_fit (self->pages_shape, wide, high, gtk_window_is_fullscreen (GTK_WINDOW (self)), scale, &wide, &high);
-  banyan_provider_render (self->provider, 0, wide, high, self->cancellable, first_page_came, self);
+  banyan_pages_fit (self->shape, wide, high, gtk_window_is_fullscreen (GTK_WINDOW (self)), scale, &wide, &high);
+  banyan_provider_render (self->provider, 0, wide, high, self->asks, first_page_came, self);
 }
 
 static void
@@ -1012,16 +1080,27 @@ document_opened (GObject *source, GAsyncResult *result, gpointer data)
   else if (banyan_provider_is_locked (self->provider))
     window_no_pages (self, "This document has a password");
   else
-    banyan_provider_ask_sizes (self->provider, 0, self->cancellable, first_size_came, self);
+    banyan_provider_ask_sizes (self->provider, 0, self->asks, first_size_came, self);
+}
+
+static void
+window_begin_document (BanyanPreviewWindow *self, const char *type)
+{
+  self->provider = banyan_provider_new (self->file, type);
+  self->document = g_object_ref (self->file);
+  self->asks = g_cancellable_new ();
+  self->begun = g_get_monotonic_time ();
+  banyan_provider_open (self->provider, self->asks, document_opened, self);
 }
 
 /* The file is of TYPE, which nothing of our own shows. */
 static void
 window_open_document (BanyanPreviewWindow *self, const char *type)
 {
-  window_drop_provider (self);
-  self->provider = banyan_provider_new (self->file, type);
-  banyan_provider_open (self->provider, self->cancellable, document_opened, self);
+  if (self->provider != NULL)
+    self->awaited = g_strdup (type);
+  else
+    window_begin_document (self, type);
 }
 
 /* By a key: PAGES down, or less than 0: up; END: as far as it goes. */
@@ -1314,7 +1393,7 @@ banyan_preview_window_show (BanyanPreviewWindow *self, GFile *file)
   self->seen = self->known = self->opens = FALSE;
   /* Nobody listens to it any more; the film stands still until there is something else. */
   media_drop (self, &self->coming);
-  window_drop_provider (self);
+  window_pass_document (self, file);
   if (self->media != NULL)
     gtk_media_stream_pause (self->media);
   g_cancellable_cancel (self->cancellable);
@@ -1568,6 +1647,7 @@ banyan_preview_window_dispose (GObject *object)
   g_clear_handle_id (&self->still_id, g_source_remove);
   g_clear_handle_id (&self->number_id, g_source_remove);
   window_drop_provider (self);
+  g_clear_pointer (&self->awaited, g_free);
   g_clear_weak_pointer (&self->monitor);
   g_clear_pointer (&self->asker, banyan_asker_free);
   media_drop (self, &self->coming);

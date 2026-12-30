@@ -188,6 +188,15 @@ for i in good slow long silent-open good slow silent-open long; do echo "show fi
 from_here; show wide.png
 expect "many that pass by" "picture of 'wide.png'"
 sleep 0.5; refuse "the last one stays" "pages of"
+# Where the machine is slow a plugin is not there in time: it is enough that it comes once.
+seen=
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	from_here; echo "show file://$f/good.epub" >&3; sleep 0.02; echo "show file://$f/silent-open.epub" >&3; sleep 0.6
+	if tail -n "+$((mark + 1))" "$w/out" | grep -q "pages of 'good.epub'"; then seen=yes; break; fi
+done
+[ -n "$seen" ] && echo "PASS one that passes by is seen when it is there soon" >>"$w/results" || fail "one that passes by is seen when it is there soon"
+show good.epub; expect "one that hangs does not hold up the next" "pages of 'good.epub'"
+show wide.png; expect "a picture again" "picture of 'wide.png'"
 for i in $(sed -n 's/^start //p' "$w/plugin"); do is_gone "no plugin of them is left" "$i"; done 2>/dev/null
 show silent-page.epub
 expect "one that hangs over a page" "pages of 'silent-page.epub'"
