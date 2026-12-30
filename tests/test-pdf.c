@@ -36,8 +36,11 @@ typedef struct
   const char *more; /* what else the page says of itself */
 } Page;
 
+/* For "more": nothing is drawn on the page. */
+static const char empty[] = " ";
+
 /* The quarters of the paper, from left to right and downwards. */
-static const guint8 quarters[4][3] = { { 204, 51, 51 }, { 51, 204, 51 }, { 51, 51, 204 }, { 102, 102, 102 } };
+static const guint8 quarters[][3] = { { 204, 51, 51 }, { 51, 204, 51 }, { 51, 51, 204 }, { 102, 102, 102 }, { 255, 255, 255 } /* the paper itself */ };
 
 static void
 add_object (GString *pdf, GArray *at, const char *what)
@@ -69,7 +72,7 @@ pdf_write (const Page *pages, guint n, gboolean locked)
       g_autoptr (GString) draws = g_string_new (NULL);
       g_autofree char *says = NULL, *stream = NULL;
 
-      for (int q = 0; q < 4; q++)
+      for (int q = 0; q < 4 && page->more != empty; q++)
         g_string_append_printf (draws, "%.1f %.1f %.1f rg %.1f %.1f %.1f %.1f re f\n", quarters[q][0] / 255.0, quarters[q][1] / 255.0,
                                 quarters[q][2] / 255.0, q % 2 * wide, q < 2 ? high : 0, wide, high);
       says = g_strdup_printf ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Rotate %d %s /Contents %u 0 R >>", page->width,
@@ -344,8 +347,8 @@ sizes_in (GVariant *answer, double sizes[][2], guint most)
 static void
 test_pages (void)
 {
-  static const Page pages[] = { { 200, 300, 0, NULL }, { 400, 100, 0, NULL }, { 200, 300, 90, NULL }, { 200, 300, 180, NULL }, { 200, 400, 0, "/CropBox [0 200 200 400]" } };
-  static const double sizes[][2] = { { 200, 300 }, { 400, 100 }, { 300, 200 }, { 200, 300 }, { 200, 200 } };
+  static const Page pages[] = { { 200, 300, 0, NULL }, { 400, 100, 0, NULL }, { 200, 300, 90, NULL }, { 200, 300, 180, NULL }, { 200, 400, 0, "/CropBox [0 200 200 400]" }, { 100, 100, 0, empty } };
+  static const double sizes[][2] = { { 200, 300 }, { 400, 100 }, { 300, 200 }, { 200, 300 }, { 200, 200 }, { 100, 100 } };
   g_autoptr (GVariant) all = NULL, some = NULL, none = NULL, refused = NULL;
   double its[G_N_ELEMENTS (sizes)][2];
   gboolean locked;
@@ -366,9 +369,9 @@ test_pages (void)
       g_assert_cmpfloat (its[i][0], ==, sizes[i][0]);
       g_assert_cmpfloat (its[i][1], ==, sizes[i][1]);
     }
-  some = ask (&plugin, "Sizes", g_variant_new ("(uu)", 3, G_MAXUINT32), "(a(dd))", NULL);
+  some = ask (&plugin, "Sizes", g_variant_new ("(uu)", 4, G_MAXUINT32), "(a(dd))", NULL);
   g_assert_cmpuint (sizes_in (some, its, 0), ==, 2);
-  none = ask (&plugin, "Sizes", g_variant_new ("(uu)", 5, 1), "(a(dd))", NULL);
+  none = ask (&plugin, "Sizes", g_variant_new ("(uu)", 6, 1), "(a(dd))", NULL);
   g_assert_cmpuint (sizes_in (none, its, 0), ==, 0);
 
   assert_page (&plugin, 0, 400, 600, 400, 600, "0123");
@@ -378,7 +381,9 @@ test_pages (void)
   assert_page (&plugin, 3, 200, 300, 200, 300, "3210");
   /* The upper half of the paper: two colours. */
   assert_page (&plugin, 4, 100, 100, 100, 100, "0101");
-  g_assert_null (ask (&plugin, "Render", g_variant_new ("(uuu)", 5, 100, 100), "(huuu)", NULL));
+  /* White paper, though nothing says so. */
+  assert_page (&plugin, 5, 100, 100, 100, 100, "4444");
+  g_assert_null (ask (&plugin, "Render", g_variant_new ("(uuu)", 6, 100, 100), "(huuu)", NULL));
   g_assert_null (ask (&plugin, "Render", g_variant_new ("(uuu)", 0, 0, 100), "(huuu)", NULL));
   plugin_end (&plugin);
 }

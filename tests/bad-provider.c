@@ -159,6 +159,9 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
     }
   if (is ("slow"))
     usleep (200000);
+  /* Larger than it was asked for, and all there. */
+  width += is ("wide");
+  height += is ("high");
   stride = 4 * width;
   row = g_new (guint32, width);
   for (guint32 x = 0; x < width; x++)
@@ -187,12 +190,9 @@ answer_page (GVariant *parameters, GDBusMethodInvocation *invocation)
         abort ();
       fd = ends[0];
     }
+  /* One that is large enough, and may be written to by others. */
   if (is ("file"))
-    fd = open (path, O_RDONLY);
-  if (is ("wide"))
-    width++;
-  if (is ("high"))
-    height++;
+    fd = open ("/usr/bin/env", O_RDONLY);
   if (is ("empty"))
     width = 0;
   if (is ("short-rows"))

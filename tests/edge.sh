@@ -181,6 +181,10 @@ from_here; hand to 190 586 wait 60 down wait 60 to 300 586 wait 60 up wait 100; 
 refuse "below the sidebar there is no edge to drag" "sidebar is"
 # Nothing is beside the buttons of the window, which take 135 in GTK's own theme: that place moves it, by 60 and 40.
 free=808
+from_here; hand to $free 17 wait 60 down up down up wait 200
+expect "a double click there maximizes it: no button is there" "room 1088:"
+from_here; hand to 1128 17 wait 60 down up down up wait 200
+expect "and another one brings it back" "room 768:"
 from_here; hand to $free 17 wait 60 down wait 60 to $((free + 60)) 57 wait 60 up wait 100 to 80 626 wait 60 down up
 expect "the free place beside the buttons of the window moves it" "panels stand: 0 0 0"
 from_here; hand down up; expect "with all that is in it" "panels stand: 190 0 0"

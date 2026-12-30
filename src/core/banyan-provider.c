@@ -281,7 +281,7 @@ size_fits (Size *size)
     return FALSE;
   size->width = MAX (size->width, size->height / MOST_SHAPE);
   size->height = MAX (size->height, size->width / MOST_SHAPE);
-  return isfinite (size->width) && isfinite (size->height);
+  return TRUE;
 }
 
 static void
