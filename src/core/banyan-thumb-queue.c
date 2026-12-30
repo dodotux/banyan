@@ -7,7 +7,7 @@
  *
  * A file goes through these steps, each when its turn comes:
  *   look    a thread asks the disk for the file, for its thumbnail and for who makes one: AT_ONCE_LOOK at a time;
- *   make    the thumbnailer runs, in a sandbox (bwrap): no net, nothing of the user but that one file, to read, and
+ *   make    the thumbnailer runs, in a sandbox (banyan-box.c): no net, nothing of the user but that one file, to read, and
  *           nothing to write to but some memory, which goes with it. What it has made comes out through a pipe. So many
  *           at a time as half the processors, AT_ONCE_MAKE at most, each for MAKE_SEC;
  *   take    a thread checks what was made, keeps it and hands it out.
@@ -26,13 +26,12 @@
  */
 #include "banyan-thumb-queue.h"
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "banyan-box.h"
 #include "banyan-mounts.h"
 #include "banyan-reader.h"
 
@@ -49,19 +48,8 @@
 /* A file has rested when it was not changed for so long. */
 #define REST_MSEC 2000
 #define MOST_FAILED 512
-/* What one of its processes may take of memory of its own, so that no picture takes all there is: enough for a film of 4K
- * with sixteen threads at it. Not counted by addresses, of which a film takes three times as many. */
-#define MOST_MEMORY (1280UL * 1024 * 1024)
-/* And how large a file may be, for some hold the whole picture in one that is memory: enough for a hundred million
- * pixels, whatever is in them. */
-#define MOST_FILE (640UL * 1024 * 1024)
-/* Its folder for temporary files is memory too, and so is the one for the thumbnail; in bytes. */
-#define MOST_TEMPORARY "268435456"
-#define MOST_MADE "67108864"
 /* What it has made is read in parts of so many bytes. */
 #define PART (64 * 1024)
-/* Where the sandbox has the file and what is made of it. */
-#define INSIDE "/run/thumb"
 
 typedef enum
 {
@@ -131,73 +119,8 @@ static void queue_go_on (BanyanThumbQueue *self);
 
 /* The thumbnailers */
 
-/* What takes a type of files, by its name: the words of the command. Read once in the life of the process, by the
- * first who needs it. */
+/* What takes a type of files. Read once in the life of the process, by the first who needs it. */
 static GHashTable *programs;
-
-static void
-programs_add (const char *path)
-{
-  g_autoptr (GKeyFile) file = g_key_file_new ();
-  g_autofree char *try = NULL, *command = NULL, *found = NULL;
-  g_auto (GStrv) types = NULL, words = NULL;
-
-  if (!g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, NULL))
-    return;
-  try = g_key_file_get_string (file, "Thumbnailer Entry", "TryExec", NULL);
-  command = g_key_file_get_string (file, "Thumbnailer Entry", "Exec", NULL);
-  types = g_key_file_get_string_list (file, "Thumbnailer Entry", "MimeType", NULL, NULL);
-  if (command == NULL || types == NULL || !g_shell_parse_argv (command, NULL, &words, NULL))
-    return;
-  /* The sandbox has no PATH of the user's. */
-  found = g_find_program_in_path (words[0]);
-  if (found == NULL)
-    return;
-  g_free (words[0]);
-  words[0] = g_steal_pointer (&found);
-  if (try != NULL && (found = g_find_program_in_path (try)) == NULL)
-    return;
-  for (guint i = 0; types[i] != NULL; i++)
-    if (types[i][0] != '\0' && !g_hash_table_contains (programs, types[i]))
-      g_hash_table_insert (programs, g_strdup (types[i]), g_strdupv (words));
-}
-
-static int
-compare_names (gconstpointer a, gconstpointer b)
-{
-  return strcmp (*(const char *const *) a, *(const char *const *) b);
-}
-
-/* A file hides those of the same name in the folders after its own; of two that take a type the one whose name comes
- * first makes the thumbnails. */
-static void
-programs_read (void)
-{
-  g_autoptr (GPtrArray) dirs = g_ptr_array_new ();
-  g_autoptr (GPtrArray) names = g_ptr_array_new_with_free_func (g_free);
-  g_autoptr (GHashTable) paths = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, g_free);
-
-  programs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_strfreev);
-  g_ptr_array_add (dirs, (gpointer) g_get_user_data_dir ());
-  for (const char *const *dir = g_get_system_data_dirs (); *dir != NULL; dir++)
-    g_ptr_array_add (dirs, (gpointer) *dir);
-  for (guint i = 0; i < dirs->len; i++)
-    {
-      g_autofree char *path = g_build_filename (dirs->pdata[i], "thumbnailers", NULL);
-      g_autoptr (GDir) dir = g_dir_open (path, 0, NULL);
-      const char *name;
-
-      while (dir != NULL && (name = g_dir_read_name (dir)) != NULL)
-        if (g_str_has_suffix (name, ".thumbnailer") && !g_hash_table_contains (paths, name))
-          {
-            g_ptr_array_add (names, g_strdup (name));
-            g_hash_table_insert (paths, names->pdata[names->len - 1], g_build_filename (path, name, NULL));
-          }
-    }
-  g_ptr_array_sort (names, compare_names);
-  for (guint i = 0; i < names->len; i++)
-    programs_add (g_hash_table_lookup (paths, names->pdata[i]));
-}
 
 /* The command for files of that TYPE; NULL: nobody makes thumbnails of them. In any thread. */
 static char **
@@ -207,7 +130,7 @@ programs_find (const char *type)
 
   if (g_once_init_enter (&read))
     {
-      programs_read ();
+      programs = banyan_box_read_programs ("thumbnailers", ".thumbnailer", "Thumbnailer Entry");
       g_once_init_leave (&read, 1);
     }
   return g_hash_table_lookup (programs, type);
@@ -224,17 +147,12 @@ job_tidy (Job *job)
   g_clear_pointer (&job->made, g_byte_array_unref);
 }
 
-/* The program is killed, and with it goes all that it has begun and written; what it still gives out nobody reads. A sandbox
- * takes along what is in it only once it stands, a few ms after it was begun: so its whole group is killed. */
+/* The program is killed, and what it still gives out nobody reads. */
 static void
 job_stop (Job *job)
 {
-  const char *leader = g_subprocess_get_identifier (job->process);
-
   job->good = FALSE;
-  if (leader != NULL)
-    kill (-(pid_t) atoi (leader), SIGKILL);
-  g_subprocess_force_exit (job->process);
+  banyan_box_stop (job->process);
   g_cancellable_cancel (job->reading);
 }
 
@@ -577,93 +495,6 @@ taken (GObject *source, GAsyncResult *result, gpointer data)
     job_fail (job);
 }
 
-/* The command of a thumbnailer in its sandbox. It has a file to write to, as thumbnailers want it, and that is given out when
- * the program says that it is done. */
-static char **
-job_dup_command (Job *job, const char *bwrap)
-{
-  static const char *const box[] = {
-    "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib",
-    "--symlink", "usr/lib64", "/lib64", "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
-    "--ro-bind-try", "/etc/alternatives", "/etc/alternatives", "--ro-bind-try", "/etc/fonts", "/etc/fonts",
-    "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig", "--proc", "/proc", "--dev", "/dev",
-    "--size", MOST_TEMPORARY, "--tmpfs", "/dev/shm", "--remount-ro", "/dev", "--size", MOST_TEMPORARY, "--tmpfs", "/tmp",
-    "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
-    "--setenv", "GIO_USE_VFS", "local", "--unshare-all", "--die-with-parent", "--chdir", "/",
-  };
-  g_autoptr (GStrvBuilder) words = g_strv_builder_new ();
-  g_autofree char *path = g_file_get_path (job->file);
-  g_autofree char *name = g_path_get_basename (path);
-  const char *dot = strrchr (name, '.');
-  /* The end of a name may tell a program what is in the file; the rest is none of its business. */
-  gboolean plain = dot != NULL && dot[1] != '\0' && strspn (dot + 1, G_CSET_a_2_z G_CSET_A_2_Z G_CSET_DIGITS) == strlen (dot + 1);
-  g_autofree char *inside = g_strconcat (INSIDE "/file", plain ? dot : "", NULL);
-  g_autofree char *uri = g_strconcat ("file://", inside, NULL);
-  g_autofree char *side = g_strdup_printf ("%d", job->once ? job->side : banyan_thumb_pixels (banyan_thumb_size_for (job->side)));
-
-  g_strv_builder_add (words, bwrap);
-  for (guint i = 0; i < G_N_ELEMENTS (box); i++)
-    g_strv_builder_add (words, box[i]);
-  /* A thumbnailer the user has put elsewhere. */
-  if (!g_str_has_prefix (job->program[0], "/usr/") && !g_str_has_prefix (job->program[0], "/bin/"))
-    g_strv_builder_add_many (words, "--ro-bind", job->program[0], job->program[0], NULL);
-  g_strv_builder_add_many (words, "--ro-bind", path, inside, "--size", MOST_MADE, "--tmpfs", INSIDE "/made", "--remount-ro", "/", "/bin/sh", "-c",
-                           "out=$1; shift; \"$@\" >/dev/null && exec cat \"$out\"", "sh", INSIDE "/made/thumb.png", NULL);
-  for (guint i = 0; job->program[i] != NULL; i++)
-    {
-      g_autoptr (GString) word = g_string_new (NULL);
-
-      for (const char *at = job->program[i]; *at != '\0'; at++)
-        if (*at != '%' || at[1] == '\0')
-          g_string_append_c (word, *at);
-        else
-          switch (*++at)
-            {
-            case 'i':
-              g_string_append (word, inside);
-              break;
-            case 'u':
-              g_string_append (word, uri);
-              break;
-            case 'o':
-              g_string_append (word, INSIDE "/made/thumb.png");
-              break;
-            case 's':
-              g_string_append (word, side);
-              break;
-            case '%':
-              g_string_append_c (word, '%');
-              break;
-            default:
-              break;
-            }
-      g_strv_builder_add (words, word->str);
-    }
-  return g_strv_builder_end (words);
-}
-
-static void
-set_limit (int what, rlim_t most)
-{
-  struct rlimit limit;
-
-  if (getrlimit (what, &limit) != 0)
-    return;
-  limit.rlim_cur = limit.rlim_max = MIN (limit.rlim_max, most);
-  setrlimit (what, &limit);
-}
-
-/* In the process that is to be the thumbnailer, before it is that. In a session of its own it has no terminal,
- * and leads a group nobody leaves while the sandbox is made: bwrap's --new-session would leave it (job_stop()). */
-static void
-limit_itself (gpointer data)
-{
-  setsid ();
-  set_limit (RLIMIT_DATA, MOST_MEMORY);
-  set_limit (RLIMIT_FSIZE, MOST_FILE);
-  set_limit (RLIMIT_CORE, 0);
-}
-
 static gboolean
 job_took_too_long (gpointer data)
 {
@@ -755,18 +586,10 @@ got_part (GObject *source, GAsyncResult *result, gpointer data)
 static gboolean
 job_make (Job *job)
 {
-  g_autofree char *bwrap = g_find_program_in_path ("bwrap");
-  g_autoptr (GSubprocessLauncher) launcher = NULL;
-  g_auto (GStrv) command = NULL;
   g_autoptr (GError) error = NULL;
 
-  /* Without a sandbox the files of others are looked into by nobody. */
-  if (bwrap == NULL)
-    return FALSE;
-  command = job_dup_command (job, bwrap);
-  launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
-  g_subprocess_launcher_set_child_setup (launcher, limit_itself, NULL, NULL);
-  job->process = g_subprocess_launcher_spawnv (launcher, (const char *const *) command, &error);
+  job->process = banyan_box_start (job->program, job->file, job->once ? job->side : banyan_thumb_pixels (banyan_thumb_size_for (job->side)), -1,
+                                   &error);
   if (job->process == NULL)
     {
       g_debug ("no thumbnailer: %s", error->message);

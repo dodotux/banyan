@@ -30,6 +30,7 @@ subdir('data')
 core_lib = static_library('banyan-core',
   'src/core/banyan-about.c',
   'src/core/banyan-bookmarks.c',
+  'src/core/banyan-box.c',
   'src/core/banyan-disks.c',
   'src/core/banyan-file.c',
   'src/core/banyan-folder.c',
