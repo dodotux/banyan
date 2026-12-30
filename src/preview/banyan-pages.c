@@ -607,7 +607,7 @@ banyan_pages_size_allocate (GtkWidget *widget, int width, int height, int baseli
       self->scale = scale;
       self->stale = FALSE;
       pages_reckon (self);
-      if (self->turned)
+      if (self->turned && pages_get_shape (self, self->kept) <= ROLL_SHAPE)
         value = pages_get_top (self, self->kept) - BANYAN_PAGES_GAP;
       else if (at_end)
         value = pages_get_top (self, self->n) - height;
@@ -824,7 +824,7 @@ banyan_pages_set_whole (BanyanPages *self, gboolean whole)
   self->whole = whole;
   if (self->width < 1)
     return;
-  /* The place gets its new size after that, and what is seen is not drawn anew until it has it. It is the page one reads that is seen then. */
+  /* The place gets its new size after that, and what is seen is not drawn anew until it has it. It is the page one reads that is seen then, and of a roll what one reads. */
   if (!self->turned)
     self->kept = self->now;
   self->turned = TRUE;

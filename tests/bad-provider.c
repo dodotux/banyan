@@ -156,6 +156,8 @@ answer_sizes (GVariant *parameters, GDBusMethodInvocation *invocation)
 
   g_variant_get (parameters, "(uu)", &first, &count);
   say ("sizes", (int) first);
+  if (is ("slow-sizes"))
+    usleep (400000);
   g_variant_builder_init (&sizes, G_VARIANT_TYPE ("a(dd)"));
   for (guint32 i = first; i < all && i < first + count && !(is ("few-sizes") && i == 2); i++)
     {

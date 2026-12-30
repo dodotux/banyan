@@ -38,7 +38,7 @@ h=$work/home
 mkdir -p "$h/f"
 "$new_png" "$h/f/wide.png" 400 250 || { echo "pages.sh: cannot make a picture" >&2; exit 2; }
 # The zero says that it is no text.
-for does in good brief long locked silent-open crash-open crash-page refuse-page silent-page slow cover long-crash long-silent crash-first low roll; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
+for does in good brief long locked silent-open crash-open crash-page refuse-page silent-page slow cover long-crash long-silent crash-first low roll slow-sizes; do printf '%s \000' "$does" >"$h/f/$does.epub"; done
 printf 'no plugin \000' >"$h/f/other.mobi"
 # Six pages, and no list of where they are in the file: poppler finds them all the same.
 {
@@ -151,6 +151,9 @@ from_here; key Next
 expect "and Page Down goes on by a screen" "pages scrolled to 537"
 from_here; key Next Prior
 expect "and back by one" "pages scrolled to 1074" "pages scrolled to 537"
+from_here; key f
+expect "on the whole screen it is where it was read" "on the whole screen" "pages stay at 809"
+key Escape; sleep 0.4
 from_here; key End
 expect "it is that long" "pages scrolled to 7707"
 : >"$w/plugin"
@@ -236,7 +239,11 @@ expect "in a wider place the page still begins at the edge" "pages stay at 1884"
 from_here; key space
 expect "it is closed" "visible no"
 is_gone "and its plugin with it" "$its"
-sleep 0.3; show good.epub; expect "once more" "page 2 has"
+sleep 0.3; show wide.png; expect "a picture, for a window" "picture of 'wide.png'"; sleep 0.3
+show slow-sizes.epub; expect "one that takes its time" "plugin has 3 pages open"
+from_here; key space
+expect "is closed before it has told of its pages, and nobody is asked for a window that is gone" "visible no"
+sleep 0.6; show good.epub; expect "once more" "page 2 has"
 its=$(plugin)
 kill -9 "$("$here/preview-pid.sh")"
 is_gone "the window is killed: the plugin ends by itself" "$its"

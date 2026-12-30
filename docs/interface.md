@@ -300,8 +300,8 @@ line for every key from the first day.
 - **A text** in UTF-8 is there to be read and copied, lines that are too long go on below; of one larger than 1 MiB that much, and of each line
   the first 16 KiB: the window says so. A file with the name of a sound or a film that is a text (`go.mod`, a list of songs) is shown as one.
 - **Documents** (*not in 0.1.0*) are what a preview plugin takes (see there), PDF files first. The pages stand one below the other, as wide as a text, those that are wider
-  than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. One more than 2.5 times as high as wide is a roll: it has the width of a
-  text there too, and Page Down goes on in it by a screen. The window comes with the first page. Which page it is
+  than high up to 1280 pixels, and are scrolled; on the whole screen each is as large as it can be seen at once. One more than 2.5 times as high as wide is a roll: it is as wide as
+  there is room for up to 1280 pixels there too, and Page Down goes on in it by a screen. The window comes with the first page. Which page it is
   stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 72 MiB
   at most. A document with a password has its icon, and says so.
 - **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What

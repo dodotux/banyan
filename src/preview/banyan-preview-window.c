@@ -569,11 +569,22 @@ window_forget_text (BanyanPreviewWindow *self)
   self->text = self->text_view = self->text_more = NULL;
 }
 
+/* GTK may hold them for a while, and what they say then is of no document that is seen. */
+static void
+window_leave_pages (BanyanPreviewWindow *self)
+{
+  if (self->pages == NULL)
+    return;
+  g_signal_handlers_disconnect_by_data (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (self->pages)), self);
+  g_signal_handlers_disconnect_by_data (self->pages, self);
+}
+
 static void
 window_forget_pages (BanyanPreviewWindow *self)
 {
   if (self->pages_place == NULL)
     return;
+  window_leave_pages (self);
   g_clear_handle_id (&self->number_id, g_source_remove);
   gtk_stack_remove (GTK_STACK (self->stack), self->pages_place);
   self->pages_place = self->pages = self->number = self->number_label = NULL;
@@ -939,6 +950,7 @@ window_show_pages (BanyanPreviewWindow *self, GdkTexture *first)
   GtkAdjustment *scroll;
 
   g_clear_handle_id (&self->number_id, g_source_remove);
+  window_leave_pages (self);
   self->pages = banyan_pages_new (self->provider);
   self->n_pages = banyan_provider_get_n_pages (self->provider);
   self->pages_shape = self->shape;
@@ -1027,7 +1039,7 @@ first_size_came (GObject *source, GAsyncResult *result, gpointer data)
 {
   BanyanPreviewWindow *self = data;
   g_autoptr (GError) error = NULL;
-  double width, height, scale = window_get_scale (self);
+  double width, height, scale;
   int wide, high;
 
   banyan_provider_ask_sizes_finish (BANYAN_PROVIDER (source), result, &error);
@@ -1039,6 +1051,7 @@ first_size_came (GObject *source, GAsyncResult *result, gpointer data)
       window_no_pages (self, NULL);
       return;
     }
+  scale = window_get_scale (self);
   banyan_provider_get_size (self->provider, 0, &width, &height);
   self->shape = height / width;
   /* As large as it will be seen, so that it is drawn once. */
