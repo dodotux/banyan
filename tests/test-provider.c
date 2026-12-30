@@ -571,7 +571,25 @@ test_held (void)
   assert_page (&got, 0);
   shut (provider);
   g_assert_true (g_file_get_contents (holder_log, &text, NULL, NULL));
-  g_assert_cmpstr (text, ==, "held --user --scope --quiet --collect -p MemoryMax=1G -p MemorySwapMax=0 -p TasksMax=256\n");
+  g_assert_cmpstr (text, ==, "held --user --scope --quiet --collect --description=A document in the preview of Banyan -p MemoryMax=1G -p MemorySwapMax=0 -p TasksMax=256\nbecame\n");
+  g_unlink (holder_log);
+  /* It is closed while room is made for it: that is done first, or the room would stay. */
+  g_assert_true (g_file_set_contents (socket_path, "", 0, NULL));
+  provider = document ("silent");
+  got_clear (&got);
+  banyan_provider_open (provider, NULL, open_came, &got);
+  while (!g_file_test (holder_log, G_FILE_TEST_EXISTS))
+    run (1);
+  banyan_provider_close (provider);
+  run (500);
+  g_unlink (socket_path);
+  let_go (provider);
+  g_clear_pointer (&text, g_free);
+  g_assert_true (g_file_get_contents (holder_log, &text, NULL, NULL));
+  g_assert_true (g_str_has_suffix (text, "became\n"));
+  /* And then it goes, whether it has begun by then or not. */
+  if (g_file_test (log_path, G_FILE_TEST_EXISTS))
+    assert_all_gone ();
   /* Without one it goes on as it is. */
   g_unlink (holder_log);
   provider = opened ("good");

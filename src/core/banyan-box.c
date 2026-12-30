@@ -24,6 +24,12 @@
  * own, and no limit of a process counts it. And how many threads it may have. */
 #define MOST_TOGETHER "MemoryMax=1G"
 #define MOST_TASKS "TasksMax=256"
+/* So systemd calls it. Without a name it writes the whole command into its journal, and with that which documents the user has looked at. */
+#define HELD_NAME "--description=A document in the preview of Banyan"
+/* While systemd makes room for it, for some ms, it is not killed: the room would stay, with nobody in it. It is looked at so often, and so many times at most. */
+#define HOLDER "systemd-run"
+#define HOLDER_MSEC 5
+#define HOLDER_LOOKS 400
 /* Its folder for temporary files is memory too, and so is the one for the thumbnail; in bytes. */
 #define MOST_TEMPORARY "268435456"
 #define MOST_MADE "67108864"
@@ -201,7 +207,7 @@ dup_holder (void)
 {
   g_autofree char *socket = g_build_filename (g_get_user_runtime_dir (), "systemd", "private", NULL);
 
-  return access (socket, F_OK) == 0 ? g_find_program_in_path ("systemd-run") : NULL;
+  return access (socket, F_OK) == 0 ? g_find_program_in_path (HOLDER) : NULL;
 }
 
 /* PROGRAM sets out to look into FILE. SIDE: it makes a picture of so many pixels, which comes from its stdout; 0: it is given CHANNEL, a
@@ -233,7 +239,7 @@ banyan_box_start (char **program, GFile *file, int side, int channel, GError **e
   if (holder != NULL)
     {
       /* It becomes the sandbox itself, so that its group is still the one that is killed. */
-      const char *const held[] = { holder, "--user", "--scope", "--quiet", "--collect", "-p", MOST_TOGETHER, "-p", "MemorySwapMax=0", "-p", MOST_TASKS, "--" };
+      const char *const held[] = { holder, "--user", "--scope", "--quiet", "--collect", HELD_NAME, "-p", MOST_TOGETHER, "-p", "MemorySwapMax=0", "-p", MOST_TASKS, "--" };
       g_autoptr (GStrvBuilder) words = g_strv_builder_new ();
 
       for (guint i = 0; i < G_N_ELEMENTS (held); i++)
@@ -248,14 +254,65 @@ banyan_box_start (char **program, GFile *file, int side, int channel, GError **e
   return g_subprocess_launcher_spawnv (launcher, (const char *const *) command, error);
 }
 
-/* It is killed, and with it goes all that it has begun and written. A sandbox takes along what is in it only once it stands, a few
- * ms after it was begun: so its whole group is killed. */
-void
-banyan_box_stop (GSubprocess *process)
+/* It is still the program that asks systemd for room, and has not begun with the file. */
+static gboolean
+is_holder (GSubprocess *process)
+{
+  const char *leader = g_subprocess_get_identifier (process);
+  g_autofree char *path = leader != NULL ? g_strdup_printf ("/proc/%s/comm", leader) : NULL, *name = NULL;
+
+  return path != NULL && g_file_get_contents (path, &name, NULL, NULL) && strcmp (name, HOLDER "\n") == 0;
+}
+
+static void
+kill_all (GSubprocess *process)
 {
   const char *leader = g_subprocess_get_identifier (process);
 
   if (leader != NULL)
     kill (-(pid_t) atoi (leader), SIGKILL);
   g_subprocess_force_exit (process);
+}
+
+typedef struct
+{
+  GSubprocess *process;
+  guint looks;
+} Stop;
+
+static gboolean
+stop_later (gpointer data)
+{
+  Stop *stop = data;
+
+  if (++stop->looks < HOLDER_LOOKS && is_holder (stop->process))
+    return G_SOURCE_CONTINUE;
+  kill_all (stop->process);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+stop_free (gpointer data)
+{
+  Stop *stop = data;
+
+  g_object_unref (stop->process);
+  g_free (stop);
+}
+
+/* It is killed, and with it goes all that it has begun and written. A sandbox takes along what is in it only once it stands, a few
+ * ms after it was begun: so its whole group is killed. In the main thread. */
+void
+banyan_box_stop (GSubprocess *process)
+{
+  Stop *stop;
+
+  if (!is_holder (process))
+    {
+      kill_all (process);
+      return;
+    }
+  stop = g_new0 (Stop, 1);
+  stop->process = g_object_ref (process);
+  g_timeout_add_full (G_PRIORITY_DEFAULT, HOLDER_MSEC, stop_later, stop, stop_free);
 }

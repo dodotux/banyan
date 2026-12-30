@@ -3,9 +3,11 @@
 # Copyright (C) 2026 The Dodotux authors
 #
 # Stands in for systemd-run in tests/test-provider.c: writes how it was asked for into the file named by $HOLDER_LOG, with "a bus" when it is told of
-# one, and becomes what it was asked to run, as the real one does with --scope. Nothing is held to a limit.
+# one, and becomes what it was asked to run, as the real one does with --scope, and after some time, which it writes down too. Nothing is held to a limit.
 line=
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do line="$line $1"; shift; done
 echo "held$line${DBUS_SESSION_BUS_ADDRESS:+ a bus}" >>"$HOLDER_LOG"
 shift
+sleep 0.1
+echo became >>"$HOLDER_LOG"
 exec "$@"
