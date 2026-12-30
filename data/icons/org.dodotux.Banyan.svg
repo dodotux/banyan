@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
  <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
  <!-- Copyright (C) 2026 The Dodotux authors -->
- <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2F7C69"/><stop offset="1" stop-color="#1B4A3F"/></linearGradient><rect x="3" y="3" width="58" height="58" rx="13" fill="url(#a)"/>
- <path d="M32 50V26M32 40L21.5 29.5M32 40l10.5-10.5M17 41C8 38 10.5 24 21 24.5 23 11 41 11 43 24.5 53.5 24 56 38 47 41M24 51h16" fill="none" stroke="#D9EE9C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+ <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2CC4B4"/><stop offset="1" stop-color="#12857C"/></linearGradient><rect x="2" y="2" width="60" height="60" rx="14" fill="url(#a)"/>
+ <path d="M32 51V26M32 41L21 30M32 41l11-11M16.500 42C7 39 9.500 24 20.500 24.500 22.500 10 41.500 10 43.500 24.500 54.500 24 57 39 47.500 42M23.500 52h17" fill="none" stroke="#FFF7DF" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
