@@ -26,6 +26,8 @@ x86_64	after-preview	668
 x86_64	space-card	9288
 x86_64	space-text	10464
 x86_64	space-picture	11372
+x86_64	space-pages	11048
+x86_64	space-plugin	5020
 x86_64	space-closed	7776
 x86_64	after-space	460
 aarch64	window	1740
@@ -51,5 +53,7 @@ aarch64	after-preview	668
 aarch64	space-card	9216
 aarch64	space-text	10396
 aarch64	space-picture	11332
+aarch64	space-pages	11020
+aarch64	space-plugin	4960
 aarch64	space-closed	7732
 aarch64	after-space	460
