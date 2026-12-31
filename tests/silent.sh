@@ -37,8 +37,8 @@ for name in tide surf; do
 	{ printf 'RIFF\044\123\007\000WAVEfmt \020\000\000\000\001\000\001\000\100\037\000\000\100\037\000\000\001\000\010\000data\000\123\007\000'
 		head -c 480000 /dev/zero | tr '\000' '\200'; } >"$work/home/f/$name.wav"
 done
-# The picture lasts for 20 s; the tone all the time, for the first second, or from the third on.
-for film in "whole 0 20000" "short 0 1000" "late 3000 5000"; do
+# The picture lasts for 20 s; the tone all the time, for the first two, or from the fifth on: one that begins sooner is not told of beforehand.
+for film in "whole 0 20000" "short 0 2000" "late 5000 8000"; do
 	# shellcheck disable=SC2086 # three words
 	set -- $film
 	"$new_film" "$work/home/f/$1.webm" 20000 "$2" "$3" || { echo "silent.sh: cannot make a film" >&2; exit 2; }
@@ -83,12 +83,12 @@ done
 show short.webm
 expect "a film whose sound is shorter than its picture" "plays a film"
 expect_heard "is heard"
-sleep 2; show whole.webm
+sleep 3; show whole.webm
 expect "another one after its sound has ended" "plays a film"
 expect_heard "is heard too"
 show late.webm
 expect "one whose sound begins later" "plays a film"
-sleep 0.5; key p; sleep 0.3; key p; sleep 2.5
+sleep 0.5; key p; sleep 0.3; key p; sleep 4.5
 expect_heard "is heard then, though it stood still before"
 show whole.webm
 expect "and one more" "plays a film"
