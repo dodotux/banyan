@@ -15,8 +15,12 @@
  *                          |
  *   the thread:            '-> audioconvert -> audioresample -> volume -> the output GStreamer finds
  *
- * One sound at a time has the output: that of the next film waits for its turn. So of threads that never come back there is one at
- * most, however many films are looked at meanwhile.
+ * One sound at a time has the output: that of the next film waits for its turn, and a film that stands still lets it go for that. So of
+ * threads that never come back there is one at most, however many films are looked at meanwhile.
+ *
+ * The thread is the only one that moves its pipeline, so nothing may be given to that which waits for a move: while the film stands still
+ * only what tells of the sound is, and when the output breaks (the server is gone) another thread frees this one. An output that is
+ * broken, or none, is looked for again every RETRY_USEC.
  *
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
@@ -27,6 +31,8 @@
 #define LEAD (400 * GST_MSECOND)
 #define MOST_WAITING (2 * GST_SECOND)         /* of sound nobody takes */
 #define HEARD_BEFORE GST_SECOND               /* in time, or it is not opened anew */
+#define MOST_PIECES 500                      /* the same, for sound that does not say how long it lasts */
+#define RETRY_USEC (1 * G_TIME_SPAN_SECOND)
 #define START_USEC (300 * G_TIME_SPAN_MILLISECOND)
 #define DRIFT_USEC ((gint64) 300 * G_TIME_SPAN_MILLISECOND)
 #define LATE (300 * GST_MSECOND)              /* a piece of sound was taken so long after its end: the output did not go on for a while */
@@ -42,10 +48,10 @@ typedef struct
   gboolean playing;
   gboolean moved;        /* it plays or stands still now, and the thread has not heard of it */
   gboolean flush;        /* what was handed over before is not wanted any more */
-  gboolean ready;        /* the output has said what it takes */
+  gboolean ready;        /* the output has said what it takes, or that there is none */
   gboolean over;
-  gboolean failed;       /* the output takes nothing more */
-  gint64 since;          /* when the thread began what it does; 0: it waits for the film */
+  gboolean broken;       /* the output has said so */
+  gint64 since;          /* when the thread began what it does, or lost the output; 0: it waits for the film */
   gboolean silent;       /* as it was told last */
   GstElement *volume;    /* of the thread; NULL: not made yet */
   double level;
@@ -55,6 +61,7 @@ typedef struct
 static GMutex lock;
 static GCond changed;
 static gboolean taken; /* the output, by a thread */
+static guint n_waiting; /* threads that want it */
 
 static GstElementFactory *output; /* what finds the output */
 static BanyanSoundFunc told;
@@ -95,12 +102,52 @@ typedef struct
   GstClockTime heard;     /* so much of it was taken in time */
   GstClock *clock;        /* of the film, */
   GstClockTime base;      /* and when it began by that */
+  gboolean none;          /* what was found is no output */
   gboolean late;          /* the last piece was taken so late that the output has lost its place */
 } Output;
 
-static GstBusSyncReply
-nobody_listens (GstBus *bus, GstMessage *message, gpointer data)
+typedef struct
 {
+  Sound *sound;
+  GstPad *from;
+} Listener;
+
+static void
+listener_free (gpointer data)
+{
+  Listener *self = data;
+
+  sound_unref (self->sound);
+  gst_object_unref (self->from);
+  g_free (self);
+}
+
+static gpointer
+free_thread (gpointer from)
+{
+  gst_pad_push_event (from, gst_event_new_flush_start ());
+  gst_object_unref (from);
+  return NULL;
+}
+
+/* An output that breaks says so here alone: what it was given last waits in it for somebody to move it (gst_audio_base_sink_render()). */
+static GstBusSyncReply
+output_says (GstBus *bus, GstMessage *message, gpointer data)
+{
+  Listener *self = data;
+
+  if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_ERROR)
+    {
+      gboolean known;
+
+      g_mutex_lock (&lock);
+      known = self->sound->broken;
+      self->sound->broken = TRUE;
+      g_cond_broadcast (&changed);
+      g_mutex_unlock (&lock);
+      if (!known)
+        g_thread_unref (g_thread_new ("sound-free", free_thread, gst_object_ref (self->from)));
+    }
   gst_message_unref (message);
   return GST_BUS_DROP;
 }
@@ -111,6 +158,11 @@ nobody_listens (GstBus *bus, GstMessage *message, gpointer data)
 static void
 output_found (GstBin *bin, GstElement *sink, gpointer data)
 {
+  Output *self = data;
+  GstElementFactory *factory = gst_element_get_factory (sink);
+
+  /* That is what there is when there is nothing. */
+  self->none = factory != NULL && g_strcmp0 (GST_OBJECT_NAME (factory), "fakesink") == 0;
   if (g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "drift-tolerance") != NULL)
     g_object_set (sink, "drift-tolerance", DRIFT_USEC, NULL);
 }
@@ -129,7 +181,7 @@ output_link (Output *self, GstElement **volume)
     else
       good = FALSE;
   if (good && GST_IS_BIN (parts[3]))
-    g_signal_connect (parts[3], "element-added", G_CALLBACK (output_found), NULL);
+    g_signal_connect (parts[3], "element-added", G_CALLBACK (output_found), self);
   if (!good || !gst_element_link_many (parts[0], parts[1], parts[2], parts[3], NULL))
     return FALSE;
   to = gst_element_get_static_pad (parts[0], "sink");
@@ -154,23 +206,28 @@ output_open (Output *self, Sound *sound)
 {
   GstElement *volume = NULL;
   g_autoptr (GstBus) bus = NULL;
+  Listener *listener;
 
   self->heard = 0;
-  self->late = FALSE;
+  self->late = self->none = FALSE;
   self->from = gst_object_ref_sink (gst_pad_new ("src", GST_PAD_SRC));
   self->pipeline = gst_object_ref_sink (gst_pipeline_new (NULL));
   if (!output_link (self, &volume))
     return FALSE;
   bus = gst_pipeline_get_bus (GST_PIPELINE (self->pipeline));
-  gst_bus_set_sync_handler (bus, nobody_listens, NULL, NULL);
+  listener = g_new0 (Listener, 1);
+  listener->sound = g_atomic_rc_box_acquire (sound);
+  listener->from = gst_object_ref (self->from);
+  gst_bus_set_sync_handler (bus, output_says, listener, listener_free);
   /* When it began is what the film says. */
   gst_element_set_start_time (self->pipeline, GST_CLOCK_TIME_NONE);
   g_mutex_lock (&lock);
+  sound->broken = FALSE;
   gst_object_replace ((GstObject **) &sound->volume, GST_OBJECT (volume));
   g_object_set (volume, "volume", sound->level, "mute", sound->mute, NULL);
   g_mutex_unlock (&lock);
   gst_pad_set_active (self->from, TRUE);
-  if (gst_element_set_state (self->pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE)
+  if (gst_element_set_state (self->pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE || self->none)
     return FALSE;
   for (guint i = 0; i < N_KEPT; i++)
     if (self->kept[i] != NULL)
@@ -216,7 +273,7 @@ is_stuck (Sound *sound)
 static void
 sound_forget_buffers (Sound *sound, GstClockTime most)
 {
-  for (GList *each = sound->items.head, *next; each != NULL && sound->waiting > most; each = next)
+  for (GList *each = sound->items.head, *next; each != NULL && (sound->waiting > most || sound->items.length > MOST_PIECES); each = next)
     {
       GstBuffer *buffer = each->data;
 
@@ -230,13 +287,28 @@ sound_forget_buffers (Sound *sound, GstClockTime most)
     }
 }
 
+/* What only tells of the sound that comes: no output waits with it. */
+static gboolean
+only_tells (gpointer item)
+{
+  return GST_IS_EVENT (item)
+         && (GST_EVENT_TYPE (item) == GST_EVENT_STREAM_START || GST_EVENT_TYPE (item) == GST_EVENT_CAPS || GST_EVENT_TYPE (item) == GST_EVENT_SEGMENT);
+}
+
+/* With the lock. */
+static gboolean
+has_to_leave (Sound *sound)
+{
+  return sound->over || (!sound->playing && n_waiting > 0);
+}
+
 /* TRUE: there is something to do. */
 static gboolean
 has_work (Sound *sound)
 {
   gpointer first = g_queue_peek_head (&sound->items);
 
-  return sound->over || sound->flush || sound->moved || (first != NULL && (sound->playing || GST_IS_EVENT (first)));
+  return has_to_leave (sound) || sound->broken || sound->flush || sound->moved || (first != NULL && (sound->playing || only_tells (first)));
 }
 
 /* For how long the end of BUFFER is past, by the film; less than 0: it is still to come. */
@@ -313,58 +385,80 @@ output_move (Output *self, Sound *sound)
   return gst_element_set_state (self->pipeline, playing ? GST_STATE_PLAYING : GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE;
 }
 
-static void
-sound_play (Sound *sound)
+/* With the lock: there is no output, or it is broken. FALSE: it is not to be looked for now. */
+static gboolean
+wait_for_retry (Sound *sound, gint64 until)
 {
-  Output out = { 0 };
-  gboolean good = output_open (&out, sound);
+  if (sound->since == 0)
+    sound->since = g_get_monotonic_time ();
+  sound->ready = TRUE;
+  g_cond_broadcast (&changed);
+  while (!has_to_leave (sound) && g_get_monotonic_time () < until)
+    g_cond_wait_until (&changed, &lock, until);
+  return !has_to_leave (sound);
+}
 
+/* For as long as SOUND has the output. */
+static void
+sound_play (Sound *sound, Output *out)
+{
+  gint64 tried = g_get_monotonic_time ();
+  gboolean good = output_open (out, sound);
+
+  g_mutex_lock (&lock);
+  sound->moved = TRUE;
+  g_mutex_unlock (&lock);
   for (;;)
     {
       g_mutex_lock (&lock);
-      if (out.late && good && !sound->over && !sound->flush)
+      good = good && !sound->broken;
+      if (!has_to_leave (sound) && (!good || (out->late && !sound->flush)))
         {
+          gboolean again = good || wait_for_retry (sound, tried + RETRY_USEC);
+
           /* Since when it was waited for is not forgotten yet: when this waits as well, that is all one silence. */
           g_mutex_unlock (&lock);
-          if (out.heard > HEARD_BEFORE)
+          if (!again)
+            continue;
+          if (!good || out->heard > HEARD_BEFORE)
             {
-              output_close (&out);
-              good = output_open (&out, sound);
+              output_close (out);
+              tried = g_get_monotonic_time ();
+              good = output_open (out, sound);
             }
           else
             {
-              output_flush (&out);
-              gst_pad_push_event (out.from, gst_event_ref (out.kept[SEGMENT]));
-              out.late = FALSE;
+              output_flush (out);
+              gst_pad_push_event (out->from, gst_event_ref (out->kept[SEGMENT]));
+              out->late = FALSE;
             }
           g_mutex_lock (&lock);
           sound->moved = TRUE;
+          g_mutex_unlock (&lock);
+          continue;
         }
-      sound->failed = !good;
-      sound->since = 0;
+      if (!has_to_leave (sound))
+        sound->since = 0;
       while (!has_work (sound))
         g_cond_wait (&changed, &lock);
-      if (sound->over)
+      if (has_to_leave (sound))
         {
+          sound->since = 0;
           g_mutex_unlock (&lock);
           break;
         }
-      if (sound->flush)
+      if (sound->broken)
+        g_mutex_unlock (&lock);
+      else if (sound->flush)
         {
           sound->flush = FALSE;
-          out.late = FALSE;
+          out->late = FALSE;
           begin (sound);
-          gst_clear_event (&out.kept[SEGMENT]);
-          if (good)
-            output_flush (&out);
+          gst_clear_event (&out->kept[SEGMENT]);
+          output_flush (out);
         }
-      else if (sound->moved && good)
-        good = output_move (&out, sound);
       else if (sound->moved)
-        {
-          sound->moved = FALSE;
-          g_mutex_unlock (&lock);
-        }
+        good = output_move (out, sound);
       else
         {
           gpointer item = g_queue_pop_head (&sound->items);
@@ -373,40 +467,44 @@ sound_play (Sound *sound)
             sound->waiting -= MIN (sound->waiting, GST_BUFFER_DURATION (item));
           begin (sound);
           if (GST_IS_EVENT (item))
-            output_keep (&out, item);
-          if (good)
-            good = output_take (&out, sound, item);
-          else
-            gst_mini_object_unref (item);
+            output_keep (out, item);
+          good = output_take (out, sound, item);
         }
     }
-  output_close (&out);
-  g_clear_pointer (&out.clock, gst_object_unref);
-  for (guint i = 0; i < N_KEPT; i++)
-    gst_clear_event (&out.kept[i]);
+  output_close (out);
 }
 
 static gpointer
 sound_thread (gpointer data)
 {
   Sound *sound = data;
-  gboolean mine;
+  Output out = { 0 };
 
   g_mutex_lock (&lock);
-  while (taken && !sound->over)
-    g_cond_wait (&changed, &lock);
-  mine = !sound->over;
-  if (mine)
-    taken = TRUE;
-  g_mutex_unlock (&lock);
-  if (mine)
+  while (!sound->over)
     {
-      sound_play (sound);
+      n_waiting++;
+      g_cond_broadcast (&changed);
+      while (taken && !sound->over)
+        g_cond_wait (&changed, &lock);
+      n_waiting--;
+      if (sound->over)
+        break;
+      taken = TRUE;
+      g_mutex_unlock (&lock);
+      sound_play (sound, &out);
       g_mutex_lock (&lock);
       taken = FALSE;
       g_cond_broadcast (&changed);
-      g_mutex_unlock (&lock);
+      /* Another one has it now. */
+      while (!sound->over && !sound->playing)
+        g_cond_wait (&changed, &lock);
+      sound->since = g_get_monotonic_time ();
     }
+  g_mutex_unlock (&lock);
+  g_clear_pointer (&out.clock, gst_object_unref);
+  for (guint i = 0; i < N_KEPT; i++)
+    gst_clear_event (&out.kept[i]);
   sound_unref (sound);
   return NULL;
 }
@@ -449,7 +547,7 @@ sound_tell (gpointer data)
 static void
 sound_look (Sound *sound)
 {
-  gboolean silent = sound->failed || is_stuck (sound);
+  gboolean silent = is_stuck (sound);
 
   if (silent == sound->silent)
     return;
@@ -457,11 +555,18 @@ sound_look (Sound *sound)
   g_idle_add_full (G_PRIORITY_DEFAULT, sound_tell, g_atomic_rc_box_acquire (sound), sound_unref);
 }
 
-/* With the lock. */
+/* With the lock: the film goes on at another place. What kind of sound it is will not be told again, so that stays. */
 static void
 sound_forget_items (Sound *sound)
 {
-  g_queue_clear_full (&sound->items, (GDestroyNotify) gst_mini_object_unref);
+  for (GList *each = sound->items.head, *next; each != NULL; each = next)
+    {
+      next = each->next;
+      if (only_tells (each->data) && GST_EVENT_TYPE (each->data) != GST_EVENT_SEGMENT)
+        continue;
+      gst_mini_object_unref (each->data);
+      g_queue_delete_link (&sound->items, each);
+    }
   sound->waiting = 0;
 }
 
@@ -512,7 +617,7 @@ sound_comes (GstPad *pad, GstPadProbeInfo *info, gpointer data)
     {
       gint64 until = g_get_monotonic_time () + START_USEC;
 
-      while (!sound->ready && !sound->over && !sound->failed && g_cond_wait_until (&changed, &lock, until))
+      while (!sound->ready && !sound->over && g_cond_wait_until (&changed, &lock, until))
         ;
     }
   g_mutex_unlock (&lock);
