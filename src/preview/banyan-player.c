@@ -10,8 +10,11 @@
  * - a film that is somewhere else is one that cannot be played, and where it is nobody is told. playbin3 would go there from the thread that
  *   reads the film, and now and then waits for itself for ever then, and the window with it (GStreamer 1.28.10,
  *   gst_uri_decode_bin3_handle_redirection()).
+ *
+ * The sound goes a way of its own, on which a film does not wait for it (banyan-sound.c).
  */
 #include "banyan-player.h"
+#include "banyan-sound.h"
 
 #include <gmodule.h>
 #include <gst/gst.h>
@@ -79,6 +82,41 @@ stay_here (void)
   g_debug ("plays files of this machine alone, without %u parts of GStreamer", n);
 }
 
+static gboolean silent;
+static BanyanPlayerFunc told;
+static gpointer told_data;
+
+static void
+sound_told (gboolean is_silent, gpointer data)
+{
+  silent = is_silent;
+  if (told != NULL)
+    told (told_data);
+}
+
+/* Nobody takes the sound of what plays. */
+gboolean
+banyan_player_is_silent (void)
+{
+  return silent;
+}
+
+/* FUNC is called when banyan_player_is_silent() has changed; one at a time, NULL: nobody. */
+void
+banyan_player_watch (BanyanPlayerFunc func, gpointer data)
+{
+  told = func;
+  told_data = data;
+}
+
+/* The one who watches with DATA does so no more. */
+void
+banyan_player_unwatch (gpointer data)
+{
+  if (told_data == data)
+    banyan_player_watch (NULL, NULL);
+}
+
 /* For one file, with gtk_media_file_set_file(). */
 GtkMediaStream *
 banyan_player_new (void)
@@ -86,7 +124,11 @@ banyan_player_new (void)
   static gboolean ready;
 
   if (!ready && gst_init_check (NULL, NULL, NULL))
-    stay_here ();
+    {
+      stay_here ();
+      banyan_sound_set_up (sound_told, NULL);
+    }
   ready = TRUE;
+  silent = FALSE;
   return GTK_MEDIA_STREAM (gtk_media_file_new ());
 }

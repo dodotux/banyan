@@ -302,7 +302,9 @@ line for every key from the first day.
   there is room for up to 1280 pixels there too, and Page Down goes on in it by a screen. The window comes with the first page. Which page it is
   stands below for a moment when they are scrolled. One that is not drawn yet is a white sheet. Those in sight are in memory, and one before and after them, 72 MiB
   at most. A document with a password has its icon, and says so.
-- **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. What
+- **Sound and films** begin at once, with sound, and end when another file is asked for or the window is closed; a sound is shown with its icon. They do not wait
+  for who takes the sound: when the output takes none for two seconds, as headphones that do not answer, a film goes on without it and the bar says *No sound*; once
+  it is taken again it is heard from where the film is. What
   can be played is what the GStreamer of the system can, from the file itself: a film that is somewhere else, or a list of addresses, is not played,
   and nothing is asked of the network. They are played in the process of the window itself, which no sandbox holds.
 - **Keys**: Space and Escape close it, Escape goes back from the whole screen first; the arrows lead to other files. In a text those up and down scroll it, as Page Up, Page Down, Home, End and the wheel do, and only those to the side lead

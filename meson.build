@@ -110,6 +110,7 @@ if glycin.found() and gstreamer.found()
     'src/preview/banyan-preview-application.c',
     'src/preview/banyan-preview-main.c',
     'src/preview/banyan-preview-window.c',
+    'src/preview/banyan-sound.c',
     'src/preview/banyan-text.c',
     dependencies: [ui, glycin, gstreamer],
     link_args: '-Wl,--export-dynamic-symbol=eglTerminate', # banyan-player.c

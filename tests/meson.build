@@ -11,7 +11,8 @@
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
 # wtype, wlrctl and dbus-daemon (tests/session.sh), and so do the programs tests/style.sh runs: style,
 # items, what can stand in the toolbar, menu, one for a point of the window, stage, the picture in the preview pane, and
-# frame, the parts of the window and the panels on their way. shown is the preview window without Banyan,
+# frame, the parts of the window and the panels on their way. shown is the preview window without Banyan, silent the
+# same while nobody takes the sound (it needs pulseaudio),
 # space the two together.
 test('widths', executable('test-widths', 'test-widths.c', '../src/manager/banyan-widths.c',
     include_directories: '../src/manager', dependencies: gio),
@@ -111,6 +112,8 @@ if glycin.found() and gstreamer.found()
   odd_files = executable('odd-files', 'odd-files.c', dependencies: gio)
   ask_preview = executable('ask-preview', 'ask-preview.c', dependencies: gio)
   test('shown', sh, args: [files('shown.sh'), preview, ask_preview, new_png, pointer, odd_files, slow_disk], timeout: 150,
+    env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
+  test('silent', sh, args: [files('silent.sh'), preview, ask_preview], timeout: 90,
     env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp'])
   if poppler.found() and pdf_png.found()
     test('pages', sh, args: [files('pages.sh'), preview, ask_preview, new_png, pointer, bad_provider, preview_pdf], timeout: 150,

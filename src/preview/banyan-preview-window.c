@@ -142,6 +142,7 @@ struct _BanyanPreviewWindow
   GtkMediaStream *coming; /* that is opened; NULL: none */
   GtkWidget *video;       /* the page with a film; NULL until there is one */
   GtkWidget *controls;    /* below the icon of a sound */
+  GtkWidget *silents[2];  /* in each bar: that it is not heard */
 
   GFile *file;     /* that was asked for last */
   BanyanStamp stamp; /* of it, once the disk has answered */
@@ -653,6 +654,21 @@ media_drop (BanyanPreviewWindow *self, GtkMediaStream **media)
   g_clear_object (media);
 }
 
+/* Whether what plays is heard. */
+static void
+window_say_silent (gpointer data)
+{
+  BanyanPreviewWindow *self = data;
+  gboolean silent = self->media != NULL && banyan_player_is_silent ();
+
+  if (gtk_widget_get_visible (self->silents[0]) == silent)
+    return;
+  for (guint i = 0; i < G_N_ELEMENTS (self->silents); i++)
+    gtk_widget_set_visible (self->silents[i], silent);
+  g_debug ("%s", silent ? "says there is no sound" : "says no more of the sound");
+  window_name_openers (self);
+}
+
 static void
 window_forget_media (BanyanPreviewWindow *self)
 {
@@ -664,6 +680,7 @@ window_forget_media (BanyanPreviewWindow *self)
     gtk_stack_remove (GTK_STACK (self->stack), self->video);
   self->video = NULL;
   media_drop (self, &self->media);
+  window_say_silent (self);
 }
 
 static void
@@ -790,6 +807,7 @@ media_changed (BanyanPreviewWindow *self)
       window_turn_to (self, "card", self->file);
     }
   gtk_media_stream_play (self->media);
+  window_say_silent (self);
   window_read_next (self);
 }
 
@@ -1663,6 +1681,7 @@ banyan_preview_window_dispose (GObject *object)
   g_clear_pointer (&self->awaited, g_free);
   g_clear_weak_pointer (&self->monitor);
   g_clear_pointer (&self->asker, banyan_asker_free);
+  banyan_player_unwatch (self);
   media_drop (self, &self->coming);
   media_drop (self, &self->media);
   g_clear_pointer (&self->load, load_drop);
@@ -1689,6 +1708,18 @@ banyan_preview_window_class_init (BanyanPreviewWindowClass *klass)
 
   signals[STEP] = g_signal_new ("step", BANYAN_TYPE_PREVIEW_WINDOW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, GTK_TYPE_DIRECTION_TYPE);
   signals[ENTER] = g_signal_new ("enter", BANYAN_TYPE_PREVIEW_WINDOW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+}
+
+/* Words alone: icon themes draw a sound that is off as a pale loudspeaker, which looks like one that is on. */
+static GtkWidget *
+silent_new (void)
+{
+  GtkWidget *label = gtk_label_new ("No sound");
+
+  gtk_widget_add_css_class (label, "silent");
+  gtk_widget_set_tooltip_text (label, "The sound output does not respond");
+  gtk_widget_set_visible (label, FALSE);
+  return label;
 }
 
 /* The bar at the top, or with I the one over the whole screen. */
@@ -1731,7 +1762,9 @@ bar_new (BanyanPreviewWindow *self, guint i)
   gtk_widget_add_css_class (items, "items");
   gtk_widget_set_hexpand (items, TRUE);
   gtk_widget_set_valign (items, GTK_ALIGN_CENTER);
+  self->silents[i] = silent_new ();
   gtk_box_append (GTK_BOX (items), name);
+  gtk_box_append (GTK_BOX (items), self->silents[i]);
   gtk_box_append (GTK_BOX (items), opener);
   gtk_box_append (GTK_BOX (items), whole);
   if (layout[0] != ':')
@@ -1795,6 +1828,7 @@ banyan_preview_window_init (BanyanPreviewWindow *self)
 
   self->cancellable = g_cancellable_new ();
   self->asker = banyan_asker_new (window_told, self);
+  banyan_player_watch (window_say_silent, self);
   /* It has a frame of its own, as the window of Banyan. */
   gtk_widget_set_visible (none, FALSE);
   gtk_window_set_titlebar (GTK_WINDOW (self), none);

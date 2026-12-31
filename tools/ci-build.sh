@@ -35,7 +35,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends build-essential meson ninja-build pkgconf libgtk-4-dev libglib2.0-bin \
 		libjpeg62-turbo-dev libpng-dev libpoppler-glib-dev libglycin-2-dev glycin-loaders libgstreamer1.0-dev gstreamer1.0-plugins-good \
-		labwc wtype wlrctl wlr-randr dbus-daemon shared-mime-info adwaita-icon-theme desktop-file-utils >/dev/null
+		labwc wtype wlrctl wlr-randr dbus-daemon pulseaudio shared-mime-info adwaita-icon-theme desktop-file-utils >/dev/null
 	echo "--- the build with the sanitizers"
 	meson setup /tmp/asan /src -Dwerror=true -Djpeg-thumbnailer=enabled -Dpreview=enabled -Dpdf=enabled -Db_sanitize=address,undefined >/dev/null
 	meson compile -C /tmp/asan
@@ -48,7 +48,7 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side, each in a session of its own, but no more at once than there are processors: they press keys and
 	# wait for the screen, and with all of them at once on the four of CI now one fails, now another.
-	tests="installed cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown pages space"
+	tests="installed cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown silent pages space"
 	cat >/tmp/one-test.sh <<"ONE"
 	t=$1 with=
 	case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
@@ -62,7 +62,8 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	rows) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer /tmp/build/tests/libslow-disk.so" ;; esac
 	program=/usr/bin/banyan
 	[ "$t" != pages ] || program=/usr/libexec/banyan-preview
-	case $t in shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer /tmp/build/tests/odd-files /tmp/build/tests/libslow-disk.so" ;; esac
+	case $t in silent) program=/usr/libexec/banyan-preview with=/tmp/build/tests/ask-preview ;;
+	shown) program=/usr/libexec/banyan-preview with="/tmp/build/tests/ask-preview /tmp/build/tests/new-png /tmp/build/tests/pointer /tmp/build/tests/odd-files /tmp/build/tests/libslow-disk.so" ;; esac
 	# A failed test does not stop the others: what is missing below is what failed.
 	if sh "/src/tests/${t%%-*}.sh" "$program" $with >"/tmp/$t.log" 2>&1; then echo passed >"/tmp/$t.passed"; fi
 ONE
