@@ -1,5 +1,16 @@
 # News
 
+## 0.2.1 - 2026-12-31
+
+A film plays even when your headphones do not.
+
+- Space opens a film or a sound at once, also while the sound output does not respond, as with Bluetooth headphones that
+  are connected but silent. Before, the window showed only an icon or a picture that stood still, and then hung.
+- When there is nobody to take the sound for two seconds, the bar says "No sound" and the film goes on. Once the output
+  is back you hear the sound again, from where the film is.
+
+If the sound server restarts while a film is paused, films stay silent until you close the preview window for ten seconds.
+
 ## 0.2.0 - 2026-12-30
 
 Press Space on a PDF file and read it.
