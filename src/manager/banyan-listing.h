@@ -40,6 +40,7 @@ void banyan_listing_bring_to_middle (BanyanListing *self, gboolean at_once);
 void banyan_listing_step (BanyanListing *self, int by);
 int banyan_listing_get_in_a_row (BanyanListing *self);
 gboolean banyan_listing_select_one (BanyanListing *self, gboolean first);
+gboolean banyan_listing_await_end (BanyanListing *self, gboolean last);
 gboolean banyan_listing_type (BanyanListing *self, guint keyval);
 void banyan_listing_end_name (BanyanListing *self);
 double banyan_listing_get_offset (BanyanListing *self);

@@ -56,6 +56,7 @@ struct _BanyanListing
   char *disk_gone;       /* the name of the disk the folder was on, which is not there; NULL: it is */
   char *select;          /* a name to select once it is listed */
   gboolean select_first; /* or whatever comes first */
+  gboolean from_end;     /* or last */
   gboolean placing;      /* what is selected now was not selected by the user */
   gboolean touched;      /* the user has scrolled or selected since the folder was opened */
   gboolean loaded;
@@ -345,7 +346,7 @@ listing_place (BanyanListing *self)
   else if (self->select_first && ready && listing_n_files (self) > 0)
     {
       self->select_first = FALSE;
-      listing_place_at (self, 0);
+      listing_place_at (self, self->from_end ? listing_n_files (self) - 1 : 0);
     }
   else if (!self->touched && listing_n_files (self) > 0)
     listing_scroll_to (self, 0, GTK_LIST_SCROLL_FOCUS);
@@ -1077,6 +1078,19 @@ banyan_listing_select_one (BanyanListing *self, gboolean first)
   return TRUE;
 }
 
+/* The first file is asked for, or with LAST the last one: which that is is known when the folder is read, and until then it is
+ * waited for. FALSE: it is read already. */
+gboolean
+banyan_listing_await_end (BanyanListing *self, gboolean last)
+{
+  if (!self->loaded || self->disk_gone != NULL || banyan_folder_get_state (self->folder) != BANYAN_FOLDER_READING)
+    return FALSE;
+  g_clear_pointer (&self->select, g_free);
+  self->select_first = TRUE;
+  self->from_end = last;
+  return TRUE;
+}
+
 /* From the file that is selected, or the last of them, so many files on; less than 0: back from the first. */
 void
 banyan_listing_step (BanyanListing *self, int by)
@@ -1175,8 +1189,11 @@ banyan_listing_take_focus (BanyanListing *self, gboolean select_first)
   gboolean files = listing_n_files (self) > 0 && !banyan_listing_shows_note (self);
 
   gtk_widget_set_focusable (GTK_WIDGET (self), !files);
-  if (select_first && gtk_bitset_is_empty (selected) && self->select == NULL && !banyan_listing_is_ready (self))
-    self->select_first = TRUE;
+  if (select_first && gtk_bitset_is_empty (selected) && self->select == NULL && !banyan_listing_is_ready (self) && !self->select_first)
+    {
+      self->select_first = TRUE;
+      self->from_end = FALSE;
+    }
   if (!files)
     {
       gtk_widget_grab_focus (GTK_WIDGET (self));

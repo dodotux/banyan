@@ -347,6 +347,9 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
     }
   if (self->stage != NULL && single_step (self, keyval))
     return GDK_EVENT_STOP;
+  if ((keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home || keyval == GDK_KEY_End || keyval == GDK_KEY_KP_End)
+      && banyan_listing_await_end (self->listing, keyval == GDK_KEY_End || keyval == GDK_KEY_KP_End))
+    return GDK_EVENT_STOP;
   switch (keyval)
     {
     case GDK_KEY_Left:

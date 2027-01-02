@@ -34,6 +34,8 @@ bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 home=$work/home
 mkdir -p "$home/first.slowstat" "$home/quick/a" "$home/quick/b" "$home/net.slowstat/x.slowdir" "$home/late.slowstat"
 : >"$home/net.slowstat/x.slowdir/file"
+mkdir -p "$home/ends.slowdir"
+: >"$home/ends.slowdir/a"; : >"$home/ends.slowdir/b"; : >"$home/ends.slowdir/c"
 mkdir -p "$home/.config/gtk-3.0"
 echo "file:///usr" >"$home/marks.slowopen"
 ln -s ../../marks.slowopen "$home/.config/gtk-3.0/bookmarks"
@@ -69,6 +71,20 @@ key Down
 expect "the user goes on while a folder is asked for" "selected 'a'"
 sleep 1.3
 refuse "which does not come then" "path 'Home/late.slowstat'"
+
+# Columns and another view, each with its keys.
+for v in 3 2; do
+	go "~/ends.slowdir"; ctrl $v
+	expect "a folder whose reading takes long ($v)" "path 'Home/ends.slowdir'"
+	from_here; key End; refuse "End, before it is read ($v)" "folder 'ends.slowdir' ready"
+	expect "leads to its last file ($v)" "selected 'c'"
+	go "~/quick"; expect "another folder ($v)" "path 'Home/quick'"
+	go "~/ends.slowdir"; expect "once more ($v)" "path 'Home/ends.slowdir'"
+	from_here; key End; key Home; refuse "Home after End ($v)" "folder 'ends.slowdir' ready"
+	expect "leads to the first ($v)" "selected 'a'"
+	go "~/quick"; expect "and away ($v)" "path 'Home/quick'"
+done
+ctrl 3
 
 go "~/late.slowstat"; sleep 0.2; type "x"; sleep 1.3
 refuse "a path that is changed meanwhile is not gone to" "path as crumbs"

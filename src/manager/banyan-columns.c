@@ -889,6 +889,9 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
       banyan_view_preview (BANYAN_VIEW (self));
       return GDK_EVENT_STOP;
     }
+  if ((keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home || keyval == GDK_KEY_End || keyval == GDK_KEY_KP_End)
+      && banyan_listing_await_end (column_at (self, self->active), keyval == GDK_KEY_End || keyval == GDK_KEY_KP_End))
+    return GDK_EVENT_STOP;
   switch (keyval)
     {
     case GDK_KEY_Left:
