@@ -13,7 +13,9 @@
  */
 #include "banyan-listing.h"
 #include "banyan-cell.h"
+#include "banyan-deed.h"
 #include "banyan-header.h"
+#include "banyan-rename.h"
 #include "banyan-thumbs.h"
 #include "banyan-view.h"
 
@@ -28,6 +30,10 @@
 #define STRIP_GAP 4
 /* "Reading…" is said only when the reading takes longer than this. */
 #define READING_MSEC 300
+/* A longer name is scrolled in its field, where that may be wider than the file. */
+#define NAME_WIDTH_MAX 280
+/* So long the field stays for the list to have the new name: the old one would be seen for a moment. */
+#define NAMED_MSEC 1000
 /* The strip takes so long to bring the file that was selected to its middle. */
 #define MIDDLE_USEC (200 * 1000)
 
@@ -71,6 +77,14 @@ struct _BanyanListing
   guint offset_id;       /* it is on its way there */
   int offset_frames;
 
+  GtkWidget *rename; /* the name of a file is being typed; NULL: none is */
+  BanyanNameFunc rename_func;
+  gpointer rename_data;
+  gboolean rename_left; /* the user has gone on elsewhere by then */
+  guint rename_id;      /* it is about to begin */
+  int rename_frames;
+  guint named_id;       /* it is about to end */
+
   guint keep_id; /* what is selected is to be in sight again, in files of another size */
   guint keep;    /* its place */
   int keep_frames;
@@ -101,6 +115,8 @@ listing_n_files (BanyanListing *self)
 {
   return g_list_model_get_n_items (G_LIST_MODEL (self->folder));
 }
+
+static void listing_follow_rename (BanyanListing *self);
 
 static void
 listing_scroll_to (BanyanListing *self, guint position, GtkListScrollFlags flags)
@@ -385,6 +401,10 @@ listing_items_changed (BanyanListing *self)
 static void
 listing_updated (BanyanListing *self)
 {
+  /* A file that only got another name is in the same place, and no list tells of that. */
+  if (self->select != NULL && banyan_listing_is_ready (self))
+    listing_place (self);
+  listing_follow_rename (self);
   /* A folder that was read already is ready all the while it is read again: this is the end of that. */
   if (banyan_folder_is_settled (self->folder))
     {
@@ -634,6 +654,271 @@ listing_sizes_changed (BanyanListing *self)
   listing_look_changed (self);
 }
 
+/* A file gets another name */
+
+/* NULL: it is not in sight, nor near. */
+static BanyanCell *
+listing_find_cell (BanyanListing *self, BanyanFile *file)
+{
+  for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+    {
+      GtkWidget *cell = gtk_widget_get_first_child (row);
+
+      if (BANYAN_IS_CELL (cell) && banyan_cell_get_file (BANYAN_CELL (cell)) == file && gtk_widget_get_mapped (cell))
+        return BANYAN_CELL (cell);
+    }
+  return NULL;
+}
+
+/* One of them has its name drawn again, or not any more. */
+static void
+listing_draw_cells (BanyanListing *self)
+{
+  for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+    if (gtk_widget_get_first_child (row) != NULL)
+      gtk_widget_queue_draw (gtk_widget_get_first_child (row));
+}
+
+static void
+listing_end_rename (BanyanListing *self)
+{
+  GtkWidget *rename = self->rename;
+
+  if (rename == NULL)
+    return;
+  g_debug ("name of '%s' let go", banyan_rename_get_old_name (BANYAN_RENAME (rename)));
+  g_clear_handle_id (&self->named_id, g_source_remove);
+  if (self->rename_id != 0)
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->rename_id);
+  self->rename_id = 0;
+  /* What it says while it goes is for nobody. */
+  g_signal_handlers_disconnect_by_data (rename, self);
+  if (banyan_rename_has_focus (GTK_WIDGET (self)))
+    banyan_listing_take_focus_back (self);
+  self->rename = NULL;
+  self->look->renaming = NULL;
+  gtk_widget_unparent (rename);
+  listing_draw_cells (self);
+}
+
+/* Why FILE cannot be called NAME, as far as is known here; NULL: it can. The disk may know better. */
+static char *
+listing_refuse_name (BanyanListing *self, BanyanFile *file, const char *name)
+{
+  const char *refusal = banyan_deed_refuse_name (name);
+  guint position;
+
+  if (refusal != NULL)
+    return g_strdup (refusal);
+  if (banyan_folder_find (self->folder, name, &position))
+    {
+      g_autoptr (BanyanFile) other = g_list_model_get_item (G_LIST_MODEL (self->folder), position);
+
+      if (other != file)
+        return g_strdup_printf ("“%s” is there already", name);
+    }
+  return NULL;
+}
+
+static void
+rename_changed (BanyanListing *self)
+{
+  BanyanRename *rename = BANYAN_RENAME (self->rename);
+  g_autofree char *problem = listing_refuse_name (self, banyan_rename_get_file (rename), banyan_rename_get_text (rename));
+
+  banyan_rename_set_problem (rename, problem);
+  gtk_widget_queue_resize (GTK_WIDGET (self));
+}
+
+/* ELSEWHERE: the user has gone on, and nobody is there to put a name right: the old one stays then. */
+static void
+rename_accepted (BanyanListing *self, gboolean elsewhere)
+{
+  BanyanRename *rename = BANYAN_RENAME (self->rename);
+  BanyanFile *file = banyan_rename_get_file (rename);
+  g_autofree char *name = g_strdup (banyan_rename_get_text (rename));
+  g_autofree char *now = banyan_file_dup_display_name (file);
+  g_autofree char *problem = listing_refuse_name (self, file, name);
+  g_autoptr (GFile) location = NULL;
+
+  if (strcmp (name, now) == 0 || (problem != NULL && elsewhere))
+    {
+      listing_end_rename (self);
+      return;
+    }
+  banyan_rename_set_problem (rename, problem);
+  if (problem != NULL)
+    return;
+  self->rename_left = elsewhere;
+  banyan_rename_set_busy (rename, TRUE);
+  location = g_file_get_child (self->dir, banyan_file_get_name (file));
+  self->rename_func (self, location, name, self->rename_data);
+}
+
+static gboolean
+rename_out_of_sight (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+
+  self->rename_id = 0;
+  if (self->rename != NULL && !banyan_rename_is_busy (BANYAN_RENAME (self->rename)))
+    rename_accepted (self, TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+/* Over the name of the file, where that is by now. Among icons it is as wide as the name needs, beyond the icon too. */
+static void
+listing_allocate_rename (BanyanListing *self, int width, int top, int height)
+{
+  BanyanRename *rename = self->rename != NULL ? BANYAN_RENAME (self->rename) : NULL;
+  BanyanCell *cell = rename != NULL ? listing_find_cell (self, banyan_rename_get_file (rename)) : NULL;
+  GdkRectangle place;
+  graphene_point_t at;
+  int field, wide, x, y;
+
+  if (rename == NULL)
+    return;
+  if (cell != NULL)
+    banyan_cell_get_name_place (cell, &place);
+  if (cell == NULL
+      || !gtk_widget_compute_point (GTK_WIDGET (cell), GTK_WIDGET (self), &GRAPHENE_POINT_INIT ((float) place.x, (float) place.y), &at)
+      || at.y + (float) MIN (place.height, 24) / 2 < (float) top || at.y > (float) height - 8 || at.x > (float) width - 8
+      || at.x + (float) place.width < 8)
+    {
+      /* At first it may take a frame until the file is there. */
+      gtk_widget_set_child_visible (self->rename, FALSE);
+      if (self->rename_id == 0)
+        self->rename_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), rename_out_of_sight, NULL, NULL);
+      return;
+    }
+  field = banyan_rename_get_field_height (rename);
+  wide = place.width + 4;
+  x = (int) at.x - 4;
+  y = (int) at.y;
+  if (banyan_look_is_tile (self->look))
+    {
+      wide = MAX (place.width, MIN (banyan_rename_get_wide (rename), NAME_WIDTH_MAX));
+      x = (int) at.x + (place.width - wide) / 2;
+      y -= 2;
+    }
+  else
+    y += (place.height - field) / 2;
+  wide = MIN (wide, width - 4);
+  x = CLAMP (x, 2, MAX (2, width - 2 - wide));
+  y = CLAMP (y, top, MAX (top, height - field));
+  gtk_widget_set_child_visible (self->rename, TRUE);
+  banyan_rename_place (rename, &(GdkRectangle) { x, y, wide, field }, banyan_look_is_tile (self->look), width, height);
+}
+
+static void
+listing_rename_moved (BanyanListing *self)
+{
+  if (self->rename != NULL)
+    gtk_widget_queue_allocate (GTK_WIDGET (self));
+}
+
+static gboolean
+listing_begin_rename (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+
+  /* The list knows where the file is at the end of a frame. */
+  if (++self->rename_frames < 2)
+    {
+      gtk_widget_queue_allocate (widget);
+      return G_SOURCE_CONTINUE;
+    }
+  self->rename_id = 0;
+  if (!gtk_widget_get_mapped (self->rename))
+    {
+      listing_end_rename (self);
+      return G_SOURCE_REMOVE;
+    }
+  banyan_rename_begin (BANYAN_RENAME (self->rename));
+  g_debug ("name of '%s' to be typed", banyan_rename_get_old_name (BANYAN_RENAME (self->rename)));
+  return G_SOURCE_REMOVE;
+}
+
+/* The user types another name for FILE; FUNC is called with it once it is one. */
+void
+banyan_listing_rename (BanyanListing *self, BanyanFile *file, BanyanNameFunc func, gpointer data)
+{
+  guint position;
+
+  listing_end_rename (self);
+  if (!banyan_listing_is_ready (self) || !banyan_folder_find (self->folder, banyan_file_get_name (file), &position))
+    return;
+  listing_forget_offset (self);
+  listing_scroll_to (self, position, GTK_LIST_SCROLL_NONE);
+  self->rename_func = func;
+  self->rename_data = data;
+  self->rename_left = FALSE;
+  self->rename = banyan_rename_new (file);
+  self->look->renaming = file;
+  g_signal_connect_swapped (self->rename, "changed", G_CALLBACK (rename_changed), self);
+  g_signal_connect_swapped (self->rename, "accept", G_CALLBACK (rename_accepted), self);
+  g_signal_connect_swapped (self->rename, "cancel", G_CALLBACK (listing_end_rename), self);
+  gtk_widget_set_parent (self->rename, GTK_WIDGET (self));
+  self->rename_frames = 0;
+  self->rename_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), listing_begin_rename, NULL, NULL);
+  listing_draw_cells (self);
+}
+
+static gboolean
+listing_named (gpointer data)
+{
+  BANYAN_LISTING (data)->named_id = 0;
+  listing_end_rename (data);
+  return G_SOURCE_REMOVE;
+}
+
+/* The file is called NAME now, or NULL, and PROBLEM says why it is not. FALSE: the user does not see that here. */
+gboolean
+banyan_listing_name_given (BanyanListing *self, const char *name, const char *problem)
+{
+  BanyanRename *rename = self->rename != NULL ? BANYAN_RENAME (self->rename) : NULL;
+
+  if (name != NULL)
+    {
+      if (rename != NULL && self->named_id == 0)
+        self->named_id = g_timeout_add (NAMED_MSEC, listing_named, self);
+      /* Who has gone on elsewhere has something else selected by now, or nothing. */
+      if (rename == NULL || !self->rename_left)
+        banyan_listing_expect (self, name);
+      listing_follow_rename (self);
+      return TRUE;
+    }
+  if (rename == NULL)
+    return FALSE;
+  banyan_rename_set_busy (rename, FALSE);
+  if (self->rename_left)
+    {
+      listing_end_rename (self);
+      return FALSE;
+    }
+  banyan_rename_set_problem (rename, problem);
+  gtk_widget_queue_resize (GTK_WIDGET (self));
+  return TRUE;
+}
+
+/* The disk has said something. The name that was typed is in the list by now, or the file has another one, or is gone: nothing
+ * is left to be typed. */
+static void
+listing_follow_rename (BanyanListing *self)
+{
+  BanyanRename *rename = self->rename != NULL ? BANYAN_RENAME (self->rename) : NULL;
+  BanyanFile *file = rename != NULL ? banyan_rename_get_file (rename) : NULL;
+  guint position;
+
+  if (rename == NULL)
+    return;
+  if (strcmp (banyan_file_get_name (file), banyan_rename_get_old_name (rename)) != 0
+      || !banyan_folder_find (self->folder, banyan_file_get_name (file), &position))
+    listing_end_rename (self);
+  else
+    gtk_widget_queue_allocate (GTK_WIDGET (self));
+}
+
 /* The listing */
 
 static gboolean
@@ -690,6 +975,47 @@ banyan_listing_unrealize (GtkWidget *widget)
   GTK_WIDGET_CLASS (banyan_listing_parent_class)->unrealize (widget);
 }
 
+/* The layout: the heading, the files below it, and over them the name that is being typed. */
+
+static void
+banyan_listing_measure (GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural,
+                        int *minimum_baseline, int *natural_baseline)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+  GtkWidget *parts[] = { self->heading, self->stack };
+
+  *minimum = *natural = 0;
+  for (guint i = 0; i < G_N_ELEMENTS (parts); i++)
+    {
+      int its_minimum, its_natural;
+
+      if (parts[i] == NULL || !gtk_widget_should_layout (parts[i]))
+        continue;
+      gtk_widget_measure (parts[i], orientation, for_size, &its_minimum, &its_natural, NULL, NULL);
+      *minimum = orientation == GTK_ORIENTATION_VERTICAL ? *minimum + its_minimum : MAX (*minimum, its_minimum);
+      *natural = orientation == GTK_ORIENTATION_VERTICAL ? *natural + its_natural : MAX (*natural, its_natural);
+    }
+  /* Every child has to be asked before it is given its place. */
+  if (self->rename != NULL)
+    gtk_widget_measure (self->rename, orientation, -1, NULL, NULL, NULL, NULL);
+}
+
+static void
+banyan_listing_size_allocate (GtkWidget *widget, int width, int height, int baseline)
+{
+  BanyanListing *self = BANYAN_LISTING (widget);
+  int top = 0;
+
+  if (self->heading != NULL && gtk_widget_should_layout (self->heading))
+    {
+      gtk_widget_measure (self->heading, GTK_ORIENTATION_VERTICAL, width, &top, NULL, NULL, NULL);
+      gtk_widget_size_allocate (self->heading, &(GtkAllocation) { 0, 0, width, top }, -1);
+    }
+  if (self->stack != NULL)
+    gtk_widget_size_allocate (self->stack, &(GtkAllocation) { 0, top, width, MAX (0, height - top) }, -1);
+  listing_allocate_rename (self, width, top, height);
+}
+
 /* The heading says what banyan_dir_title() calls the folder by now. */
 void
 banyan_listing_update_title (BanyanListing *self)
@@ -707,6 +1033,12 @@ banyan_listing_dispose (GObject *object)
 
   g_clear_handle_id (&self->load_id, g_source_remove);
   g_clear_handle_id (&self->reading_id, g_source_remove);
+  g_clear_handle_id (&self->named_id, g_source_remove);
+  if (self->rename != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (self->rename, self);
+      g_clear_pointer (&self->rename, gtk_widget_unparent);
+    }
   if (self->selection != NULL)
     {
       g_signal_handlers_disconnect_by_data (self->selection, self);
@@ -747,7 +1079,8 @@ banyan_listing_class_init (BanyanListingClass *klass)
   widget_class->map = banyan_listing_map;
   widget_class->realize = banyan_listing_realize;
   widget_class->unrealize = banyan_listing_unrealize;
-  gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
+  widget_class->measure = banyan_listing_measure;
+  widget_class->size_allocate = banyan_listing_size_allocate;
   gtk_widget_class_set_css_name (widget_class, "listing");
 
   signals[SELECTED] = g_signal_new ("selected", BANYAN_TYPE_LISTING, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
@@ -765,8 +1098,6 @@ banyan_listing_init (BanyanListing *self)
 {
   GtkEventController *controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
 
-  gtk_orientable_set_orientation (GTK_ORIENTABLE (gtk_widget_get_layout_manager (GTK_WIDGET (self))),
-                                  GTK_ORIENTATION_VERTICAL);
   gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
   g_signal_connect_swapped (controller, "scroll", G_CALLBACK (listing_scrolled), self);
   gtk_widget_add_controller (GTK_WIDGET (self), controller);
@@ -825,7 +1156,10 @@ listing_add_files (BanyanListing *self)
   /* What is said in the place of the files does not make the strip higher. */
   gtk_stack_set_vhomogeneous (GTK_STACK (self->stack), self->look->kind != BANYAN_LOOK_STRIP);
   gtk_stack_add_child (GTK_STACK (self->stack), scrolled);
-  gtk_widget_set_vexpand (self->stack, TRUE);
+  g_signal_connect_object (gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scrolled)), "value-changed",
+                           G_CALLBACK (listing_rename_moved), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (scrolled)), "value-changed",
+                           G_CALLBACK (listing_rename_moved), self, G_CONNECT_SWAPPED);
 }
 
 /* SETTINGS are Banyan's, VIEW_SETTINGS those of the view it is for; STATE has the widths of the fields of the list (NULL: it
@@ -1047,6 +1381,90 @@ banyan_listing_select (BanyanListing *self, const char *name)
   self->placing = TRUE;
   gtk_selection_model_unselect_all (self->selection);
   self->placing = FALSE;
+}
+
+/* NAME is to come, and is selected then. Until that all stays as it is. */
+void
+banyan_listing_expect (BanyanListing *self, const char *name)
+{
+  g_free (self->select);
+  self->select = g_strdup (name);
+  self->select_first = FALSE;
+  listing_forget_offset (self);
+  listing_place (self);
+}
+
+gboolean
+banyan_listing_has_selected (BanyanListing *self, BanyanFile *file)
+{
+  guint position;
+
+  return banyan_folder_find (self->folder, banyan_file_get_name (file), &position)
+         && gtk_selection_model_is_selected (self->selection, position);
+}
+
+/* The files the user means, BanyanFile: with FILE that one, or all that are selected if it is one of them; with NULL those that
+ * are. */
+GPtrArray *
+banyan_listing_dup_meant (BanyanListing *self, BanyanFile *file)
+{
+  GPtrArray *files = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr (GtkBitset) selected = gtk_selection_model_get_selection (self->selection);
+  GtkBitsetIter iter;
+  guint position;
+
+  if (self->disk_gone != NULL || banyan_listing_shows_note (self))
+    return files;
+  if (file != NULL && !banyan_listing_has_selected (self, file))
+    g_ptr_array_add (files, g_object_ref (file));
+  else if (gtk_bitset_iter_init_first (&iter, selected, &position))
+    do
+      g_ptr_array_add (files, g_list_model_get_item (G_LIST_MODEL (self->selection), position));
+    while (gtk_bitset_iter_next (&iter, &position));
+  return files;
+}
+
+/* What is to be selected when FILES are gone: the file after the last of them, or else the one before the first; NULL: none is
+ * left. */
+char *
+banyan_listing_dup_name_beside (BanyanListing *self, GPtrArray *files)
+{
+  g_autoptr (GHashTable) gone = g_hash_table_new (NULL, NULL);
+  g_autoptr (BanyanFile) before = NULL;
+
+  for (guint i = 0; i < files->len; i++)
+    g_hash_table_add (gone, files->pdata[i]);
+  for (guint i = listing_n_files (self), passed = 0; i > 0; i--)
+    {
+      g_autoptr (BanyanFile) file = g_list_model_get_item (G_LIST_MODEL (self->folder), i - 1);
+
+      if (g_hash_table_contains (gone, file))
+        {
+          /* That after the last one is the one that was looked at before it. */
+          if (passed++ == 0 && before != NULL)
+            break;
+          continue;
+        }
+      g_set_object (&before, file);
+      if (passed > 0)
+        break;
+    }
+  return before != NULL ? g_strdup (banyan_file_get_name (before)) : NULL;
+}
+
+/* FILE, which is not selected, is what a menu is about; NULL: none is any more. */
+void
+banyan_listing_mark (BanyanListing *self, BanyanFile *file)
+{
+  for (GtkWidget *row = gtk_widget_get_first_child (self->view); row != NULL; row = gtk_widget_get_next_sibling (row))
+    {
+      GtkWidget *cell = gtk_widget_get_first_child (row);
+
+      if (file != NULL && BANYAN_IS_CELL (cell) && banyan_cell_get_file (BANYAN_CELL (cell)) == file)
+        gtk_widget_add_css_class (row, "meant");
+      else
+        gtk_widget_remove_css_class (row, "meant");
+    }
 }
 
 /* The user wants nothing to be selected, and the keys to come here; the list stays where it is. */

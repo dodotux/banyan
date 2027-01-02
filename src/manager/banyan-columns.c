@@ -19,6 +19,7 @@
 #include "banyan-above.h"
 #include "banyan-listing.h"
 #include "banyan-grip.h"
+#include "banyan-rename.h"
 #include "banyan-widths.h"
 
 /* An arrow held down: files selected closer together than this are passed by, and the folder of the last
@@ -871,6 +872,8 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
 {
   GdkEvent *event = gtk_event_controller_get_current_event (controller);
 
+  if (banyan_rename_has_focus (GTK_WIDGET (self)))
+    return GDK_EVENT_PROPAGATE;
   self->by_key = TRUE;
   state &= gtk_accelerator_get_default_mod_mask ();
   if (self->chain->len == 0 || gtk_widget_get_focus_child (GTK_WIDGET (self)) == NULL
@@ -882,6 +885,8 @@ columns_key_pressed (BanyanColumns *self, guint keyval, guint keycode, GdkModifi
   banyan_listing_end_name (column_at (self, self->active));
   if ((keyval == GDK_KEY_Menu && state == 0) || (keyval == GDK_KEY_F10 && state == GDK_SHIFT_MASK))
     return banyan_grip_menu_key (GTK_WIDGET (self));
+  if (banyan_view_take_key (BANYAN_VIEW (self), controller, keyval, state))
+    return GDK_EVENT_STOP;
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
   if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
@@ -1143,9 +1148,21 @@ banyan_columns_enter (BanyanView *view)
     columns_enter (BANYAN_COLUMNS (view));
 }
 
+static BanyanListing *
+banyan_columns_find_listing (BanyanView *view, GFile *dir)
+{
+  BanyanColumns *self = BANYAN_COLUMNS (view);
+
+  for (guint i = 0; dir != NULL && i < self->chain->len; i++)
+    if (g_file_equal (banyan_listing_get_dir (column_at (self, (int) i)), dir))
+      return column_at (self, (int) i);
+  return dir == NULL ? column_at (self, self->active) : NULL;
+}
+
 static void
 banyan_columns_view_init (BanyanViewInterface *iface)
 {
+  iface->find_listing = banyan_columns_find_listing;
   iface->refresh = banyan_columns_refresh;
   iface->step = banyan_columns_step;
   iface->enter = banyan_columns_enter;

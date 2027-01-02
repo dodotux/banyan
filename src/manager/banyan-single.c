@@ -15,6 +15,7 @@
 #include "banyan-single.h"
 #include "banyan-above.h"
 #include "banyan-grip.h"
+#include "banyan-rename.h"
 #include "banyan-listing.h"
 #include "banyan-stage.h"
 #include "banyan-subject.h"
@@ -327,6 +328,8 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
   GdkEvent *event = gtk_event_controller_get_current_event (controller);
   g_autoptr (BanyanFile) folder = NULL;
 
+  if (banyan_rename_has_focus (GTK_WIDGET (self)))
+    return GDK_EVENT_PROPAGATE;
   self->by_key = TRUE;
   state &= gtk_accelerator_get_default_mod_mask ();
   if (self->listing == NULL || gtk_widget_get_focus_child (GTK_WIDGET (self)) == NULL
@@ -338,6 +341,8 @@ single_key_pressed (BanyanSingle *self, guint keyval, guint keycode, GdkModifier
   banyan_listing_end_name (self->listing);
   if ((keyval == GDK_KEY_Menu && state == 0) || (keyval == GDK_KEY_F10 && state == GDK_SHIFT_MASK))
     return banyan_grip_menu_key (GTK_WIDGET (self));
+  if (banyan_view_take_key (BANYAN_VIEW (self), controller, keyval, state))
+    return GDK_EVENT_STOP;
   if (state != 0)
     return GDK_EVENT_PROPAGATE;
   if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
@@ -560,9 +565,18 @@ banyan_single_enter (BanyanView *view)
     single_enter (self, folder, BANYAN_CHANGE_GO);
 }
 
+static BanyanListing *
+banyan_single_find_listing (BanyanView *view, GFile *dir)
+{
+  BanyanSingle *self = BANYAN_SINGLE (view);
+
+  return self->listing != NULL && (dir == NULL || g_file_equal (banyan_listing_get_dir (self->listing), dir)) ? self->listing : NULL;
+}
+
 static void
 banyan_single_view_init (BanyanViewInterface *iface)
 {
+  iface->find_listing = banyan_single_find_listing;
   iface->open = banyan_single_open;
   iface->get_place = banyan_single_get_place;
   iface->get_root = banyan_single_get_root;

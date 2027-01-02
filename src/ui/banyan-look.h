@@ -53,6 +53,7 @@ typedef struct
   int spacing;
   gboolean names; /* in the strip: they are shown */
   int wide; /* how wide an icon and its name are, which share the room; 0: not known, as wide as they are at least */
+  gconstpointer renaming; /* the file whose name is being typed anew, and is not shown meanwhile; NULL: none */
   int own[BANYAN_N_FIELDS]; /* how wide each field is to be; that of the name is what is left */
 } BanyanLook;
 

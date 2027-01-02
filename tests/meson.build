@@ -77,6 +77,10 @@ test('slow', sh, args: [files('slow.sh'), banyan, slow_disk],
   timeout: 180, env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
     'GSETTINGS_SCHEMA_DIR=' + schema_dir])
 
+test('change', sh, args: [files('change.sh'), banyan, slow_disk],
+  timeout: 180, env: ['LSAN_OPTIONS=suppressions=' + meson.current_source_dir() / 'lsan.supp',
+    'GSETTINGS_SCHEMA_DIR=' + schema_dir])
+
 fake_disks = shared_module('fake-disks', 'fake-disks.c', dependencies: gio, c_args: '-DFAKE_DISKS_PRELOAD',
   override_options: ['b_sanitize=none'])
 
@@ -145,7 +149,7 @@ test('items', sh, args: [files('style.sh'), executable('test-items', 'test-items
 # sanitizer, would change the numbers. Not a test() here for that reason.
 in_use = shared_module('in-use', 'in-use.c', override_options: ['b_sanitize=none'])
 budget_empty = executable('budget-empty', 'budget-empty.c', dependencies: gtk)
-budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-header.c', '../src/manager/banyan-single.c',
+budget_stall = executable('budget-stall', 'budget-stall.c', '../src/manager/banyan-above.c', '../src/manager/banyan-listing.c', '../src/manager/banyan-rename.c', '../src/manager/banyan-header.c', '../src/manager/banyan-single.c',
   '../src/manager/banyan-stage.c', '../src/manager/banyan-subject.c',
   '../src/manager/banyan-state.c',
   '../src/manager/banyan-drag.c', '../src/manager/banyan-grip.c',

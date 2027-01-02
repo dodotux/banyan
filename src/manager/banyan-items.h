@@ -27,6 +27,7 @@ typedef struct
   const char *icon;
   const char *label;   /* where the toolbar shows text */
   const char *tooltip; /* what it does; the key is added to it */
+  const char *key;     /* one the views see to, and not the window: banyan_view_take_key(); NULL: none */
 } BanyanItem;
 
 const BanyanItem *banyan_items_find (const char *name);

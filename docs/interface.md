@@ -10,8 +10,7 @@ It describes the first step, the viewer: browsing in columns, previews, rename a
 Banyan 1.0 any of it may change; a change that breaks a D-Bus interface of our own takes a new number
 in its name instead.
 
-**Not in 0.2.0**, and marked so below: `org.freedesktop.FileManager1`, rename, and move to trash. That release changes
-none of the files it shows.
+**Not there yet**, and marked so below: `org.freedesktop.FileManager1`.
 
 ## Package and command
 
@@ -36,13 +35,13 @@ none of the files it shows.
 
 | Name | Owner | What |
 |---|---|---|
-| `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not in 0.2.0*) |
-| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not in 0.2.0*) |
+| `org.dodotux.Banyan` | `banyan` | the application's name; always exports `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, and is then D-Bus activated (*not there yet*) |
+| `org.freedesktop.FileManager1` | `banyan` | the shared name, **only when built with `-Ddefault-file-manager=true`** (default `false`); only then is its activation file installed (*not there yet*) |
 | `org.dodotux.Preview` | `/usr/libexec/banyan-preview` | the preview window opened by Space: `org.dodotux.Preview1` at `/org/dodotux/Preview`; D-Bus activated, exits about 10 s after its window closes |
 
 ### `org.freedesktop.FileManager1`
 
-*Not in 0.2.0.*
+*Not there yet.*
 
 The three methods of the freedesktop.org specification: `ShowFolders`, `ShowItems`,
 `ShowItemProperties`. In the first step `ShowItemProperties` does what `ShowItems` does: there is no
@@ -145,7 +144,7 @@ line for every key from the first day.
   `device:…` (`/dev/…`), `name:…`. A copy of a disk has the same number as the first one: whichever is there
   first goes by that, the other by the next of these that no disk has. A place on the net that is connected by `mount:` and its address. A favorite goes by its address.
 - **The toolbar's items**: `back` and `forward`; `path`; `sidebar` and `show-hidden`, buttons that stay down while the
-  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `views`, a button for each view; `view-options`; `preview`, a button that stays down while the preview pane is seen; `space` and `flexible-space`, which takes the room that is left. A name
+  sidebar or hidden files are shown; `favorite`, which does what Ctrl+D does; `rename` and `trash`, which do what F2 and Delete do; `views`, a button for each view; `view-options`; `preview`, a button that stays down while the preview pane is seen; `space` and `flexible-space`, which takes the room that is left. A name
   Banyan does not know is passed over, and so is a second one of the same item but for spaces. The buttons
   of the window are no items: they are always there. A window that is open follows both keys at once, and
   without `path` Ctrl+L still brings its text.
@@ -227,7 +226,7 @@ line for every key from the first day.
   files, as Ctrl+H does. The file is selected then. Nothing is changed in the settings before that.
 - **The view options**, a button of the toolbar: what folders are sorted by, what can be chosen of the view that is
   shown (the height of a row, stripes, headings of columns; the size and the spacing of icons; names in the strip), the sidebar, hidden files. They show and write the
-  settings above and nothing else.
+  settings above and nothing else. Below them is *About Banyan*: a window with the version, the page of the project and the licence.
 - **The views.** The *columns* show the way to a folder with the folder; the *list* the open folder alone, each file
   with the time of its last change, its size and what kind of file it is; the *icons* show it as a grid; the *gallery* shows
   one file large and the others in a strip below it. Another view shows the same folder, with the
@@ -263,6 +262,7 @@ line for every key from the first day.
   it tells of the open folder. An arrow that is held down asks only about the file it stops at. What was shown
   before goes as the next thing comes, in 150 ms, or at once with GTK's animations off; a thumbnail that is in sight beside
   the pane is there at once. Beside the gallery it has no picture: that is there already.
+  Below the words are two buttons, to rename what is selected and to move it to the trash.
 - **Where it stands**: right of the files, 260 pixels wide until its edge is dragged: from 200 to 600; a double click on
   the edge brings the 260 back. The width is kept as that of the sidebar is, and the picture grows with it. While the edge of a
   panel is dragged the files stand still, and are laid out when it is let go. Made wider
@@ -270,12 +270,39 @@ line for every key from the first day.
   way down to 190, then it has its icons alone, under 1050 with the usual widths, and then the pane is 230 at least.
   A window under 874 has no room for it: there it lies over the files when it is asked for, in that window
   alone, while they can be used on. While it is not seen it asks and keeps nothing.
+- **The menu of a file**, by the right button on it, or by Shift+F10 or Menu on the one with the focus: to open it, to show it in the
+  preview window, to rename it, to move it to the trash; of a folder, to add it to Favorites or Places too. The right button selects
+  nothing: a file that is not selected is framed as long as its menu is open, and the menu is about that one; on a file that is selected
+  it is about all that are. In the trash there is only what changes nothing.
 - **The status line** has all the width of the window, below the panels too. At its left end is the button of the sidebar, at its
   right end that of the preview pane: each stays down while its panel is seen, and stands still when that comes or goes. It
   tells of the active column how many files it shows and how many are selected, and the
   free space of the disk the open folder is on, asked for when another folder is opened and when the user
   comes back to the window.
 - Any theme will do. The colours a theme does not name are made from those every GTK theme has.
+
+## What is done to files
+
+Two things: a file gets another name, and files go to the trash. One is done after the other, and never while the last has not been
+answered by the disk; the window goes on meanwhile.
+
+- **Another name** is typed in the place of the old one, in every view; what comes before the ending is selected at first. Enter
+  gives the name to the file, and so does a click elsewhere or whatever else takes the keys away from the field; Escape leaves the old one.
+  A name that cannot be one (an empty one, `.`, `..`, one with a `/` or longer than 255 bytes), or that another file of the folder has,
+  is refused as it is typed, and the field stays, with the reason; a click elsewhere gives it up then. When the file is gone, or
+  another program renames it, there is nothing left to type. A file with its new name is selected and in sight; one whose name begins
+  with a dot is hidden, and the window says so, with a button to show such files.
+- **No file ever takes the place of another one**, nor does one that was made in the last moment: the kernel sees to that in the same step
+  (`RENAME_NOREPLACE`). Where a file system cannot, it is looked for first. On a disk that takes `a` and `A` for the same a file can
+  have its name in other letters.
+- **To the trash** go all files that are selected, without a question: a link and not what it leads to, a folder with all that is in it. The
+  file after them is selected then, or else the one before. A key that is held down takes no second one. What the trash does not take
+  (its disk has none, or the folder is closed to the user) is not deleted: it stays, and the window says why. The home folder does
+  not go, nor one that the home folder or that of the trash is in. In the trash files have neither another name nor a way there.
+- **Undo**: the window says what was done, with a button that undoes it, until the user goes on; Ctrl+Z does so after that too. Each window
+  undoes what was done last in it, a name or a move to the trash, once. A file comes back from the trash by what its disk knows it by, and
+  only to where it was: where another file is there by now, or its folder is gone, it stays in the trash and the window says so. What
+  was done on the disks of other computers cannot be undone.
 
 ## The preview window
 
@@ -372,16 +399,18 @@ Only this table is promised in the first step.
 | Ctrl+0 | the size of them as at first |
 | Alt+Left, Alt+Right | back to the folder before, forward to the next; the side buttons of a mouse do the same |
 | Enter | a folder: into it; a file: open with the default application, without asking; the desktop portal asks for one when there is none |
-| F2 | rename (*not in 0.2.0*) |
-| Delete | move to the trash (*not in 0.2.0*) |
+| F2 | rename the selected file; with several nothing |
+| Delete | move what is selected to the trash |
+| Ctrl+Z | undo the last of these two |
 | letters | the first ones of a name select it |
 | Ctrl+H | show or hide hidden files |
 | F9 | show or hide the sidebar |
 | F7, Ctrl+Shift+P | show or hide the preview pane; Escape hides one that lies over the files |
 | Ctrl+D | the selected folder, or the open one, becomes a favorite |
-| Shift+F10, Menu | what can be done with the row that has the focus |
+| Shift+F10, Menu | what can be done with the row that has the focus: the menu of a file, or of a row of the sidebar |
 | Ctrl+L | the path as text: to copy, or to type another |
 
+- **While a text is typed**, a path or the name of a file, F2, Delete, Ctrl+Z and the letters belong to that.
 - **Enter never runs a file**, whatever its permissions: it is opened with
   the default application for its type. When there is none the desktop portal asks for one, and when that
   comes to nothing Banyan says so.
@@ -408,8 +437,8 @@ Only this table is promised in the first step.
 ## What it writes
 
 Of the files it shows, Banyan changes only two things, both on the user's request: **move to the
-trash** and **rename**. A file the trash cannot take is not deleted: the move is refused with a message.
-*Not in 0.2.0, which changes none of them.*
+trash** and **rename**, and it undoes the last of them (see "What is done to files"). A file the trash cannot take is not deleted: the
+move is refused with a message. The trash is that of freedesktop.org, which all programs of the user share.
 
 In the thumbnail cache it writes thumbnails (see "Thumbnails").
 
@@ -423,7 +452,7 @@ link, which would go on with the old list) it stays as it is and the window says
 ## What the first step does not do
 
 Copy, move, paste, drag and drop of files; delete past the trash; empty or restore from the trash; creating
-folders and files; undo; search; a properties window; renaming many files at once; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
+folders and files; undoing more than the last thing; search; a properties window; renaming many files at once; the window that arranges the toolbar by drag and drop and the preferences window (the toolbar
 and the sidebar are built from the keys above and change through `gsettings`, the sidebar with the mouse too); tabs and two panes;
 extensions; the desktop; a file chooser portal backend; unmounting and ejecting (mounting by a click works);
 network places beyond what GIO gives, with no promise and no tests; other names for favorites.

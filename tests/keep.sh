@@ -71,18 +71,17 @@ expect "the sidebar" "sidebar [places] Home [favorites] Usr [devices] System% Da
 super 1; sleep 0.4
 
 # The rows of the first column: 33 + 28 + 4, each 24 high.
-odd=77 one=101 two=125 file=149
+odd=77 one=101 two=125
 point 260 $two; from_here; wlrctl pointer click right
 expect "a folder has a menu" "menu of 'two'"
-sleep 0.3; from_here; key Return
+# After what can be done with any file.
+sleep 0.3; from_here; key Tab Tab Tab Tab Return
 expect "which makes it a favorite" "[favorites] Usr two [devices]"
 expect_file "after those there are" "$marks" "file://$h/two"
 expect_file "and what is not understood there stays" "$marks" "no address"
-point 260 $file; from_here; wlrctl pointer click right; sleep 0.4
-refuse "a file has none yet" "menu of"
 key Home; sleep 0.2; from_here; wtype -s 50 -M shift -k F10 -m shift -s 30
 expect "the key opens it for the row with the focus" "menu of 'odd#'"
-sleep 0.3; from_here; key Tab Return
+sleep 0.3; from_here; key Tab Tab Tab Tab Tab Return
 expect "a folder can be a place too" "[places] Home odd# [favorites]"
 sleep 0.2; key Home Down; sleep 0.3; from_here; ctrl d
 expect "Ctrl+D makes the selected folder a favorite" "[favorites] Usr two one [devices]"

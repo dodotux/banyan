@@ -17,6 +17,7 @@ void banyan_cell_set_file (BanyanCell *self, BanyanFolder *folder, BanyanFile *f
 guint banyan_cell_get_position (BanyanCell *self);
 BanyanFile *banyan_cell_get_file (BanyanCell *self);
 GFile *banyan_cell_dup_location (BanyanCell *self);
+void banyan_cell_get_name_place (BanyanCell *self, GdkRectangle *place);
 void banyan_cell_look_changed (BanyanCell *self);
 
 G_END_DECLS

@@ -5,6 +5,7 @@
  * folder itself; what stands around the pane shows what the pane says.
  */
 #include "banyan-window.h"
+#include "banyan-about-window.h"
 #include "banyan-frame.h"
 #include "banyan-pane.h"
 #include "banyan-path.h"
@@ -34,6 +35,8 @@ struct _BanyanWindow
   GtkWidget *status;
   GSimpleAction *back;
   GSimpleAction *forward;
+  GSimpleAction *rename;
+  GSimpleAction *trash;
   GSimpleAction *show_preview; /* its state: the pane is seen */
   gboolean preview_over;       /* over the files, as there is no room beside them; of this window alone */
   guint preview_id;
@@ -123,15 +126,15 @@ shown_enter (BanyanWindow *self, GFile *folder)
     banyan_pane_enter (BANYAN_PANE (self->pane));
 }
 
-/* Space. The key is told again and again while it is held down, and the window would come and go. */
+/* Space, or BY_KEY is FALSE. The key is told again and again while it is held down, and the window would come and go. */
 static void
-window_preview_pressed (BanyanWindow *self)
+window_preview_pressed (BanyanWindow *self, gboolean by_key)
 {
   GDBusConnection *connection = g_application_get_dbus_connection (G_APPLICATION (gtk_window_get_application (GTK_WINDOW (self))));
 
-  if (self->space_down || connection == NULL)
+  if ((by_key && self->space_down) || connection == NULL)
     return;
-  self->space_down = TRUE;
+  self->space_down = by_key;
   if (self->shows == NULL)
     {
       self->shows = banyan_preview_client_get (connection);
@@ -146,6 +149,8 @@ window_key_released (BanyanWindow *self, guint keyval)
 {
   if (keyval == GDK_KEY_space || keyval == GDK_KEY_KP_Space)
     self->space_down = FALSE;
+  if (self->pane != NULL)
+    banyan_pane_key_released (BANYAN_PANE (self->pane), keyval);
 }
 
 static void
@@ -161,6 +166,8 @@ window_pane_changed (BanyanWindow *self)
   /* For the list of windows: the window itself shows the path. */
   gtk_window_set_title (GTK_WINDOW (self), title);
   window_update_steps (self);
+  g_simple_action_set_enabled (self->rename, banyan_pane_can_rename (BANYAN_PANE (self->pane)));
+  g_simple_action_set_enabled (self->trash, banyan_pane_can_trash (BANYAN_PANE (self->pane)));
   banyan_path_set (BANYAN_PATH (self->path), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
   if (self->sidebar != NULL)
     banyan_sidebar_follow (BANYAN_SIDEBAR (self->sidebar), banyan_pane_get_root (BANYAN_PANE (self->pane)), dir);
@@ -488,6 +495,26 @@ window_zoom_reset (BanyanWindow *self)
 }
 
 static void
+window_rename (BanyanWindow *self)
+{
+  if (self->pane != NULL)
+    banyan_pane_rename (BANYAN_PANE (self->pane));
+}
+
+static void
+window_trash (BanyanWindow *self)
+{
+  if (self->pane != NULL)
+    banyan_pane_trash (BANYAN_PANE (self->pane));
+}
+
+static void
+window_about (BanyanWindow *self)
+{
+  banyan_about_window_show (GTK_WINDOW (self));
+}
+
+static void
 window_edit_path (BanyanWindow *self)
 {
   if (self->path != NULL)
@@ -499,6 +526,8 @@ window_is_active (BanyanWindow *self)
 {
   /* Where a key is let go of another window is told of. */
   self->space_down = FALSE;
+  if (self->pane != NULL)
+    banyan_pane_key_released (BANYAN_PANE (self->pane), 0);
   if (self->status == NULL || !gtk_window_is_active (GTK_WINDOW (self)))
     return;
   banyan_status_refresh (BANYAN_STATUS (self->status));
@@ -557,6 +586,8 @@ banyan_window_dispose (GObject *object)
   g_clear_handle_id (&self->focus_id, g_source_remove);
   g_clear_handle_id (&self->preview_id, g_source_remove);
   g_clear_object (&self->show_preview);
+  g_clear_object (&self->rename);
+  g_clear_object (&self->trash);
   g_clear_object (&self->back);
   g_clear_object (&self->forward);
   G_OBJECT_CLASS (banyan_window_parent_class)->dispose (object);
@@ -617,6 +648,11 @@ banyan_window_new (GtkApplication *application, GSettings *settings, BanyanPlace
   self->state = g_object_ref (state);
   self->back = window_add_action (self, "back", NULL, G_CALLBACK (window_back));
   self->forward = window_add_action (self, "forward", NULL, G_CALLBACK (window_forward));
+  self->rename = window_add_action (self, "rename", NULL, G_CALLBACK (window_rename));
+  self->trash = window_add_action (self, "trash", NULL, G_CALLBACK (window_trash));
+  g_simple_action_set_enabled (self->rename, FALSE);
+  g_simple_action_set_enabled (self->trash, FALSE);
+  g_object_unref (window_add_action (self, "about", NULL, G_CALLBACK (window_about)));
   g_object_unref (window_add_action (self, "favorite", NULL, G_CALLBACK (window_favorite)));
   g_object_unref (window_add_action (self, "zoom-in", NULL, G_CALLBACK (window_zoom_in)));
   g_object_unref (window_add_action (self, "zoom-out", NULL, G_CALLBACK (window_zoom_out)));

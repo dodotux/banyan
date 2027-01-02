@@ -161,7 +161,7 @@ draw_tile (BanyanCell *self, GtkSnapshot *snapshot)
   GdkRGBA color;
 
   draw_picture (self, snapshot, size, x, pad, banyan_look_emblem (self->look), 0);
-  if (!self->look->names)
+  if (!self->look->names || self->look->renaming == self->file)
     return;
   layout = tile_name (self, width);
   gtk_widget_get_color (widget, &color);
@@ -242,8 +242,9 @@ draw_row (BanyanCell *self, GtkSnapshot *snapshot)
   if (list)
     banyan_fields_fill (self->look->own, width, widths);
   name_width = MAX (0, widths[BANYAN_FIELD_NAME] - name_x - (chevron ? CHEVRON + GAP : 0) - (list ? BANYAN_FIELD_PAD : 0));
-  draw_text (widget, snapshot, name, PANGO_ELLIPSIZE_MIDDLE, from_right, from_right ? width - name_x - name_width : name_x,
-             name_width, &color);
+  if (self->look->renaming != self->file)
+    draw_text (widget, snapshot, name, PANGO_ELLIPSIZE_MIDDLE, from_right, from_right ? width - name_x - name_width : name_x,
+               name_width, &color);
   if (list)
     draw_fields (self, snapshot, widths, &color);
 
@@ -443,6 +444,32 @@ banyan_cell_dup_location (BanyanCell *self)
   g_return_val_if_fail (BANYAN_IS_CELL (self) && self->file != NULL, NULL);
 
   return g_file_get_child (banyan_folder_get_dir (self->folder), banyan_file_get_name (self->file));
+}
+
+/* Where the name of the file stands, and has room to be longer; in a row as high as that. */
+void
+banyan_cell_get_name_place (BanyanCell *self, GdkRectangle *place)
+{
+  GtkWidget *widget = GTK_WIDGET (self);
+  int width = gtk_widget_get_width (widget), height = gtk_widget_get_height (widget);
+  int before = banyan_look_icon (self->look) + GAP, widths[BANYAN_N_FIELDS] = { width };
+
+  g_return_if_fail (BANYAN_IS_CELL (self));
+
+  if (banyan_look_is_tile (self->look))
+    {
+      int top = (self->look->kind == BANYAN_LOOK_STRIP ? STRIP_PAD : TILE_PAD) + banyan_look_icon (self->look) + TILE_GAP;
+
+      /* In a strip without names it lies over the picture. */
+      *place = (GdkRectangle) { 0, self->look->names ? top : MAX (0, height - 2 * TILE_GAP - STRIP_PAD * 2), width, 0 };
+      place->height = MAX (0, height - place->y);
+      return;
+    }
+  if (self->look->kind == BANYAN_LOOK_LIST)
+    banyan_fields_fill (self->look->own, width, widths);
+  *place = (GdkRectangle) { before, 0, MAX (0, widths[BANYAN_FIELD_NAME] - before), height };
+  if (gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL)
+    place->x = width - before - place->width;
 }
 
 /* The listing has changed the look of all its cells, or of which files there are thumbnails. */

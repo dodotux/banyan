@@ -98,6 +98,18 @@ switch_new (GSettings *settings, const char *key)
   return button;
 }
 
+static GtkWidget *
+about_new (GtkWidget *popover)
+{
+  GtkWidget *button = gtk_button_new_with_label ("About Banyan");
+
+  gtk_label_set_xalign (GTK_LABEL (gtk_button_get_child (GTK_BUTTON (button))), 0);
+  gtk_widget_add_css_class (button, "flat");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.about");
+  g_signal_connect_object (button, "clicked", G_CALLBACK (gtk_popover_popdown), popover, G_CONNECT_SWAPPED);
+  return button;
+}
+
 /* SETTINGS are Banyan's, VIEW is the one that is shown. */
 GtkWidget *
 banyan_options_new (GSettings *settings, BanyanViewKind view)
@@ -129,6 +141,8 @@ banyan_options_new (GSettings *settings, BanyanViewKind view)
     add_line (box, "_Column headings", switch_new (view_settings, "column-headings"));
   add_line (box, "Side_bar", switch_new (settings, "sidebar"));
   add_line (box, "_Hidden files", switch_new (settings, "show-hidden"));
+  gtk_box_append (GTK_BOX (box), gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
+  gtk_box_append (GTK_BOX (box), about_new (popover));
   gtk_popover_set_child (GTK_POPOVER (popover), box);
   return popover;
 }

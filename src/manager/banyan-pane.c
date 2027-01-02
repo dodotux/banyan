@@ -4,10 +4,14 @@
  * One place the user is in: a folder, the view that shows it, what is selected there and where the user has
  * been before. All of that belongs to the pane and nothing of it to the window, so that a second pane can
  * stand beside the first one day. Signal: "changed", another folder or another name for it, another
- * selection or other files the keys go to; "preview", what is selected is to be shown in a window of its own.
+ * selection or other files the keys go to; "preview", what is selected is to be shown in a window of its own, by a key or
+ * not.
+ *
+ * What is done to files is done here as well, one thing at a time, and the last of it is kept to be undone.
  */
 #include "banyan-pane.h"
 #include "banyan-columns.h"
+#include "banyan-deed.h"
 #include "banyan-file.h"
 #include "banyan-history.h"
 #include "banyan-look.h"
@@ -37,10 +41,16 @@ struct _BanyanPane
   GPtrArray *away;   /* Away: the disks that went while the pane was there and are not back, the last one last */
   GtkWidget *message; /* why the last thing asked for did not happen */
   GtkWidget *message_text;
-  GtkWidget *message_button; /* shows hidden files */
+  GtkWidget *message_button; /* shows hidden files, or undoes */
+  gboolean message_undoes;
   BanyanHistory *history;
   GFile *hidden;             /* a file that was asked for and is not shown; NULL: none */
   GCancellable *cancellable; /* of the location being looked at */
+  BanyanDeed *last;          /* what Undo undoes; NULL: nothing */
+  gboolean busy;             /* something is being done to files, and has not been answered yet */
+  gboolean trash_down;       /* a key held down is told again and again, and would take one file after the other */
+  GPtrArray *menu_files;     /* BanyanFile: what the open menu is about */
+  BanyanListing *menu_listing; /* and where they are; weak */
   double wheel;              /* how far it was turned with Ctrl beyond the last step */
 };
 
@@ -67,6 +77,7 @@ pane_say (BanyanPane *self, const char *text)
   if (text == NULL && gtk_widget_get_visible (self->message))
     g_debug ("message gone");
   g_clear_object (&self->hidden);
+  self->message_undoes = FALSE;
   gtk_label_set_label (GTK_LABEL (self->message_text), text != NULL ? text : "");
   gtk_widget_set_visible (self->message_button, FALSE);
   gtk_widget_set_visible (self->message, text != NULL);
@@ -83,6 +94,19 @@ pane_say_hidden (BanyanPane *self, GFile *file, const char *name)
 
   pane_say (self, text);
   self->hidden = g_object_ref (file);
+  gtk_button_set_label (GTK_BUTTON (self->message_button), "Show Hidden Files");
+  gtk_widget_set_visible (self->message_button, TRUE);
+}
+
+/* What was done, with a way back if there is one. */
+static void
+pane_say_done (BanyanPane *self, const char *text)
+{
+  pane_say (self, text);
+  self->message_undoes = self->last != NULL;
+  if (!self->message_undoes)
+    return;
+  gtk_button_set_label (GTK_BUTTON (self->message_button), "Undo");
   gtk_widget_set_visible (self->message_button, TRUE);
 }
 
@@ -238,6 +262,17 @@ static void
 pane_show_hidden (BanyanPane *self)
 {
   g_settings_set_boolean (self->settings, "show-hidden", TRUE);
+}
+
+static void pane_undo (BanyanPane *self);
+
+static void
+message_clicked (BanyanPane *self)
+{
+  if (self->message_undoes)
+    pane_undo (self);
+  else
+    pane_show_hidden (self);
 }
 
 /* By the button, Ctrl+H or in another window: the file that was asked for can be selected now. */
@@ -610,7 +645,7 @@ pane_activate (BanyanPane *self, GFile *file)
 static void
 pane_preview (BanyanPane *self)
 {
-  g_signal_emit (self, signals[PREVIEW], 0);
+  g_signal_emit (self, signals[PREVIEW], 0, TRUE);
 }
 
 /* As banyan_view_step(). */
@@ -631,39 +666,446 @@ banyan_pane_enter (BanyanPane *self)
   banyan_view_enter (BANYAN_VIEW (self->view));
 }
 
-/* The menu of a folder */
+/* What is done to files */
+
+/* What to do once the disk has answered. */
+typedef struct
+{
+  BanyanPane *pane; /* owned */
+  GWeakRef listing; /* where the files were shown */
+  GPtrArray *files; /* to the trash: BanyanFile, if they were selected; NULL: they were not */
+  char *beside;     /* what is selected after them */
+  char *name;       /* of the one that is renamed: what it is to be called */
+} Asked;
+
+static Asked *
+asked_new (BanyanPane *self, BanyanListing *listing)
+{
+  Asked *asked = g_new0 (Asked, 1);
+
+  asked->pane = g_object_ref (self);
+  g_weak_ref_init (&asked->listing, listing);
+  self->busy = TRUE;
+  /* What was asked for last is done, though the last window is closed meanwhile. */
+  g_application_hold (g_application_get_default ());
+  return asked;
+}
+
+/* FALSE: there is no window any more that wants to know. */
+static gboolean
+asked_done (Asked *asked)
+{
+  asked->pane->busy = FALSE;
+  g_application_release (g_application_get_default ());
+  return asked->pane->view != NULL;
+}
+
+static void
+asked_free (Asked *asked)
+{
+  g_object_unref (asked->pane);
+  g_weak_ref_clear (&asked->listing);
+  g_clear_pointer (&asked->files, g_ptr_array_unref);
+  g_free (asked->beside);
+  g_free (asked->name);
+  g_free (asked);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Asked, asked_free)
+
+static char *
+display_name_of (GFile *file)
+{
+  g_autofree char *name = g_file_get_basename (file);
+
+  return g_filename_display_name (name);
+}
+
+/* DEED can be undone from now on, and no other. */
+static void
+pane_keep (BanyanPane *self, BanyanDeed *deed)
+{
+  g_clear_pointer (&self->last, banyan_deed_unref);
+  if (deed != NULL && banyan_deed_can_undo (deed))
+    self->last = banyan_deed_ref (deed);
+}
+
+/* In the trash files have neither another name nor another way to the trash. */
+static gboolean
+is_in_trash (BanyanListing *listing)
+{
+  return g_file_has_uri_scheme (banyan_listing_get_dir (listing), "trash");
+}
+
+static void
+trash_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (Asked) asked = data;
+  g_autoptr (BanyanDeed) deed = banyan_deed_finish (result);
+  g_autoptr (BanyanListing) listing = g_weak_ref_get (&asked->listing);
+  BanyanPane *self = asked->pane;
+  GFile *failed = NULL;
+  const GError *error = banyan_deed_get_error (deed, &failed);
+  guint n = banyan_deed_get_n_done (deed), n_failed = banyan_deed_get_n_failed (deed);
+  g_autofree char *name = NULL, *text = NULL;
+
+  if (!asked_done (asked))
+    return;
+  /* Unless the user has gone on to another file meanwhile. What did not go stays selected. */
+  if (listing != NULL && asked->files != NULL && n_failed == 0 && asked->files->len > 0
+      && banyan_listing_has_selected (listing, asked->files->pdata[0]))
+    banyan_listing_select (listing, asked->beside);
+  if (n > 0)
+    pane_keep (self, deed);
+  if (n_failed > 0)
+    {
+      name = display_name_of (failed);
+      if (n > 0)
+        text = g_strdup_printf ("Moved %u to the Trash, but not %u: “%s”, %s", n, n_failed, name, error->message);
+      else if (n_failed > 1)
+        text = g_strdup_printf ("Cannot move %u items to the Trash: “%s”, %s", n_failed, name, error->message);
+      else
+        text = g_strdup_printf ("Cannot move “%s” to the Trash: %s", name, error->message);
+    }
+  else if (n == 1)
+    {
+      name = display_name_of (banyan_deed_get_was (deed, 0));
+      text = g_strdup_printf ("Moved “%s” to the Trash", name);
+    }
+  else if (n > 1)
+    text = g_strdup_printf ("Moved %u items to the Trash", n);
+  if (n > 0)
+    pane_say_done (self, text);
+  else if (text != NULL)
+    pane_say (self, text);
+}
+
+/* FILES of LISTING, BanyanFile, go to the trash. */
+static void
+pane_trash (BanyanPane *self, BanyanListing *listing, GPtrArray *files)
+{
+  g_autoptr (GPtrArray) locations = g_ptr_array_new_with_free_func (g_object_unref);
+  Asked *asked;
+
+  if (self->busy || files->len == 0 || is_in_trash (listing))
+    return;
+  for (guint i = 0; i < files->len; i++)
+    g_ptr_array_add (locations, g_file_get_child (banyan_listing_get_dir (listing), banyan_file_get_name (files->pdata[i])));
+  pane_say (self, NULL);
+  asked = asked_new (self, listing);
+  if (banyan_listing_has_selected (listing, files->pdata[0]))
+    {
+      asked->files = g_ptr_array_ref (files);
+      asked->beside = banyan_listing_dup_name_beside (listing, files);
+    }
+  banyan_deed_trash (locations, trash_done, asked);
+}
+
+static void
+rename_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (Asked) asked = data;
+  g_autoptr (BanyanDeed) deed = banyan_deed_finish (result);
+  g_autoptr (BanyanListing) listing = g_weak_ref_get (&asked->listing);
+  BanyanPane *self = asked->pane;
+  GFile *failed = NULL;
+  const GError *error = banyan_deed_get_error (deed, &failed);
+  g_autofree char *text = NULL, *name = NULL;
+
+  if (!asked_done (asked))
+    return;
+  if (error != NULL)
+    {
+      if (listing != NULL && banyan_listing_name_given (listing, NULL, error->message))
+        return;
+      name = display_name_of (failed);
+      text = g_strdup_printf ("Cannot rename “%s”: %s", name, error->message);
+      pane_say (self, text);
+      return;
+    }
+  name = g_file_get_basename (banyan_deed_get_is (deed, 0));
+  pane_keep (self, deed);
+  if (listing != NULL)
+    banyan_listing_name_given (listing, name, NULL);
+  if (banyan_name_is_hidden (name) && !g_settings_get_boolean (self->settings, "show-hidden"))
+    {
+      pane_say_hidden (self, banyan_deed_get_is (deed, 0), name);
+      return;
+    }
+  text = g_strdup_printf ("Renamed to “%s”", asked->name);
+  pane_say_done (self, text);
+}
+
+static void
+name_typed (BanyanListing *listing, GFile *file, const char *name, gpointer data)
+{
+  BanyanPane *self = data;
+  Asked *asked = asked_new (self, listing);
+
+  pane_say (self, NULL);
+  asked->name = g_strdup (name);
+  banyan_deed_rename (file, name, rename_done, asked);
+}
+
+static void
+pane_type_name (BanyanPane *self, BanyanListing *listing, GPtrArray *files)
+{
+  if (!self->busy && files->len == 1 && !is_in_trash (listing))
+    banyan_listing_rename (listing, files->pdata[0], name_typed, self);
+}
+
+static void
+undo_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (Asked) asked = data;
+  g_autoptr (BanyanDeed) undone = banyan_deed_finish (result);
+  BanyanPane *self = asked->pane;
+  GFile *failed = NULL;
+  const GError *error = banyan_deed_get_error (undone, &failed);
+  g_autofree char *name = NULL, *text = NULL;
+
+  if (!asked_done (asked))
+    return;
+  for (guint i = 0; i < banyan_deed_get_n_done (undone); i++)
+    {
+      GFile *file = banyan_deed_get_is (undone, i);
+      g_autoptr (GFile) folder = g_file_get_parent (file);
+      BanyanListing *listing = banyan_view_find_listing (BANYAN_VIEW (self->view), folder);
+      g_autofree char *its_name = g_file_get_basename (file);
+
+      g_debug ("'%s' is back", its_name);
+      /* The first one of them is what the user sees. */
+      if (listing != NULL && i + 1 == banyan_deed_get_n_done (undone))
+        banyan_listing_expect (listing, its_name);
+    }
+  if (error == NULL)
+    return;
+  name = display_name_of (failed);
+  text = banyan_deed_get_kind (undone) == BANYAN_DEED_TRASH ? g_strdup_printf ("Cannot bring back “%s”: %s", name, error->message)
+                                                            : g_strdup_printf ("Cannot call it “%s” again: %s", name, error->message);
+  pane_say (self, text);
+}
+
+static void
+pane_undo (BanyanPane *self)
+{
+  g_autoptr (BanyanDeed) deed = NULL;
+
+  if (self->busy || self->last == NULL)
+    return;
+  deed = g_steal_pointer (&self->last);
+  pane_say (self, NULL);
+  banyan_deed_undo (deed, undo_done, asked_new (self, NULL));
+}
+
+/* What is selected among the files the keys go to; *LISTING: where; NULL: nowhere yet. */
+static GPtrArray *
+pane_dup_meant (BanyanPane *self, BanyanListing **listing)
+{
+  *listing = banyan_view_find_listing (BANYAN_VIEW (self->view), NULL);
+  return *listing != NULL ? banyan_listing_dup_meant (*listing, NULL) : g_ptr_array_new ();
+}
+
+void
+banyan_pane_rename (BanyanPane *self)
+{
+  BanyanListing *listing;
+  g_autoptr (GPtrArray) files = NULL;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  files = pane_dup_meant (self, &listing);
+  if (listing != NULL)
+    pane_type_name (self, listing, files);
+}
+
+void
+banyan_pane_trash (BanyanPane *self)
+{
+  BanyanListing *listing;
+  g_autoptr (GPtrArray) files = NULL;
+
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  files = pane_dup_meant (self, &listing);
+  if (listing != NULL)
+    pane_trash (self, listing, files);
+}
+
+/* One file is selected, and it may have another name. */
+gboolean
+banyan_pane_can_rename (BanyanPane *self)
+{
+  BanyanListing *listing = banyan_view_find_listing (BANYAN_VIEW (self->view), NULL);
+  g_autoptr (BanyanFile) file = listing != NULL ? banyan_listing_get_selected (listing) : NULL;
+
+  return file != NULL && !is_in_trash (listing);
+}
+
+gboolean
+banyan_pane_can_trash (BanyanPane *self)
+{
+  BanyanListing *listing = banyan_view_find_listing (BANYAN_VIEW (self->view), NULL);
+  g_autoptr (GtkBitset) selected = listing != NULL ? gtk_selection_model_get_selection (banyan_listing_get_selection (listing)) : NULL;
+
+  return selected != NULL && !gtk_bitset_is_empty (selected) && !is_in_trash (listing);
+}
+
+/* By a key, in the files. */
+static void
+pane_asked (BanyanPane *self, const char *what)
+{
+  if (g_str_equal (what, "rename"))
+    banyan_pane_rename (self);
+  else if (g_str_equal (what, "undo"))
+    pane_undo (self);
+  else if (!self->trash_down)
+    {
+      self->trash_down = TRUE;
+      banyan_pane_trash (self);
+    }
+}
+
+/* KEYVAL: 0 is any, for who cannot know: the window has lost the keys. */
+void
+banyan_pane_key_released (BanyanPane *self, guint keyval)
+{
+  g_return_if_fail (BANYAN_IS_PANE (self));
+
+  if (keyval == 0 || keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete)
+    self->trash_down = FALSE;
+}
+
+/* The menu of a file, or of several */
 
 static void
 menu_closed (BanyanPane *self)
 {
+  if (self->menu_listing != NULL)
+    banyan_listing_mark (self->menu_listing, NULL);
   if (self->view != NULL)
     banyan_view_take_focus (BANYAN_VIEW (self->view));
 }
 
 static void
-menu_add (GtkWidget *menu, const char *text, const char *action, const char *uri)
+menu_open_file (BanyanPane *self)
 {
-  GtkWidget *button = banyan_menu_add_button (menu, text);
+  BanyanFile *file = self->menu_files->pdata[0];
+  g_autoptr (GFile) location = NULL;
+
+  if (self->menu_listing == NULL)
+    return;
+  location = g_file_get_child (banyan_listing_get_dir (self->menu_listing), banyan_file_get_name (file));
+  if (banyan_file_is_folder (file))
+    pane_look (self, location, FALSE, FALSE);
+  else
+    pane_activate (self, location);
+}
+
+static void
+menu_preview (BanyanPane *self)
+{
+  BanyanFile *file = self->menu_files->pdata[0];
+
+  if (self->menu_listing == NULL)
+    return;
+  /* The window shows what is selected, and goes on from there. */
+  if (!banyan_listing_has_selected (self->menu_listing, file))
+    banyan_listing_select (self->menu_listing, banyan_file_get_name (file));
+  banyan_listing_take_focus_back (self->menu_listing);
+  g_signal_emit (self, signals[PREVIEW], 0, FALSE);
+}
+
+static void
+menu_rename (BanyanPane *self)
+{
+  if (self->menu_listing != NULL)
+    pane_type_name (self, self->menu_listing, self->menu_files);
+}
+
+static void
+menu_trash (BanyanPane *self)
+{
+  if (self->menu_listing != NULL)
+    pane_trash (self, self->menu_listing, self->menu_files);
+}
+
+/* FUNC is called after the menu has closed and the files have the keys again. */
+static GtkWidget *
+menu_add (BanyanPane *self, GtkWidget *menu, const char *text, const char *key, void (*func) (BanyanPane *self))
+{
+  GtkWidget *button = key != NULL ? banyan_menu_add_button_with_key (menu, text, key) : banyan_menu_add_button (menu, text);
+
+  if (func != NULL)
+    g_signal_connect_object (button, "clicked", G_CALLBACK (func), self, G_CONNECT_SWAPPED);
+  return button;
+}
+
+static void
+menu_add_action (BanyanPane *self, GtkWidget *menu, const char *text, const char *key, const char *action, const char *uri)
+{
+  GtkWidget *button = menu_add (self, menu, text, key, NULL);
 
   gtk_actionable_set_action_target (GTK_ACTIONABLE (button), "s", uri);
   gtk_actionable_set_action_name (GTK_ACTIONABLE (button), action);
 }
 
 static void
-pane_open_menu (BanyanPane *self, GFile *folder, double x, double y)
+menu_fill (BanyanPane *self, GtkWidget *menu, BanyanListing *listing)
+{
+  BanyanFile *file = self->menu_files->pdata[0];
+  gboolean many = self->menu_files->len > 1;
+
+  if (!many)
+    {
+      menu_add (self, menu, "Open", "Enter", menu_open_file);
+      menu_add (self, menu, "Preview", "Space", menu_preview);
+    }
+  if (!is_in_trash (listing))
+    {
+      g_autofree char *text = many ? g_strdup_printf ("Move %u Items to Trash", self->menu_files->len) : g_strdup ("Move to Trash");
+      GtkWidget *rename;
+
+      banyan_menu_add_line (menu);
+      rename = menu_add (self, menu, "Rename…", "F2", menu_rename);
+      gtk_widget_set_sensitive (rename, !many);
+      menu_add (self, menu, text, "Del", menu_trash);
+    }
+  if (!many && banyan_file_is_folder (file))
+    {
+      g_autoptr (GFile) folder = g_file_get_child (banyan_listing_get_dir (listing), banyan_file_get_name (file));
+      g_autofree char *uri = g_file_get_uri (folder);
+
+      banyan_menu_add_line (menu);
+      menu_add_action (self, menu, "Add to Favorites", "Ctrl+D", "win.add-favorite", uri);
+      menu_add_action (self, menu, "Add to Places", NULL, "win.add-place", uri);
+    }
+}
+
+static void
+pane_open_menu (BanyanPane *self, BanyanListing *listing, BanyanFile *file, double x, double y)
 {
   GtkWidget *menu = banyan_menu_new ();
-  g_autofree char *uri = g_file_get_uri (folder);
-  g_autofree char *title = banyan_dir_title (folder);
   graphene_point_t there;
 
+  g_clear_pointer (&self->menu_files, g_ptr_array_unref);
+  self->menu_files = banyan_listing_dup_meant (listing, file);
+  g_set_weak_pointer (&self->menu_listing, listing);
   if (!gtk_widget_compute_point (self->view, GTK_WIDGET (self), &GRAPHENE_POINT_INIT ((float) x, (float) y), &there))
     there = GRAPHENE_POINT_INIT (0, 0);
-  menu_add (menu, "Add to Favorites", "win.add-favorite", uri);
-  menu_add (menu, "Add to Places", "win.add-place", uri);
+  menu_fill (self, menu, listing);
   g_signal_connect_object (menu, "closed", G_CALLBACK (menu_closed), self, G_CONNECT_SWAPPED);
   banyan_menu_open (menu, GTK_WIDGET (self), there.x, there.y);
-  g_debug ("menu of '%s'", title);
+  if (self->menu_files->len > 1)
+    g_debug ("menu of %u items", self->menu_files->len);
+  else
+    {
+      g_autofree char *name = banyan_file_dup_display_name (file);
+
+      if (!banyan_listing_has_selected (listing, file))
+        banyan_listing_mark (listing, file);
+      g_debug ("menu of '%s'", name);
+    }
 }
 
 /* GTK asks this too when Shift+Tab leaves the first of the files: to say yes with the focus there already
@@ -694,6 +1136,9 @@ banyan_pane_dispose (GObject *object)
   while ((menu = gtk_widget_get_first_child (GTK_WIDGET (self))) != NULL)
     gtk_widget_unparent (menu);
   g_clear_object (&self->hidden);
+  g_clear_pointer (&self->menu_files, g_ptr_array_unref);
+  g_clear_weak_pointer (&self->menu_listing);
+  g_clear_pointer (&self->last, banyan_deed_unref);
   g_clear_object (&self->places);
   g_clear_object (&self->state);
   g_clear_object (&self->settings);
@@ -722,7 +1167,7 @@ banyan_pane_class_init (BanyanPaneClass *klass)
 
   signals[CHANGED] = g_signal_new ("changed", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                    G_TYPE_NONE, 0);
-  signals[PREVIEW] = g_signal_new ("preview", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[PREVIEW] = g_signal_new ("preview", BANYAN_TYPE_PANE, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
 }
 
 static void
@@ -754,6 +1199,7 @@ pane_view_new (BanyanPane *self)
   g_signal_connect_swapped (view, "activate", G_CALLBACK (pane_activate), self);
   g_signal_connect_swapped (view, "menu", G_CALLBACK (pane_open_menu), self);
   g_signal_connect_swapped (view, "preview", G_CALLBACK (pane_preview), self);
+  g_signal_connect_swapped (view, "ask", G_CALLBACK (pane_asked), self);
   return view;
 }
 
@@ -830,7 +1276,7 @@ banyan_pane_new (GSettings *settings, BanyanPlaces *places, BanyanState *state, 
   gtk_widget_set_hexpand (self->message_text, TRUE);
   self->message_button = gtk_button_new_with_label ("Show Hidden Files");
   gtk_widget_set_valign (self->message_button, GTK_ALIGN_CENTER);
-  g_signal_connect_swapped (self->message_button, "clicked", G_CALLBACK (pane_show_hidden), self);
+  g_signal_connect_swapped (self->message_button, "clicked", G_CALLBACK (message_clicked), self);
   gtk_box_append (GTK_BOX (self->message), self->message_text);
   gtk_box_append (GTK_BOX (self->message), self->message_button);
   gtk_widget_set_visible (self->message, FALSE);

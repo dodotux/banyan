@@ -49,6 +49,23 @@ banyan_menu_add_button (GtkWidget *menu, const char *text)
   return button;
 }
 
+/* The same, and at its end the KEY that does it without the menu. */
+GtkWidget *
+banyan_menu_add_button_with_key (GtkWidget *menu, const char *text, const char *key)
+{
+  GtkWidget *button = banyan_menu_add_button (menu, text);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), *label = gtk_label_new (text), *at_end = gtk_label_new (key);
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  gtk_widget_set_hexpand (label, TRUE);
+  gtk_widget_add_css_class (at_end, "key");
+  gtk_box_append (GTK_BOX (box), label);
+  gtk_box_append (GTK_BOX (box), at_end);
+  gtk_button_set_child (GTK_BUTTON (button), box);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, text, GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS, key, -1);
+  return button;
+}
+
 /* Between what is there and what comes; at the top there is nothing to part. */
 void
 banyan_menu_add_line (GtkWidget *menu)

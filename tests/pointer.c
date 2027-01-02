@@ -5,7 +5,7 @@
  * zwlr_virtual_pointer_v1, of which only what is used here is described.
  *
  * Usage: pointer WIDTH HEIGHT STEP...   WIDTH, HEIGHT: of the screen
- *        STEP: to X Y | down | up | wheel CLICKS (less than 0: up) | wait MSEC; between two "to" it goes little by little, as a hand does
+ *        STEP: to X Y | down | up | menu (a click of the right button) | wheel CLICKS (less than 0: up) | wait MSEC; between two "to" it goes little by little, as a hand does
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +16,7 @@
 #include <wayland-client.h>
 
 #define LEFT 0x110
+#define RIGHT 0x111
 
 static const struct wl_interface pointer_interface;
 static const struct wl_interface *types[] = { NULL, NULL, NULL, NULL, NULL, &wl_seat_interface, &pointer_interface };
@@ -71,9 +72,9 @@ go (int x, int y)
 }
 
 static void
-press (uint32_t state)
+press (uint32_t button, uint32_t state)
 {
-  wl_proxy_marshal_flags (pointer, 2, NULL, 1, 0, now (), LEFT, state);
+  wl_proxy_marshal_flags (pointer, 2, NULL, 1, 0, now (), button, state);
   done ();
 }
 
@@ -111,9 +112,14 @@ main (int argc, char **argv)
   usleep (80000);
   for (int i = 3; i < argc; i++)
     if (strcmp (argv[i], "down") == 0)
-      press (1);
+      press (LEFT, 1);
     else if (strcmp (argv[i], "up") == 0)
-      press (0);
+      press (LEFT, 0);
+    else if (strcmp (argv[i], "menu") == 0)
+      {
+        press (RIGHT, 1);
+        press (RIGHT, 0);
+      }
     else if (strcmp (argv[i], "wheel") == 0 && i + 1 < argc)
       for (int by = atoi (argv[++i]); by != 0; by += by < 0 ? 1 : -1)
         turn (by < 0 ? -1 : 1);

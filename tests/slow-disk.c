@@ -67,6 +67,14 @@ open64 (const char *path, int flags, ...)
   return (int) syscall (SYS_openat, AT_FDCWD, path, flags, mode);
 }
 
+/* Who asks by this call wants to know it of the file itself, a link too. */
+int
+lstat (const char *restrict path, struct stat *restrict result)
+{
+  hold (path, "slowstat", 1000000);
+  return fstatat (AT_FDCWD, path, result, AT_SYMLINK_NOFOLLOW);
+}
+
 int
 statx (int fd, const char *restrict path, int flags, unsigned int mask, struct statx *restrict result)
 {

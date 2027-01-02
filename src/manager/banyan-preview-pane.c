@@ -10,6 +10,7 @@
  * The g_debug() lines are what tests read (G_MESSAGES_DEBUG=banyan); they are no interface.
  */
 #include "banyan-preview-pane.h"
+#include "banyan-items.h"
 #include "banyan-subject.h"
 #include "banyan-view.h"
 #include "banyan-words.h"
@@ -38,6 +39,7 @@ struct _BanyanPreviewPane
   GtkWidget *stage;
   GtkWidget *name;
   GtkWidget *problem; /* why nothing is known of it */
+  GtkWidget *acts;    /* what can be done with what is selected */
   GtkWidget *names[N_FACTS];
   GtkWidget *facts[N_FACTS];
 };
@@ -176,6 +178,7 @@ preview_began (BanyanFile *file, guint64 n, gpointer data)
   preview_say_name (self, file, n);
   g_debug ("preview of '%s'", gtk_label_get_label (GTK_LABEL (self->name)));
   preview_tell_at_once (self, file);
+  gtk_widget_set_visible (self->acts, n > 0);
 }
 
 static void
@@ -260,6 +263,7 @@ label_new (const char *text)
 static void
 banyan_preview_pane_init (BanyanPreviewPane *self)
 {
+  static const char *const acts[] = { "rename", "trash" };
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0), *grid = gtk_grid_new ();
 
   self->stage = banyan_stage_new (FALSE);
@@ -286,6 +290,19 @@ banyan_preview_pane_init (BanyanPreviewPane *self)
       gtk_widget_set_visible (self->names[i], FALSE);
       gtk_widget_set_visible (self->facts[i], FALSE);
     }
+  self->acts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class (self->acts, "acts");
+  for (guint i = 0; i < G_N_ELEMENTS (acts); i++)
+    {
+      const BanyanItem *item = banyan_items_find (acts[i]);
+      GtkWidget *button = gtk_button_new_from_icon_name (item->icon);
+
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (button), item->action);
+      banyan_items_dress (item, button);
+      gtk_box_append (GTK_BOX (self->acts), button);
+    }
+  gtk_widget_set_visible (self->acts, FALSE);
+  gtk_box_append (GTK_BOX (box), self->acts);
   self->scrolled = gtk_scrolled_window_new ();
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (self->scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (self->scrolled), box);

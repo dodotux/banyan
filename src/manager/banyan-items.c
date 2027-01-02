@@ -8,25 +8,27 @@
 #include "banyan-items.h"
 
 static const BanyanItem items[] = {
-  { "back", BANYAN_ITEM_BUTTON, "win.back", "<Alt>Left", "go-previous-symbolic", "Back", "Back" },
-  { "forward", BANYAN_ITEM_BUTTON, "win.forward", "<Alt>Right", "go-next-symbolic", "Forward", "Forward" },
-  { "path", BANYAN_ITEM_PATH, "win.location", "<Control>l", NULL, NULL, NULL },
-  { "sidebar", BANYAN_ITEM_TOGGLE, "win.sidebar", "F9", "sidebar-show-symbolic", "Sidebar", "Sidebar" },
-  { "favorite", BANYAN_ITEM_BUTTON, "win.favorite", "<Control>d", "bookmark-new-symbolic", "Favorite", "Add to Favorites" },
-  { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files" },
-  { "views", BANYAN_ITEM_VIEWS, "win.view", NULL, NULL, NULL, NULL },
-  { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options" },
-  { "preview", BANYAN_ITEM_TOGGLE, "win.preview", "F7", "sidebar-show-right-symbolic", "Preview", "Preview" },
-  { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL },
-  { "flexible-space", BANYAN_ITEM_FLEXIBLE_SPACE, NULL, NULL, NULL, NULL, NULL },
+  { "back", BANYAN_ITEM_BUTTON, "win.back", "<Alt>Left", "go-previous-symbolic", "Back", "Back", NULL },
+  { "forward", BANYAN_ITEM_BUTTON, "win.forward", "<Alt>Right", "go-next-symbolic", "Forward", "Forward", NULL },
+  { "path", BANYAN_ITEM_PATH, "win.location", "<Control>l", NULL, NULL, NULL, NULL },
+  { "sidebar", BANYAN_ITEM_TOGGLE, "win.sidebar", "F9", "sidebar-show-symbolic", "Sidebar", "Sidebar", NULL },
+  { "favorite", BANYAN_ITEM_BUTTON, "win.favorite", "<Control>d", "bookmark-new-symbolic", "Favorite", "Add to Favorites", NULL },
+  { "rename", BANYAN_ITEM_BUTTON, "win.rename", NULL, "document-edit-symbolic", "Rename", "Rename", "F2" },
+  { "trash", BANYAN_ITEM_BUTTON, "win.trash", NULL, "user-trash-symbolic", "Trash", "Move to Trash", "Delete" },
+  { "show-hidden", BANYAN_ITEM_TOGGLE, "win.show-hidden", "<Control>h", "view-reveal-symbolic", "Hidden", "Hidden Files", NULL },
+  { "views", BANYAN_ITEM_VIEWS, "win.view", NULL, NULL, NULL, NULL, NULL },
+  { "view-options", BANYAN_ITEM_OPTIONS, NULL, NULL, "view-sort-ascending-symbolic", "View", "View Options", NULL },
+  { "preview", BANYAN_ITEM_TOGGLE, "win.preview", "F7", "sidebar-show-right-symbolic", "Preview", "Preview", NULL },
+  { "space", BANYAN_ITEM_SPACE, NULL, NULL, NULL, NULL, NULL, NULL },
+  { "flexible-space", BANYAN_ITEM_FLEXIBLE_SPACE, NULL, NULL, NULL, NULL, NULL, NULL },
 };
 
 /* The views, which "views" shows; their action is given the name. */
 static const BanyanItem views[] = {
-  { "icons", BANYAN_ITEM_TOGGLE, "win.view", "<Control>1", "view-grid-symbolic", "Icons", "Icons" },
-  { "list", BANYAN_ITEM_TOGGLE, "win.view", "<Control>2", "view-list-symbolic", "List", "List" },
-  { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns" },
-  { "gallery", BANYAN_ITEM_TOGGLE, "win.view", "<Control>4", "view-coverflow-symbolic", "Gallery", "Gallery" },
+  { "icons", BANYAN_ITEM_TOGGLE, "win.view", "<Control>1", "view-grid-symbolic", "Icons", "Icons", NULL },
+  { "list", BANYAN_ITEM_TOGGLE, "win.view", "<Control>2", "view-list-symbolic", "List", "List", NULL },
+  { "columns", BANYAN_ITEM_TOGGLE, "win.view", "<Control>3", "view-column-symbolic", "Columns", "Columns", NULL },
+  { "gallery", BANYAN_ITEM_TOGGLE, "win.view", "<Control>4", "view-coverflow-symbolic", "Gallery", "Gallery", NULL },
 };
 
 /* What has keys and no button, or another one beside that its button tells of. */
@@ -64,8 +66,9 @@ banyan_items_dup_tooltip (const BanyanItem *item)
   g_autofree char *key = NULL;
   guint keyval;
   GdkModifierType mods;
+  const char *accel = item->accel != NULL ? item->accel : item->key;
 
-  if (item->accel == NULL || !gtk_accelerator_parse (item->accel, &keyval, &mods))
+  if (accel == NULL || !gtk_accelerator_parse (accel, &keyval, &mods))
     return g_strdup (item->tooltip);
   key = gtk_accelerator_get_label (keyval, mods);
   return g_strdup_printf ("%s (%s)", item->tooltip, key);

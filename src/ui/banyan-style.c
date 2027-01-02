@@ -47,6 +47,9 @@ static const char rules[] =
   "popover.options > contents > box { padding: 6px; border-spacing: 10px; }"
   "popover.options .heading { font-size: 9pt; font-weight: 600; color: @chamarel_muted; }"
   "popover.options box > box { border-spacing: 10px; }"
+  "popover.options > contents > box > button { min-height: 24px; margin: -4px; padding: 0 4px; border: none; border-radius: 6px; font-weight: 400; }"
+  "popover.options > contents > box > button:hover { background: @chamarel_hover; }"
+  "popover.options separator { min-height: 1px; background: @chamarel_line; }"
   "popover.options .choice { background: @chamarel_hover; border-radius: 6px; border-spacing: 0; }"
   "popover.options .choice button { min-height: 22px; padding: 0 9px; border: none; border-radius: 6px;"
   " font-weight: 400; background: none; box-shadow: none; color: inherit; }"
@@ -93,6 +96,8 @@ static const char rules[] =
   "popover.menu-of-row button { min-height: 24px; padding: 0 9px; border: none; border-radius: 6px; font-weight: 400; }"
   "popover.menu-of-row checkbutton { min-height: 24px; padding: 0 9px 0 5px; border-radius: 6px; }"
   "popover.menu-of-row button:hover, popover.menu-of-row checkbutton:hover { background: @chamarel_hover; }"
+  "popover.menu-of-row button > box { border-spacing: 28px; }"
+  "popover.menu-of-row button .key { color: @chamarel_muted; }"
   "popover.menu-of-row separator { margin: 4px 5px; min-height: 1px; background: @chamarel_line; }"
   "preview { background: @window_bg_color; color: @window_fg_color; border-left: 1px solid @chamarel_line; }"
   "preview.over { box-shadow: -8px 0 24px alpha(black, .28); }"
@@ -100,6 +105,11 @@ static const char rules[] =
   "preview .name { font-size: 11pt; font-weight: 600; }"
   "preview grid { border-spacing: 10px 3px; }"
   "preview stage.sheet { background: @view_bg_color; color: @view_fg_color; border-radius: 6px; box-shadow: 0 0 0 1px @chamarel_line; }"
+  "preview .acts { border-spacing: 6px; }"
+  "preview .acts button { min-width: 16px; min-height: 16px; padding: 5px 9px; margin: 0; border: none; border-radius: 6px;"
+  " background: @chamarel_hover; box-shadow: none; color: inherit; }"
+  "preview .acts button:hover { background: @chamarel_line; }"
+  "preview .acts button:disabled { opacity: .4; }"
   "preview .of { color: @chamarel_muted; }"
   /* The window itself is not seen, only a part of it (banyan-float.c). */
   /* Its own shadow is not seen either, but it leaves room around the window for that of the part. */
@@ -162,6 +172,14 @@ static const char rules[] =
   "listing gridview > child:selected { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
   "listing gridview > child:focus-visible { outline: none; }"
   "listing gridview > child:focus-visible:not(:selected) { outline: 1px solid @chamarel_sel_mark; outline-offset: -1px; }"
+  /* What the menu is about that is not selected. */
+  "listing listview > row.meant, listing gridview > child.meant { box-shadow: inset 0 0 0 2px @chamarel_sel_mark; border-radius: 6px; }"
+  "rename > text { min-height: 18px; padding: 2px 4px; border-radius: 5px; background: @view_bg_color; color: @view_fg_color;"
+  " caret-color: @view_fg_color; box-shadow: inset 0 0 0 2px @chamarel_sel_mark; }"
+  "rename > text > selection { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+  "rename.error > text { box-shadow: inset 0 0 0 2px @error_color; }"
+  "rename > label { margin: 4px 0; padding: 3px 9px; border-radius: 6px; background: @window_bg_color; color: @window_fg_color;"
+  " box-shadow: 0 0 0 1px @error_color; }"
   "listing .note { padding: 0 16px; border-spacing: 10px; color: @chamarel_muted; }";
 
 static void

@@ -5,6 +5,7 @@
 #include <gtk/gtk.h>
 
 #include "banyan-disks.h"
+#include "banyan-listing.h"
 #include "banyan-place.h"
 
 G_BEGIN_DECLS
@@ -30,6 +31,7 @@ struct _BanyanViewInterface
   void (*refresh) (BanyanView *self);
   void (*step) (BanyanView *self, GtkDirectionType direction);
   void (*enter) (BanyanView *self);
+  BanyanListing *(*find_listing) (BanyanView *self, GFile *dir);
 };
 
 void banyan_view_open (BanyanView *self, const BanyanPlace *place);
@@ -45,6 +47,7 @@ void banyan_view_retitle (BanyanView *self);
 void banyan_view_refresh (BanyanView *self);
 void banyan_view_step (BanyanView *self, GtkDirectionType direction);
 void banyan_view_enter (BanyanView *self);
+BanyanListing *banyan_view_find_listing (BanyanView *self, GFile *dir);
 
 /* For the views. */
 void banyan_view_changed (BanyanView *self, BanyanChange how);
@@ -52,7 +55,8 @@ void banyan_view_leaving (BanyanView *self);
 void banyan_view_moved (BanyanView *self, GFile *from, GFile *to);
 void banyan_view_activate (BanyanView *self, GFile *file);
 void banyan_view_preview (BanyanView *self);
-void banyan_view_menu (BanyanView *self, GFile *folder, double x, double y);
+void banyan_view_menu (BanyanView *self, BanyanListing *listing, BanyanFile *file, double x, double y);
+gboolean banyan_view_take_key (BanyanView *self, GtkEventController *controller, guint keyval, GdkModifierType state);
 
 const char *banyan_view_kind_name (BanyanViewKind kind);
 BanyanViewKind banyan_view_kind_from_name (const char *name);

@@ -4,8 +4,9 @@
  * What a pane needs of a view, whichever it is. Signals: "changed", with a BanyanChange that says what did
  * it: another folder is shown, something else is selected or the keys go to other files; "leaving", the open
  * folder is about to be another one; "moved", a file was the first and is the second now; "activate", with
- * a file that is not a folder: it is to be opened by its application; "menu", with a folder and a point in
- * the view: what can be done with it is asked for there; "preview": what is selected is to be shown in a window of its own.
+ * a file that is not a folder: it is to be opened by its application; "menu", with a listing, a file in it and a point in
+ * the view: what can be done with it is asked for there; "preview": what is selected is to be shown in a window of its own;
+ * "ask", with what is to be done to what is selected, "rename" or "trash", or "undo".
  */
 #include "banyan-view.h"
 
@@ -17,6 +18,7 @@ enum
   ACTIVATE,
   MENU,
   PREVIEW,
+  ASK,
   N_SIGNALS
 };
 
@@ -36,8 +38,9 @@ banyan_view_default_init (BanyanViewInterface *iface)
   signals[ACTIVATE] = g_signal_new ("activate", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 1, G_TYPE_FILE);
   signals[MENU] = g_signal_new ("menu", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                G_TYPE_NONE, 3, G_TYPE_FILE, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+                                G_TYPE_NONE, 4, BANYAN_TYPE_LISTING, BANYAN_TYPE_FILE, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
   signals[PREVIEW] = g_signal_new ("preview", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[ASK] = g_signal_new ("ask", BANYAN_TYPE_VIEW, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_STRING);
 }
 
 void
@@ -157,6 +160,15 @@ banyan_view_enter (BanyanView *self)
   BANYAN_VIEW_GET_IFACE (self)->enter (self);
 }
 
+/* The listing of the folder DIR, if it is shown; NULL: the one the keys go to. */
+BanyanListing *
+banyan_view_find_listing (BanyanView *self, GFile *dir)
+{
+  g_return_val_if_fail (BANYAN_IS_VIEW (self), NULL);
+
+  return BANYAN_VIEW_GET_IFACE (self)->find_listing (self, dir);
+}
+
 void
 banyan_view_changed (BanyanView *self, BanyanChange how)
 {
@@ -188,9 +200,30 @@ banyan_view_activate (BanyanView *self, GFile *file)
 }
 
 void
-banyan_view_menu (BanyanView *self, GFile *folder, double x, double y)
+banyan_view_menu (BanyanView *self, BanyanListing *listing, BanyanFile *file, double x, double y)
 {
-  g_signal_emit (self, signals[MENU], 0, folder, x, y);
+  g_signal_emit (self, signals[MENU], 0, listing, file, x, y);
+}
+
+/* The keys that do something to files. They are no keys of the window: while a text is typed anywhere in it they belong to
+ * that. FALSE: it is another one. */
+gboolean
+banyan_view_take_key (BanyanView *self, GtkEventController *controller, guint keyval, GdkModifierType state)
+{
+  GdkEvent *event = gtk_event_controller_get_current_event (controller);
+  const char *what = NULL;
+
+  if (state == 0 && keyval == GDK_KEY_F2)
+    what = "rename";
+  else if (state == 0 && (keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete))
+    what = "trash";
+  /* The key that has the letter in another layout will do. */
+  else if (event != NULL && gdk_key_event_matches (event, GDK_KEY_z, GDK_CONTROL_MASK) != GDK_KEY_MATCH_NONE)
+    what = "undo";
+  if (what == NULL)
+    return FALSE;
+  g_signal_emit (self, signals[ASK], 0, what);
+  return TRUE;
 }
 
 static const char *const kind_names[BANYAN_N_VIEW_KINDS] = {

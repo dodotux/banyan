@@ -16,6 +16,9 @@ G_DECLARE_FINAL_TYPE (BanyanListing, banyan_listing, BANYAN, LISTING, GtkWidget)
 GtkWidget *banyan_listing_new (GFile *dir, BanyanLookKind kind, GSettings *settings, GSettings *view_settings,
                                BanyanState *state);
 
+/* FILE of SELF is to be called NAME: banyan_listing_name_given() is the answer. */
+typedef void (*BanyanNameFunc) (BanyanListing *self, GFile *file, const char *name, gpointer data);
+
 GFile *banyan_listing_get_dir (BanyanListing *self);
 void banyan_listing_update_title (BanyanListing *self);
 void banyan_listing_set_room (BanyanListing *self, int width);
@@ -34,7 +37,14 @@ GtkSelectionModel *banyan_listing_get_selection (BanyanListing *self);
 BanyanFile *banyan_listing_get_selected (BanyanListing *self);
 char *banyan_listing_dup_selected_name (BanyanListing *self);
 void banyan_listing_select (BanyanListing *self, const char *name);
+void banyan_listing_expect (BanyanListing *self, const char *name);
 void banyan_listing_unselect (BanyanListing *self);
+GPtrArray *banyan_listing_dup_meant (BanyanListing *self, BanyanFile *file);
+gboolean banyan_listing_has_selected (BanyanListing *self, BanyanFile *file);
+char *banyan_listing_dup_name_beside (BanyanListing *self, GPtrArray *files);
+void banyan_listing_mark (BanyanListing *self, BanyanFile *file);
+void banyan_listing_rename (BanyanListing *self, BanyanFile *file, BanyanNameFunc func, gpointer data);
+gboolean banyan_listing_name_given (BanyanListing *self, const char *name, const char *problem);
 gboolean banyan_listing_shows_note (BanyanListing *self);
 void banyan_listing_bring_to_middle (BanyanListing *self, gboolean at_once);
 void banyan_listing_step (BanyanListing *self, int by);

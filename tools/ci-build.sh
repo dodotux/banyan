@@ -48,11 +48,12 @@ docker run --rm --shm-size=1g -v "$work:/src:ro" -e CI="${CI:-}" "$image" sh -eu
 	echo "--- the tests on /usr/bin/banyan"
 	# Side by side, each in a session of its own, but no more at once than there are processors: they press keys and
 	# wait for the screen, and with all of them at once on the four of CI now one fails, now another.
-	tests="installed cli window size browse columns follow above bar history toolbar order sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown silent pages space"
+	tests="installed cli window size browse columns follow above bar history toolbar order change sidebar keep rows edge views-list views-icons views-gallery pictures preview gallery shown silent pages space"
 	cat >/tmp/one-test.sh <<"ONE"
 	t=$1 with=
 	case $t in space) with="/usr/libexec/banyan-preview /tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
 	sidebar) with=/tmp/build/tests/libfake-disks.so ;;
+	change) with=/tmp/build/tests/libslow-disk.so ;;
 	keep) with="/tmp/build/tests/libfake-disks.so /tmp/build/tests/pointer" ;;
 	edge) with=/tmp/build/tests/pointer ;;
 	gallery) with="/tmp/build/tests/new-png /tmp/build/tests/pointer" ;;
