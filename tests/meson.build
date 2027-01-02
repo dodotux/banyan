@@ -5,7 +5,7 @@
 # how wide the columns are, thumb-file on the thumbnails all programs share, thumb-queue on
 # who makes them, jpeg on banyan-thumbnailer, thumbs on how many of them are kept, about on what
 # is told of what is selected, room on who gives way in a narrow window, places on what the sidebar offers,
-# bookmarks on how those of the user are written,
+# bookmarks on how those of the user are written, deed on what is done to files and undone,
 # look on what the fields of the list say,
 # history on where the user has been; they need no display. The scripts are
 # run again by tools/ci-build.sh on the installed program: cli needs no display, the others need labwc,
@@ -35,6 +35,8 @@ foreach seed : ['1', '2', '3']
 endforeach
 test('side-drop', executable('test-side-drop', 'test-side-drop.c', '../src/manager/banyan-side-drop.c',
     include_directories: '../src/manager', dependencies: core), protocol: 'tap', args: ['--tap'])
+# On a home of its own, which it makes, and on /dev/shm, for that is another disk.
+test('deed', executable('test-deed', 'test-deed.c', dependencies: core), protocol: 'tap', args: ['--tap', '-k'])
 test('bookmarks', executable('test-bookmarks', 'test-bookmarks.c', dependencies: core), protocol: 'tap', args: ['--tap'])
 # With a thumbnailer that has a second, not twenty, and three until one that failed is tried again, not ten minutes.
 test('thumb-queue', executable('test-thumb-queue', 'test-thumb-queue.c', '../src/core/banyan-thumb-queue.c', c_args: ['-DMAKE_SEC=1', '-DFAILED_SEC=3'],
