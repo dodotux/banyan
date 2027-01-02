@@ -76,6 +76,9 @@ readlink (const char *restrict path, char *restrict text, size_t size)
     wait_if_hung (slash != NULL ? slash + 1 : path);
   return syscall (SYS_readlinkat, AT_FDCWD, path, text, size);
 }
+/* Who asks when this folder was changed waits before the disk is asked, until it is NULL; and how many do. */
+static const char *held_path;
+static int n_held;
 /* A disk that sleeps: who asks about a file named so waits for it, and wakes it for the next one. */
 static const char *asleep_name;
 
@@ -96,6 +99,12 @@ statx (int fd, const char *restrict path, int flags, unsigned int mask, struct s
     {
       g_usleep (700 * 1000);
       g_atomic_pointer_set (&asleep_name, NULL);
+    }
+  if (g_strcmp0 (path, g_atomic_pointer_get (&held_path)) == 0)
+    {
+      g_atomic_int_inc (&n_held);
+      while (g_atomic_pointer_get (&held_path) != NULL)
+        g_usleep (1000);
     }
   /* The answer is from before the wait: the file may be gone, or another, by the time it is given. */
   status = (int) syscall (SYS_statx, fd, path, flags, mask, result);
@@ -147,6 +156,7 @@ static int inotify_fd = -1;
 static const char *lost_prefix;
 static gboolean lost_all; /* every change */
 static int n_lost;
+static int late_msec; /* so long after they happened changes are told of */
 
 int
 inotify_init1 (int flags)
@@ -165,6 +175,8 @@ read (int fd, void *buffer, size_t count)
   ssize_t length = syscall (SYS_read, fd, buffer, count);
   const char *prefix = g_atomic_pointer_get (&lost_prefix);
 
+  if (length > 0 && fd == g_atomic_int_get (&inotify_fd) && g_atomic_int_get (&late_msec) > 0)
+    g_usleep ((gulong) g_atomic_int_get (&late_msec) * 1000);
   if (length <= 0 || fd != g_atomic_int_get (&inotify_fd) || (prefix == NULL && !g_atomic_int_get (&lost_all)))
     return length;
   for (char *at = buffer; at < (char *) buffer + length;)
@@ -282,6 +294,8 @@ teardown (Fixture *f, gconstpointer data)
   g_atomic_pointer_set (&slow_name, NULL);
   g_atomic_pointer_set (&bad_name, NULL);
   g_atomic_pointer_set (&asleep_name, NULL);
+  g_atomic_pointer_set (&held_path, NULL);
+  g_atomic_int_set (&late_msec, 0);
   g_atomic_int_set (&hung, FALSE);
   while (g_atomic_int_get (&n_hanging) > 0)
     g_usleep (1000);
@@ -787,9 +801,7 @@ test_changes (Fixture *f, gconstpointer data)
   move (f, "b", "e");
   WAIT_FOR (names_are (f, "x|d|e"));
   g_assert_true (file == get (f, "e"));
-  /* Also through a name in between. Not while the model looks whether it has missed anything, a second after
-   * the last change: it may find the new name before it is told of the renames, and takes it for a new file. */
-  settle (1500);
+  /* Also through a name in between. */
   move (f, "e", "tmp");
   move (f, "tmp", "a");
   WAIT_FOR (names_are (f, "x|a|d"));
@@ -1993,6 +2005,230 @@ test_renamed_while_reading (Fixture *f, gconstpointer data)
   g_assert_true (file == get (f, "z"));
 }
 
+/* As get(), held: the place of a record that went may be that of a new one. */
+static BanyanFile *
+hold (Fixture *f, const char *name)
+{
+  return g_object_ref (get (f, name));
+}
+
+/* A file is the record it was, whatever the model is doing when it gets another name: the order is another at the same time. */
+static void
+test_renamed_with_order (Fixture *f, gconstpointer data)
+{
+  g_autoptr (BanyanFile) file = NULL;
+
+  touch (f, "a", 3);
+  touch (f, "b", 2);
+  load (f);
+  settle (1500);
+  file = hold (f, "a");
+  /* Heard of, and not looked at yet. */
+  move (f, "a", "z");
+  settle (30);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_SIZE, NULL);
+  WAIT_FOR (names_are (f, "b|z"));
+  g_assert_true (file == get (f, "z"));
+  /* And while the disk is asked about it. */
+  settle (1500);
+  slow_msec = 600;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, "y");
+  move (f, "z", "y");
+  WAIT_FOR (g_atomic_int_get (&n_slow) > 0);
+  g_object_set (f->folder, "sort-by", BANYAN_SORT_NAME, NULL);
+  WAIT_FOR (names_are (f, "b|y"));
+  g_assert_true (file == get (f, "y"));
+}
+
+/* More names at once than are looked at one by one. */
+static void
+test_renamed_many (Fixture *f, gconstpointer data)
+{
+  BanyanFile *file[120];
+
+  for (int i = 0; i < 120; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("a%d", i);
+
+      touch (f, name, 1);
+    }
+  load (f);
+  settle (1500);
+  for (int i = 0; i < 120; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("a%d", i);
+
+      file[i] = hold (f, name);
+    }
+  for (int i = 0; i < 120; i++)
+    {
+      g_autofree char *from = g_strdup_printf ("a%d", i), *to = g_strdup_printf ("b%d", i);
+
+      move (f, from, to);
+    }
+  WAIT_FOR (g_str_equal (banyan_file_get_name (g_ptr_array_index (f->mirror, 0)), "b0") && f->mirror->len == 120);
+  WAIT_FOR (banyan_folder_is_settled (f->folder));
+  for (int i = 0; i < 120; i++)
+    {
+      g_autofree char *name = g_strdup_printf ("b%d", i);
+
+      g_assert_true (file[i] == get (f, name));
+      g_object_unref (file[i]);
+    }
+}
+
+/* FIRST becomes SECOND, and while the disk is asked about one of the two, LAST. */
+static void
+rename_twice (Fixture *f, const char *first, const char *second, const char *last)
+{
+  g_autoptr (BanyanFile) file = NULL;
+
+  touch (f, first, 1);
+  WAIT_FOR (banyan_folder_find (f->folder, first, NULL));
+  settle (1500);
+  file = hold (f, first);
+  slow_msec = 400;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, first);
+  move (f, first, second);
+  WAIT_FOR (g_atomic_int_get (&n_slow) > 0);
+  move (f, second, last);
+  WAIT_FOR (banyan_folder_find (f->folder, last, NULL));
+  g_assert_true (file == get (f, last));
+}
+
+/* The disk is asked about FILE and BESIDE, for another reason, and FILE becomes LAST meanwhile. */
+static void
+rename_while_asked (Fixture *f, const char *name, const char *beside, const char *last)
+{
+  g_autoptr (BanyanFile) file = NULL;
+
+  touch (f, name, 1);
+  touch (f, beside, 1);
+  WAIT_FOR (banyan_folder_find (f->folder, name, NULL) && banyan_folder_find (f->folder, beside, NULL));
+  settle (1500);
+  file = hold (f, name);
+  slow_msec = 400;
+  slow_times = 1;
+  g_atomic_int_set (&n_slow, 0);
+  g_atomic_pointer_set (&slow_name, beside);
+  set_time (f, name, 1000);
+  set_time (f, beside, 1000);
+  WAIT_FOR (g_atomic_int_get (&n_slow) > 0);
+  move (f, name, last);
+  WAIT_FOR (banyan_folder_find (f->folder, last, NULL));
+  g_assert_true (file == get (f, last));
+}
+
+/* A file gets one more name while the disk is asked about the first: when the answers come neither of the two is there. In which
+ * order it is asked is up to the names: it is tried both ways. */
+static void
+test_renamed_twice (Fixture *f, gconstpointer data)
+{
+  load (f);
+  rename_twice (f, "a", "b", "c");
+  rename_twice (f, "e", "d", "f");
+  rename_while_asked (f, "g", "h", "i");
+  rename_while_asked (f, "k", "j", "l");
+  WAIT_FOR (names_are (f, "c|f|h|i|j|l"));
+}
+
+/* Two files change their names with each other, and three among themselves: each record stays with its file, by a few names and
+ * by many. */
+static void
+test_exchanged (Fixture *f, gconstpointer data)
+{
+  g_autoptr (BanyanFile) a = NULL;
+  g_autoptr (BanyanFile) b = NULL;
+  g_autoptr (BanyanFile) c = NULL;
+
+  touch (f, "a", 1);
+  touch (f, "b", 2);
+  touch (f, "c", 3);
+  load (f);
+  settle (1500);
+  a = hold (f, "a");
+  b = hold (f, "b");
+  c = hold (f, "c");
+  move (f, "a", "t");
+  move (f, "b", "a");
+  move (f, "t", "b");
+  WAIT_FOR (get (f, "b") == a);
+  g_assert_true (get (f, "a") == b);
+  g_assert_true (names_are (f, "a|b|c"));
+
+  settle (1500);
+  move (f, "a", "t");
+  move (f, "c", "a");
+  move (f, "b", "c");
+  move (f, "t", "b");
+  WAIT_FOR (get (f, "b") == b);
+  g_assert_true (get (f, "c") == a && get (f, "a") == c);
+
+  /* One of the two is no more: what has its name is the other. */
+  settle (1500);
+  move (f, "a", "t");
+  move (f, "b", "a");
+  move (f, "t", "b");
+  delete (f, "b");
+  WAIT_FOR (names_are (f, "a|c"));
+  g_assert_true (get (f, "a") == b);
+
+  /* The folder is read for it. */
+  settle (1500);
+  move (f, "a", "t");
+  move (f, "c", "a");
+  move (f, "t", "c");
+  settle (20);
+  g_object_set (f->folder, "sort-reversed", TRUE, NULL);
+  WAIT_FOR (names_are (f, "c|a"));
+  g_assert_true (get (f, "c") == b && get (f, "a") == a);
+}
+
+/* A file made under the name another one left is a new one, and that one goes on as it was. */
+static void
+test_name_taken (Fixture *f, gconstpointer data)
+{
+  g_autoptr (BanyanFile) file = NULL;
+
+  touch (f, "a", 1);
+  load (f);
+  settle (1500);
+  file = hold (f, "a");
+  move (f, "a", "b");
+  touch (f, "a", 2);
+  move (f, "a", "c");
+  WAIT_FOR (names_are (f, "b|c"));
+  g_assert_true (file == get (f, "b"));
+}
+
+/* A second after the last change the model compares the folder with what it was, and sees that it is another before anything is
+ * heard of the rename. */
+static void
+test_late_news (Fixture *f, gconstpointer data)
+{
+  g_autoptr (BanyanFile) file = NULL;
+
+  touch (f, "a", 1);
+  touch (f, "m", 1);
+  load (f);
+  file = hold (f, "a");
+  settle (300);
+  g_atomic_int_set (&n_held, 0);
+  set_time (f, "m", 1000);
+  settle (200);
+  g_atomic_pointer_set (&held_path, f->path);
+  WAIT_FOR (g_atomic_int_get (&n_held) > 0);
+  g_atomic_int_set (&late_msec, 30);
+  move (f, "a", "z");
+  g_atomic_pointer_set (&held_path, NULL);
+  WAIT_FOR (names_are (f, "m|z"));
+  g_assert_true (file == get (f, "z"));
+}
+
 /* One file that cannot be looked at is listed, and hides none of the others. */
 static void
 test_unreadable (Fixture *f, gconstpointer data)
@@ -2404,6 +2640,12 @@ main (int argc, char **argv)
   ADD ("details", test_details);
   ADD ("renamed-under-reading", test_renamed_under_reading);
   ADD ("renamed-while-reading", test_renamed_while_reading);
+  ADD ("renamed-with-order", test_renamed_with_order);
+  ADD ("renamed-many", test_renamed_many);
+  ADD ("renamed-twice", test_renamed_twice);
+  ADD ("exchanged", test_exchanged);
+  ADD ("name-taken", test_name_taken);
+  ADD ("late-news", test_late_news);
   ADD ("unreadable", test_unreadable);
   ADD ("one-signal", test_one_signal);
   ADD ("backoff", test_backoff);

@@ -37,6 +37,7 @@
 #include "banyan-folder.h"
 #include "banyan-links.h"
 #include "banyan-reader.h"
+#include "banyan-renames.h"
 
 #include <string.h>
 #ifdef __GLIBC__
@@ -48,6 +49,8 @@
 #define CHANGES_MSEC_MAX 2000
 /* The folder itself was moved or deleted: whoever knows its new name has this long to say so. */
 #define SELF_MSEC 300
+/* The folder changed and nothing was heard of it: so long the news may be on its way. */
+#define NEWS_MSEC 200
 /* More names than this changed at once: reading the folder again costs less than looking for each. */
 #define FLOOD_NAMES 100
 /* So many events may hide that others were dropped (the kernel's queue holds 16384 by default). */
@@ -72,7 +75,7 @@ typedef struct
   BanyanOrder order;
   BanyanKnown *known;  /* a reading: records to keep, NULL when the list was empty */
   GArray *probes;      /* a probe: BanyanProbe */
-  GHashTable *renamed; /* a probe: new name -> old name */
+  BanyanRenames *renamed; /* a probe, a reading: since the list was right, until the job began */
   GPtrArray *links;    /* a probe: names of the links in the folder, NULL: they stay as they are */
   GArray *details;     /* BanyanDetail */
   GFileMonitor *monitor; /* a watch; NULL: the folder cannot be watched */
@@ -107,7 +110,8 @@ struct _BanyanFolder
   Job *job;
   GHashTable *changed; /* names to look at again */
   GHashTable *stale;   /* and those that may be older than they seem, though nothing was heard of them */
-  GHashTable *renamed; /* new name -> old name */
+  BanyanRenames *renamed; /* since the last job began */
+  gboolean put_off;    /* the last probe was not used: its names had changed hands meanwhile */
   guint n_events;
   gboolean read_again;
   gboolean self_changed; /* the folder itself was moved or deleted */
@@ -117,6 +121,7 @@ struct _BanyanFolder
   gint64 changes_time; /* the end of the last job: how long it took is no quiet time */
   guint64 stamp;       /* from before the last reading; 0: not known */
   gboolean check;      /* the stamp is to be compared once there is no other job */
+  gboolean doubted;    /* it was another one, and is compared once more */
 
   gboolean show_times; /* the rows show size and time, too */
 
@@ -208,7 +213,7 @@ job_unref (gpointer data)
   g_object_unref (job->dir);
   g_clear_pointer (&job->known, banyan_known_free);
   g_clear_pointer (&job->probes, g_array_unref);
-  g_clear_pointer (&job->renamed, g_hash_table_unref);
+  g_clear_pointer (&job->renamed, banyan_renames_free);
   g_clear_pointer (&job->links, g_ptr_array_unref);
   g_clear_pointer (&job->details, g_array_unref);
   g_clear_object (&job->monitor);
@@ -394,18 +399,65 @@ keep_kind (const BanyanOrder *order, BanyanFile *file, const char *name, BanyanF
 
 /* Reading the whole folder */
 
-/* A file that got another name while the folder was being read came out of the reading as a new one: it is
- * the record it was before. */
-static void
-folder_keep_renamed (BanyanFolder *self, GArray *entries)
+/* What a reading found under NAME is the record FILE. */
+typedef struct
 {
-  g_autoptr (GHashTable) before = NULL; /* name -> record */
-  g_autoptr (GHashTable) now = NULL;    /* name -> entry */
+  BanyanEntry *entry;
+  BanyanFile *file;
+  char *name;
+} Kept;
 
-  if (entries == NULL || g_hash_table_size (self->renamed) == 0)
+static void
+kept_clear (gpointer data)
+{
+  Kept *kept = data;
+
+  g_object_unref (kept->file);
+  g_free (kept->name);
+}
+
+/* Adds to KEPT the ENTRIES that RENAMED tells of. BEFORE: name -> record, NOW: name -> entry. No record is to be two files,
+ * nor an entry two records: TAKEN are those that have been found. ROUND: names that files have changed among themselves too. */
+static void
+find_renamed (const BanyanRenames *renamed, gboolean round, GArray *entries, GHashTable *before, GHashTable *now,
+              GHashTable *taken, GArray *kept)
+{
+  for (guint i = 0; i < entries->len; i++)
+    {
+      BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
+      const char *name = banyan_file_get_name (entry->file);
+      const char *listed = banyan_renames_get_listed (renamed, name);
+      BanyanFile *file = listed != NULL ? g_hash_table_lookup (before, listed) : NULL;
+      Kept found;
+
+      if (file == NULL || g_hash_table_contains (taken, entry) || g_hash_table_contains (taken, file))
+        continue;
+      if (banyan_renames_go_round (renamed, name) ? !round : g_hash_table_contains (now, listed) || g_hash_table_contains (before, name))
+        continue;
+      g_hash_table_add (taken, entry);
+      g_hash_table_add (taken, file);
+      found = (Kept) { entry, g_object_ref (file), g_strdup (name) };
+      g_array_append_val (kept, found);
+    }
+}
+
+/* A file that got another name before the folder was read, EARLIER, or while it was, came out of the reading as a new one,
+ * or as the one that had the name before: it is the record it was. */
+static void
+folder_keep_renamed (BanyanFolder *self, GArray *entries, const BanyanRenames *earlier)
+{
+  g_autoptr (GHashTable) before = NULL;
+  g_autoptr (GHashTable) now = NULL;
+  g_autoptr (GHashTable) taken = NULL;
+  g_autoptr (GArray) kept = NULL;
+
+  if (entries == NULL || (banyan_renames_is_empty (earlier) && banyan_renames_is_empty (self->renamed)))
     return;
   before = g_hash_table_new (g_str_hash, g_str_equal);
   now = g_hash_table_new (g_str_hash, g_str_equal);
+  taken = g_hash_table_new (NULL, NULL);
+  kept = g_array_new (FALSE, FALSE, sizeof (Kept));
+  g_array_set_clear_func (kept, kept_clear);
   for (guint i = 0; i < self->all->len; i++)
     g_hash_table_insert (before, (gpointer) banyan_file_get_name (self->all->pdata[i]), self->all->pdata[i]);
   for (guint i = 0; i < entries->len; i++)
@@ -414,21 +466,23 @@ folder_keep_renamed (BanyanFolder *self, GArray *entries)
 
       g_hash_table_insert (now, (gpointer) banyan_file_get_name (entry->file), entry);
     }
-  for (guint i = 0; i < entries->len; i++)
+  /* What was renamed while the folder was read was read before that or after it. Names that went round meanwhile look the
+   * same both ways: the probe that follows sees to them. */
+  if (!banyan_renames_is_empty (self->renamed))
     {
-      BanyanEntry *entry = &g_array_index (entries, BanyanEntry, i);
-      const char *name = banyan_file_get_name (entry->file);
-      const char *old_name = g_hash_table_lookup (self->renamed, name);
-      BanyanFile *old = old_name != NULL ? g_hash_table_lookup (before, old_name) : NULL;
+      g_autoptr (BanyanRenames) until_now = banyan_renames_join (banyan_renames_copy (earlier), banyan_renames_copy (self->renamed));
 
-      if (old == NULL || g_hash_table_contains (now, old_name) || g_hash_table_contains (before, name))
-        continue;
-      /* The tables borrow the names of both records: neither is looked up again. */
-      g_hash_table_remove (before, old_name);
-      g_hash_table_remove (now, name);
-      keep_kind (&self->order, old, name, &entry->facts);
-      banyan_file_set_name (old, name);
-      g_set_object (&entry->file, old);
+      find_renamed (until_now, FALSE, entries, before, now, taken, kept);
+    }
+  find_renamed (earlier, TRUE, entries, before, now, taken, kept);
+  /* The tables borrow the names of the records: none of those is changed before all are found. */
+  for (guint i = 0; i < kept->len; i++)
+    {
+      Kept *one = &g_array_index (kept, Kept, i);
+
+      keep_kind (&self->order, one->file, one->name, &one->entry->facts);
+      banyan_file_set_name (one->file, one->name);
+      g_set_object (&one->entry->file, one->file);
     }
 }
 
@@ -437,6 +491,7 @@ reading_delivered (gpointer data)
 {
   Delivery *delivery = data;
   g_autoptr (BanyanFolder) self = NULL;
+  g_autoptr (BanyanRenames) renamed = NULL;
   BanyanWalk *walk;
 
   if (delivery->job->folder == NULL)
@@ -450,10 +505,11 @@ reading_delivered (gpointer data)
 
   delivery->job->folder = NULL;
   walk = g_steal_pointer (&delivery->job->walk);
+  renamed = g_steal_pointer (&delivery->job->renamed);
   self->stamp = delivery->error == NULL ? delivery->job->stamp : 0;
   g_clear_pointer (&self->job, job_unref);
   self->changes_time = g_get_monotonic_time ();
-  folder_keep_renamed (self, delivery->entries);
+  folder_keep_renamed (self, delivery->entries, renamed);
   /* A folder that failed must not pass for an empty one, not for a moment. */
   if (delivery->error != NULL)
     folder_set_state (self, BANYAN_FOLDER_FAILED, delivery->error);
@@ -536,7 +592,6 @@ folder_forget_changes (BanyanFolder *self)
   g_clear_handle_id (&self->changes_id, g_source_remove);
   g_hash_table_remove_all (self->changed);
   g_hash_table_remove_all (self->stale);
-  g_hash_table_remove_all (self->renamed);
   self->n_events = 0;
   self->read_again = FALSE;
   self->self_changed = FALSE;
@@ -551,15 +606,41 @@ folder_forget_links (BanyanFolder *self)
   g_hash_table_remove_all (self->links_queue);
 }
 
+/* What was renamed until now goes with the job that is to find it in the list. */
+static void
+folder_hand_renames (BanyanFolder *self)
+{
+  self->job->renamed = g_steal_pointer (&self->renamed);
+  self->renamed = banyan_renames_new ();
+}
+
+/* The list is as it was before the job, and so are the names in it. */
+static void
+folder_take_renames_back (BanyanFolder *self, Job *job)
+{
+  if (job->renamed != NULL)
+    self->renamed = banyan_renames_join (g_steal_pointer (&job->renamed), self->renamed);
+}
+
+static void
+folder_give_up_job (BanyanFolder *self)
+{
+  if (self->job == NULL)
+    return;
+  folder_take_renames_back (self, self->job);
+  job_abandon (&self->job);
+}
+
 static void
 folder_read (BanyanFolder *self)
 {
-  job_abandon (&self->job);
+  folder_give_up_job (self);
   /* The reading asks about every link. What is being asked goes on until then. */
   g_hash_table_remove_all (self->links_queue);
   folder_forget_changes (self);
-  self->check = FALSE;
+  self->check = self->doubted = self->put_off = FALSE;
   self->job = job_new (self);
+  folder_hand_renames (self);
   self->job->walk = banyan_walk_new (self->dir, links_answered, self);
   self->disk_came = FALSE;
   banyan_links_await (links_may_lead, self);
@@ -576,6 +657,29 @@ same_facts (const BanyanFacts *a, const BanyanFacts *b)
   return a->kind == b->kind && a->size == b->size && a->modified == b->modified && a->type == b->type;
 }
 
+/* Some of the names were given or taken while the probe looked at them: what it found may be from before that or after it. */
+static gboolean
+probe_is_outdated (const Job *job, const BanyanRenames *since)
+{
+  for (guint i = 0; i < job->probes->len && !banyan_renames_is_empty (since); i++)
+    if (banyan_renames_knows (since, g_array_index (job->probes, BanyanProbe, i).name))
+      return TRUE;
+  return FALSE;
+}
+
+/* What the probe looked at is looked at once more. */
+static void
+folder_put_off (BanyanFolder *self, Job *job)
+{
+  self->put_off = TRUE;
+  folder_take_renames_back (self, job);
+  for (guint i = 0; i < job->probes->len; i++)
+    g_hash_table_add (self->changed, g_strdup (g_array_index (job->probes, BanyanProbe, i).name));
+  if (job->links != NULL)
+    self->came_or_left = TRUE;
+  folder_schedule_changes (self);
+}
+
 static gboolean
 probe_delivered (gpointer data)
 {
@@ -588,6 +692,7 @@ probe_delivered (gpointer data)
    * with new files. And files whose rows may show something else now. */
   g_autoptr (GPtrArray) removed = g_ptr_array_new_with_free_func (g_object_unref);
   g_autoptr (GPtrArray) different = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr (GPtrArray) was = NULL; /* for each probe the record it is by another name, NULL: none */
 
   if (job->folder == NULL)
     return G_SOURCE_REMOVE;
@@ -595,6 +700,13 @@ probe_delivered (gpointer data)
   job->folder = NULL;
   g_clear_pointer (&self->job, job_unref);
   self->changes_time = g_get_monotonic_time ();
+  /* But not for ever, should somebody do nothing but rename. */
+  if (!self->put_off && probe_is_outdated (job, self->renamed))
+    {
+      folder_put_off (self, job);
+      return G_SOURCE_REMOVE;
+    }
+  self->put_off = FALSE;
 
   files = g_hash_table_new (g_str_hash, g_str_equal);
   gone = g_hash_table_new (g_str_hash, g_str_equal);
@@ -614,21 +726,35 @@ probe_delivered (gpointer data)
         g_hash_table_insert (files, name, self->all->pdata[i]);
     }
 
-  /* Renames first: the file under a new name is the record of the old one. */
+  /* Renames first: the file under a new name is the record of the old one. Of names that went round each is there as before,
+   * with the record of another: those are looked up before any is given its name. */
+  was = g_ptr_array_sized_new (job->probes->len);
+  for (guint i = 0; i < job->probes->len; i++)
+    {
+      const char *name = g_array_index (job->probes, BanyanProbe, i).name;
+      const char *listed = banyan_renames_get_listed (job->renamed, name);
+
+      g_ptr_array_add (was, listed != NULL ? g_hash_table_lookup (files, listed) : NULL);
+    }
   for (guint i = 0; i < job->probes->len; i++)
     {
       BanyanProbe *probe = &g_array_index (job->probes, BanyanProbe, i);
-      const char *old_name = g_hash_table_lookup (job->renamed, probe->name);
-      BanyanFile *old = old_name != NULL ? g_hash_table_lookup (files, old_name) : NULL;
+      const char *listed = banyan_renames_get_listed (job->renamed, probe->name);
+      gboolean round = banyan_renames_go_round (job->renamed, probe->name);
 
-      if (probe->result != BANYAN_PROBE_FOUND || old == NULL || !g_hash_table_contains (gone, old_name)
-          || g_hash_table_lookup (files, probe->name) != NULL)
+      if (round)
+        g_hash_table_insert (files, probe->name, was->pdata[i]);
+      if (was->pdata[i] == NULL || probe->result != BANYAN_PROBE_FOUND
+          || (!round && (!g_hash_table_contains (gone, listed) || g_hash_table_lookup (files, probe->name) != NULL)))
         continue;
-      g_hash_table_insert (files, probe->name, old);
-      g_hash_table_remove (files, old_name);
-      keep_kind (&self->order, old, probe->name, &probe->facts);
-      folder_place (self, old, probe->name, &probe->facts);
-      g_ptr_array_add (different, g_object_ref (old));
+      if (!round)
+        {
+          g_hash_table_insert (files, probe->name, was->pdata[i]);
+          g_hash_table_remove (files, listed);
+        }
+      keep_kind (&self->order, was->pdata[i], probe->name, &probe->facts);
+      folder_place (self, was->pdata[i], probe->name, &probe->facts);
+      g_ptr_array_add (different, g_object_ref (was->pdata[i]));
     }
 
   for (guint i = 0; i < job->probes->len; i++)
@@ -710,8 +836,7 @@ folder_probe (BanyanFolder *self)
         if (banyan_kind_is_link (banyan_file_get_kind (self->all->pdata[i])))
           g_ptr_array_add (self->job->links, g_strdup (banyan_file_get_name (self->all->pdata[i])));
     }
-  self->job->renamed = g_steal_pointer (&self->renamed);
-  self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  folder_hand_renames (self);
   folder_forget_changes (self);
   job_start (self->job, probe_thread);
 }
@@ -885,11 +1010,15 @@ check_delivered (gpointer data)
   job->folder = NULL;
   g_clear_pointer (&self->job, job_unref);
   if (job->stamp == self->stamp)
-    folder_schedule_changes (self);
-  else if (g_hash_table_size (self->changed) > 0)
     {
-      /* What came meanwhile goes first: a reading would forget who got which name. */
-      self->check = TRUE;
+      self->doubted = FALSE;
+      folder_schedule_changes (self);
+    }
+  else if (g_hash_table_size (self->changed) > 0 || !self->doubted)
+    {
+      /* What came meanwhile goes first, and what may be on its way is waited for: a reading alone does not know who got
+       * which name. */
+      self->check = self->doubted = TRUE;
       folder_schedule_changes (self);
     }
   else
@@ -967,8 +1096,10 @@ folder_handle_changes (gpointer data)
   self->changes_id = 0;
   if (self->read_again || self->n_events >= FLOOD_EVENTS || g_hash_table_size (self->changed) > FLOOD_NAMES)
     folder_read (self);
-  else
+  else if (g_hash_table_size (self->changed) > 0 || g_hash_table_size (self->stale) > 0)
     folder_probe (self);
+  else if (self->check)
+    folder_check (self);
   return G_SOURCE_REMOVE;
 }
 
@@ -982,7 +1113,9 @@ folder_schedule_changes (BanyanFolder *self)
     return;
   if (g_hash_table_size (self->changed) == 0 && g_hash_table_size (self->stale) == 0 && !self->read_again)
     {
-      if (self->check)
+      if (self->check && self->doubted)
+        self->changes_id = g_timeout_add (NEWS_MSEC, folder_handle_changes, self);
+      else if (self->check)
         folder_check (self);
       return;
     }
@@ -1008,17 +1141,6 @@ folder_note_change (BanyanFolder *self, GFile *file)
     }
   else
     g_hash_table_add (self->changed, g_file_get_basename (file));
-}
-
-static void
-folder_note_rename (BanyanFolder *self, GFile *from, GFile *to)
-{
-  g_autofree char *old = g_file_get_basename (from);
-  char *first = g_strdup (g_hash_table_lookup (self->renamed, old));
-
-  /* a became b, then b became c: c was a. */
-  g_hash_table_remove (self->renamed, old);
-  g_hash_table_insert (self->renamed, g_file_get_basename (to), first != NULL ? first : g_steal_pointer (&old));
 }
 
 static void
@@ -1049,7 +1171,12 @@ folder_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileM
   folder_note_change (self, file);
   folder_note_change (self, other);
   if (event == G_FILE_MONITOR_EVENT_RENAMED && other != NULL)
-    folder_note_rename (self, file, other);
+    {
+      g_autofree char *from = g_file_get_basename (file);
+      g_autofree char *to = g_file_get_basename (other);
+
+      banyan_renames_note (self->renamed, from, to);
+    }
   folder_schedule_changes (self);
 }
 
@@ -1389,7 +1516,7 @@ banyan_folder_finalize (GObject *object)
   g_ptr_array_unref (self->details_queue);
   g_hash_table_unref (self->changed);
   g_hash_table_unref (self->stale);
-  g_hash_table_unref (self->renamed);
+  banyan_renames_free (self->renamed);
   g_ptr_array_unref (self->walks);
   g_hash_table_unref (self->links_open);
   g_hash_table_unref (self->links_queue);
@@ -1434,7 +1561,7 @@ banyan_folder_init (BanyanFolder *self)
   self->details_queue = g_ptr_array_new_with_free_func (g_object_unref);
   self->changed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->stale = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  self->renamed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  self->renamed = banyan_renames_new ();
   self->walks = g_ptr_array_new_with_free_func ((GDestroyNotify) banyan_walk_drop);
   self->links_open = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->links_queue = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
@@ -1479,7 +1606,7 @@ banyan_folder_move (BanyanFolder *self, GFile *dir)
   if (g_file_equal (dir, self->dir))
     return;
   /* What was asked under the old name finds nothing any more. */
-  job_abandon (&self->job);
+  folder_give_up_job (self);
   job_abandon (&self->details_job);
   folder_unwatch (self);
   g_set_object (&self->dir, dir);
